@@ -118,6 +118,7 @@ func main() {
 	weatherSnapshotRepo := postgres.NewWeatherSnapshotRepo(sqlDB)
 	reportService := usecase.NewReportService(reportRepo).WithCrops(cropRepo).WithWeather(weatherSnapshotRepo)
 	weatherService := usecase.NewWeatherService(cfg.OpenWeatherAPIKey)
+	mapService := usecase.NewMapService(postgres.NewMapRepo(sqlDB), cropRepo)
 
 	// 2.7 Monitor: salvează periodic observațiile meteo pentru terenuri (istoric meteo în rapoarte)
 	if cfg.WeatherSnapshotInterval != "0" {
@@ -225,6 +226,7 @@ func main() {
 		FieldOperationCompletionService: fieldOperationCompletionService,
 		WeatherService:                  weatherService,
 		AuditService:                    auditService,
+		MapService:                      mapService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,
 		AuthService:                     authService,

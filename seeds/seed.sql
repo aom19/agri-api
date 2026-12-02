@@ -292,15 +292,16 @@ INSERT INTO fields (name, cadastral_number, area_ha, geometry) VALUES
 
 -- ─── Catalogul de culturi ───────────────────────────────────────────────────
 -- migrația 041 le creează deja; aici doar dacă au fost șterse (seed-urile pe sezoane le folosesc)
-INSERT INTO crops (name, code, category, yield_unit) VALUES
-    ('Grâu', 'wheat', 'cereale', 't'),
-    ('Porumb', 'corn', 'cereale', 't'),
-    ('Orz', 'barley', 'cereale', 't'),
-    ('Floarea-soarelui', 'sunflower', 'oleaginoase', 't'),
-    ('Rapiță', 'rapeseed', 'oleaginoase', 't'),
-    ('Soia', 'soy', 'leguminoase', 't'),
-    ('Sfeclă de zahăr', 'sugar_beet', 'rădăcinoase', 't'),
-    ('Lucernă', 'alfalfa', 'furaje', 't')
+-- culorile de pe hartă (/map), aceleași ca în migrația 059 (crop_colors)
+INSERT INTO crops (name, code, category, yield_unit, color) VALUES
+    ('Grâu', 'wheat', 'cereale', 't', '#E3B505'),
+    ('Porumb', 'corn', 'cereale', 't', '#F28C28'),
+    ('Orz', 'barley', 'cereale', 't', '#D8C17A'),
+    ('Floarea-soarelui', 'sunflower', 'oleaginoase', 't', '#B8860B'),
+    ('Rapiță', 'rapeseed', 'oleaginoase', 't', '#B5C934'),
+    ('Soia', 'soy', 'leguminoase', 't', '#6FA35A'),
+    ('Sfeclă de zahăr', 'sugar_beet', 'rădăcinoase', 't', '#A05C7B'),
+    ('Lucernă', 'alfalfa', 'furaje', 't', '#3E8E7E')
 ON CONFLICT (name) DO NOTHING;
 
 -- ─── Mișcări de stoc ─────────────────────────────────────────────────────────

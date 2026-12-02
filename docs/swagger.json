@@ -1396,8 +1396,32 @@
                     },
                     {
                         "type": "integer",
-                        "description": "Operator",
+                        "description": "Operator (ignorat pentru rolul operator: vede doar lucrările proprii)",
                         "name": "operator_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Căutare în teren, template, mașină, echipament, operator, cultură și note",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Început planificat de la (RFC3339, inclusiv)",
+                        "name": "planned_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Început planificat până la (RFC3339, exclusiv)",
+                        "name": "planned_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "recent (implicit), planned_asc, planned_desc, area_asc, area_desc, field_asc, field_desc",
+                        "name": "sort",
                         "in": "query"
                     },
                     {
@@ -1528,6 +1552,59 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-operations/status-counts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Pentru tab-urile listei: aceleași filtre ca GET /field-operations, statusul ignorat. Operatorul își numără doar lucrările proprii.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Numărul lucrărilor pe status",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "canceled": {
+                                    "type": "integer"
+                                },
+                                "completed": {
+                                    "type": "integer"
+                                },
+                                "in_progress": {
+                                    "type": "integer"
+                                },
+                                "planned": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "type": "object",
                             "properties": {
@@ -2451,6 +2528,147 @@
                 }
             }
         },
+        "/map/crops": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "GeoJSON FeatureCollection: câte un feature pe teren, cu cultura curentă din sezon, culoarea ei și ultima lucrare. `summary` e legenda.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "map"
+                ],
+                "summary": "Harta culturilor",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Sezon (implicit cel activ sau cel mai recent)",
+                        "name": "season_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.MapCropsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/map/fields/{id}/works": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "map"
+                ],
+                "summary": "Ultimele lucrări ale unui teren (hartă)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ID-ul terenului",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Câte lucrări (implicit 10, maxim 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.MapFieldWorksResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/map/works": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "GeoJSON FeatureCollection: etapa fiecărui teren = tipul operațiunii în desfășurare sau, altfel, al ultimei finalizate, plus următoarea lucrare planificată. `summary` e legenda, pe tipuri de operațiune.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "map"
+                ],
+                "summary": "Harta lucrărilor",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.MapWorksResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/operation-templates": {
             "get": {
                 "security": [
@@ -2997,6 +3215,105 @@
                 }
             }
         },
+        "/reports/compare": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Operatori și mașini: indicatorii din perioada aleasă, cu serie temporală. Sezoane: tot sezonul (perioada e ignorată), cu producția pe culturi.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Comparație între doi operatori, două mașini sau două sezoane",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "operators, machines sau seasons",
+                        "name": "kind",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Prima entitate",
+                        "name": "a",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "A doua entitate",
+                        "name": "b",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data de început (YYYY-MM-DD); nu se aplică sezoanelor",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data de sfârșit (YYYY-MM-DD); nu se aplică sezoanelor",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru tip operațiune",
+                        "name": "operation_type",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.ReportCompare"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/reports/crops": {
             "get": {
                 "security": [
@@ -3202,6 +3519,96 @@
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/reports/my-operations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ca /reports/operations, dar mereu pentru contul autentificat (operator_id e ignorat) și fără costuri.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Raportul operațiunilor proprii",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Data de început (YYYY-MM-DD, implicit ultimele 30 de zile)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data de sfârșit (YYYY-MM-DD, implicit azi)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru teren",
+                        "name": "field_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru tip operațiune",
+                        "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Filtru mașină",
+                        "name": "machine_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.ReportOperations"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "type": "object",
                             "properties": {
@@ -4685,6 +5092,21 @@
                 }
             }
         },
+        "domain.FieldOperationStatus": {
+            "type": "string",
+            "enum": [
+                "planned",
+                "in_progress",
+                "completed",
+                "canceled"
+            ],
+            "x-enum-varnames": [
+                "FieldOperationStatusPlanned",
+                "FieldOperationStatusInProgress",
+                "FieldOperationStatusCompleted",
+                "FieldOperationStatusCanceled"
+            ]
+        },
         "domain.FuelStock": {
             "type": "object",
             "properties": {
@@ -4863,6 +5285,322 @@
                 "MachineTypeOther"
             ]
         },
+        "domain.MapCropFeature": {
+            "type": "object",
+            "properties": {
+                "geometry": {
+                    "type": "object"
+                },
+                "properties": {
+                    "$ref": "#/definitions/domain.MapCropProperties"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MapCropProperties": {
+            "type": "object",
+            "properties": {
+                "area_ha": {
+                    "type": "number"
+                },
+                "color": {
+                    "type": "string"
+                },
+                "crop_id": {
+                    "type": "integer"
+                },
+                "crop_name": {
+                    "type": "string"
+                },
+                "days_since_seeding": {
+                    "type": "integer"
+                },
+                "field_id": {
+                    "type": "string"
+                },
+                "last_work_date": {
+                    "type": "string"
+                },
+                "last_work_label": {
+                    "type": "string"
+                },
+                "last_work_type": {
+                    "$ref": "#/definitions/domain.OperationType"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "seeded_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MapCropSummary": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "crop_id": {
+                    "type": "integer"
+                },
+                "crop_name": {
+                    "type": "string"
+                },
+                "fields_count": {
+                    "type": "integer"
+                },
+                "total_area_ha": {
+                    "type": "number"
+                }
+            }
+        },
+        "domain.MapCropsResponse": {
+            "type": "object",
+            "properties": {
+                "features": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MapCropFeature"
+                    }
+                },
+                "fields_without_crop": {
+                    "description": "Terenurile fără cultură în sezon (gri pe hartă).",
+                    "type": "integer"
+                },
+                "fields_without_crop_area_ha": {
+                    "type": "number"
+                },
+                "season": {
+                    "$ref": "#/definitions/domain.Season"
+                },
+                "summary": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MapCropSummary"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MapFieldWork": {
+            "type": "object",
+            "properties": {
+                "actual_end_at": {
+                    "type": "string"
+                },
+                "actual_start_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "implement_name": {
+                    "type": "string"
+                },
+                "machine_name": {
+                    "type": "string"
+                },
+                "operator_name": {
+                    "type": "string"
+                },
+                "planned_end_at": {
+                    "type": "string"
+                },
+                "planned_start_at": {
+                    "type": "string"
+                },
+                "resources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MapWorkResource"
+                    }
+                },
+                "status": {
+                    "$ref": "#/definitions/domain.FieldOperationStatus"
+                },
+                "template_name": {
+                    "type": "string"
+                },
+                "total_cost": {
+                    "type": "number"
+                },
+                "type": {
+                    "$ref": "#/definitions/domain.OperationType"
+                },
+                "type_label": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MapFieldWorksResponse": {
+            "type": "object",
+            "properties": {
+                "field_id": {
+                    "type": "string"
+                },
+                "field_name": {
+                    "type": "string"
+                },
+                "total_cost": {
+                    "type": "number"
+                },
+                "works": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MapFieldWork"
+                    }
+                }
+            }
+        },
+        "domain.MapStageStatus": {
+            "type": "string",
+            "enum": [
+                "in_progress",
+                "done",
+                "none"
+            ],
+            "x-enum-varnames": [
+                "MapStageInProgress",
+                "MapStageDone",
+                "MapStageNone"
+            ]
+        },
+        "domain.MapStageSummary": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string"
+                },
+                "fields_count": {
+                    "type": "integer"
+                },
+                "in_progress_count": {
+                    "type": "integer"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "stage": {
+                    "$ref": "#/definitions/domain.OperationType"
+                },
+                "total_area_ha": {
+                    "type": "number"
+                }
+            }
+        },
+        "domain.MapWorkFeature": {
+            "type": "object",
+            "properties": {
+                "geometry": {
+                    "type": "object"
+                },
+                "properties": {
+                    "$ref": "#/definitions/domain.MapWorkProperties"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MapWorkProperties": {
+            "type": "object",
+            "properties": {
+                "area_ha": {
+                    "type": "number"
+                },
+                "days_in_stage": {
+                    "description": "Zile de la începutul lucrării în desfășurare sau de la finalizarea ultimei lucrări.",
+                    "type": "integer"
+                },
+                "field_id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "next_work_date": {
+                    "type": "string"
+                },
+                "next_work_label": {
+                    "type": "string"
+                },
+                "next_work_type": {
+                    "$ref": "#/definitions/domain.OperationType"
+                },
+                "stage": {
+                    "description": "Etapa = tipul operațiunii în desfășurare sau, altfel, al ultimei finalizate.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.OperationType"
+                        }
+                    ]
+                },
+                "stage_color": {
+                    "type": "string"
+                },
+                "stage_date": {
+                    "type": "string"
+                },
+                "stage_label": {
+                    "type": "string"
+                },
+                "stage_status": {
+                    "$ref": "#/definitions/domain.MapStageStatus"
+                }
+            }
+        },
+        "domain.MapWorkResource": {
+            "type": "object",
+            "properties": {
+                "cost": {
+                    "type": "number"
+                },
+                "quantity": {
+                    "type": "number"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "resource_name": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.MapWorksResponse": {
+            "type": "object",
+            "properties": {
+                "features": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MapWorkFeature"
+                    }
+                },
+                "fields_without_works": {
+                    "description": "Terenurile fără nicio lucrare începută sau finalizată (gri pe hartă).",
+                    "type": "integer"
+                },
+                "fields_without_works_area_ha": {
+                    "type": "number"
+                },
+                "summary": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.MapStageSummary"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.OperationTemplate": {
             "type": "object",
             "properties": {
@@ -4972,6 +5710,79 @@
                 "OperatorStatusActive",
                 "OperatorStatusInactive"
             ]
+        },
+        "domain.ReportCompare": {
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/definitions/domain.ReportCompareSide"
+                },
+                "b": {
+                    "$ref": "#/definitions/domain.ReportCompareSide"
+                },
+                "kind": {
+                    "$ref": "#/definitions/domain.ReportCompareKind"
+                },
+                "period": {
+                    "$ref": "#/definitions/domain.ReportPeriod"
+                }
+            }
+        },
+        "domain.ReportCompareKind": {
+            "type": "string",
+            "enum": [
+                "operators",
+                "machines",
+                "seasons"
+            ],
+            "x-enum-varnames": [
+                "ReportCompareOperators",
+                "ReportCompareMachines",
+                "ReportCompareSeasons"
+            ]
+        },
+        "domain.ReportCompareSide": {
+            "type": "object",
+            "properties": {
+                "by_crop": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ReportCropStat"
+                    }
+                },
+                "by_type": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ReportOperationTypeStat"
+                    }
+                },
+                "crop_totals": {
+                    "$ref": "#/definitions/domain.ReportCropsTotals"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "metrics": {
+                    "$ref": "#/definitions/domain.ReportOperationsMetrics"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "season": {
+                    "description": "Doar pentru sezoane: perioada sezonului și producția pe culturi.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.Season"
+                        }
+                    ]
+                },
+                "timeline": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ReportTimeBucket"
+                    }
+                }
+            }
         },
         "domain.ReportCropStat": {
             "type": "object",

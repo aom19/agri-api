@@ -27,6 +27,7 @@ const (
 	permFieldsWrite            = "fields:write"
 	permImplementsRead         = "implements:read"
 	permImplementsWrite        = "implements:write"
+	permMapRead                = "map:read"
 	permMachinesRead           = "machines:read"
 	permMachinesWrite          = "machines:write"
 	permNotificationsRead      = "notifications:read"
@@ -59,6 +60,7 @@ type AppDeps struct {
 	FieldOperationCompletionService *usecase.FieldOperationCompletionService
 	WeatherService                  *usecase.WeatherService
 	AuditService                    *usecase.AuditService
+	MapService                      *usecase.MapService
 	NotificationService             *usecase.NotificationService
 	AuditRepo                       repository.AuditRepository
 	AuthService                     *usecase.AuthService
@@ -130,6 +132,13 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/reports/compare", perm(permReportsRead), reportHandler.Compare)
 	api.GET("/reports/weather", perm(permReportsRead), reportHandler.GetWeather)
 	api.POST("/reports/summary/email", perm(permReportsRead), reportHandler.SendSummaryEmail)
+
+	// ─── Map ──────────────────────────────────────────────────────────────────
+	// Terenurile ca GeoJSON, colorate după cultura curentă sau după starea lucrărilor.
+	mapHandler := handlers.NewMapHandler(deps.MapService)
+	api.GET("/map/crops", perm(permMapRead), mapHandler.GetCrops)
+	api.GET("/map/works", perm(permMapRead), mapHandler.GetWorks)
+	api.GET("/map/fields/:id/works", perm(permMapRead), mapHandler.GetFieldWorks)
 
 	// ─── Seasons, crops, field crops ─────────────────────────────────────────
 	cropHandler := handlers.NewCropHandler(deps.CropService, deps.AuditService)

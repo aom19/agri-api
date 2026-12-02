@@ -1260,3 +1260,42 @@ func (m *reportRepoMock) GetFieldCropRows(seasonID int64, fieldID string) ([]dom
 	}
 	return nil, nil
 }
+
+// ─── Map ─────────────────────────────────────────────────────────────────────
+
+type mapRepoMock struct {
+	fields     []domain.MapField
+	fieldCrops []domain.MapFieldCrop
+	lastWorks  []domain.MapLastWork
+	stageOps   []domain.MapStageOperation
+	fieldWorks []domain.MapFieldWork
+
+	gotSeasonID  int64
+	gotLastUntil *time.Time
+	gotLimit     int
+}
+
+func (m *mapRepoMock) ListFields() ([]domain.MapField, error) { return m.fields, nil }
+func (m *mapRepoMock) GetField(id string) (*domain.MapField, error) {
+	for _, field := range m.fields {
+		if field.ID == id {
+			return &field, nil
+		}
+	}
+	return nil, nil
+}
+func (m *mapRepoMock) ListSeasonFieldCrops(seasonID int64) ([]domain.MapFieldCrop, error) {
+	m.gotSeasonID = seasonID
+	return m.fieldCrops, nil
+}
+func (m *mapRepoMock) ListLastWorks(until *time.Time) ([]domain.MapLastWork, error) {
+	m.gotLastUntil = until
+	return m.lastWorks, nil
+}
+func (m *mapRepoMock) ListStageOperations() ([]domain.MapStageOperation, error) {
+	return m.stageOps, nil
+}
+func (m *mapRepoMock) ListFieldWorks(_ string, limit int) ([]domain.MapFieldWork, error) {
+	m.gotLimit = limit
+	return m.fieldWorks, nil
+}
