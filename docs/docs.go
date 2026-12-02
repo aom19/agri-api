@@ -15,7 +15,7 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
-        "/assignments": {
+        "/audit-log": {
             "get": {
                 "security": [
                     {
@@ -26,294 +26,61 @@ const docTemplate = `{
                     "application/json"
                 ],
                 "tags": [
-                    "assignments"
+                    "audit"
                 ],
-                "summary": "Listare asignari",
+                "summary": "Jurnal de audit",
                 "parameters": [
                     {
+                        "type": "string",
+                        "description": "Tipul entității",
+                        "name": "entity_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Id-ul entității",
+                        "name": "entity_id",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
-                        "default": 1,
-                        "description": "Numar pagina",
+                        "description": "Fără page: numărul de intrări (implicit 100, maxim 500)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1)",
                         "name": "page",
                         "in": "query"
                     },
                     {
                         "type": "integer",
-                        "default": 10,
-                        "description": "Rezultate per pagina",
-                        "name": "limit",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Filtru status",
-                        "name": "status",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Filtru operator",
-                        "name": "operator_id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Filtru masina",
-                        "name": "machine_id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "default": "start_date",
-                        "description": "Camp sortare",
-                        "name": "sort_by",
-                        "in": "query"
-                    },
-                    {
-                        "enum": [
-                            "asc",
-                            "desc"
-                        ],
-                        "type": "string",
-                        "default": "asc",
-                        "description": "Ordine",
-                        "name": "order",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
                         "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/dto.PaginatedAssignmentsResponse"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "assignments"
-                ],
-                "summary": "Creare asignare",
-                "parameters": [
-                    {
-                        "description": "Date asignare",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handlers.CreateAssigmentRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/domain.Assigment"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
+                        "description": "Cu page: pagina; fără page: tabloul domain.AuditEntry",
                         "schema": {
                             "type": "object",
                             "properties": {
-                                "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/assignments/{id}": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "assignments"
-                ],
-                "summary": "Obtinere asignare",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "ID asignare",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/domain.Assigment"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "assignments"
-                ],
-                "summary": "Stergere asignare",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "ID asignare",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "message": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "patch": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "assignments"
-                ],
-                "summary": "Actualizare asignare",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "ID asignare",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Date actualizare",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handlers.CreateAssigmentRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/domain.Assigment"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/assignments/{id}/close": {
-            "patch": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "assignments"
-                ],
-                "summary": "Inchidere asignare",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "ID asignare",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "message": {
-                                    "type": "string"
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.AuditEntry"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
                                 }
                             }
                         }
@@ -556,6 +323,9 @@ const docTemplate = `{
                                 "access_token": {
                                     "type": "string"
                                 },
+                                "must_change_password": {
+                                    "type": "boolean"
+                                },
                                 "refresh_token": {
                                     "type": "string"
                                 }
@@ -686,9 +456,6 @@ const docTemplate = `{
                                     "type": "string"
                                 },
                                 "password": {
-                                    "type": "string"
-                                },
-                                "role": {
                                     "type": "string"
                                 }
                             }
@@ -853,13 +620,41 @@ const docTemplate = `{
                     "crops"
                 ],
                 "summary": "Culturi",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.Crop",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.Crop"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Crop"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
                             }
                         }
                     }
@@ -1175,15 +970,53 @@ const docTemplate = `{
                         "description": "Filtru teren",
                         "name": "field_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru stare: open, closed, compromised",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Caută în numele terenului sau al culturii",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.FieldCrop",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.FieldCrop"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.FieldCrop"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
                             }
                         }
                     }
@@ -1351,6 +1184,73 @@ const docTemplate = `{
                 }
             }
         },
+        "/field-crops/{id}/close": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crops"
+                ],
+                "summary": "Închidere cultură pe teren",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID cultură pe teren",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Starea finală",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.closeFieldCropRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.FieldCrop"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/field-crops/{id}/harvest": {
             "post": {
                 "security": [
@@ -1394,6 +1294,246 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-crops/{id}/reopen": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "crops"
+                ],
+                "summary": "Redeschidere cultură pe teren",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID cultură pe teren",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.FieldCrop"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-operations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Listare lucrări pe teren",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Status; mai multe separate prin virgulă (planned,in_progress)",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Teren",
+                        "name": "field_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tipul operațiunii",
+                        "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Mașină",
+                        "name": "machine_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Operator",
+                        "name": "operator_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cu page: pagina; fără page: tabloul dto.FieldOperationResponse",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/dto.FieldOperationResponse"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-operations/conflicts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lucrările planificate sau în lucru care folosesc același operator, aceeași mașină sau același echipament într-un interval suprapus. Avertisment pentru formular; salvarea nu e blocată.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Suprapuneri de resurse pentru o lucrare",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Lucrarea editată (nu intră în rezultat)",
+                        "name": "exclude_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Operator",
+                        "name": "operator_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Mașină",
+                        "name": "machine_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Echipament",
+                        "name": "implement_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Începutul planificat (RFC3339)",
+                        "name": "planned_start_at",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Sfârșitul planificat (RFC3339; lipsă = o oră)",
+                        "name": "planned_end_at",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/dto.FieldOperationConflict"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "type": "object",
                             "properties": {
@@ -1484,6 +1624,177 @@ const docTemplate = `{
                 }
             }
         },
+        "/field-operations/{id}/consumption-estimate": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Estimare consum la finalizare",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID operațiune",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "number",
+                        "description": "Suprafața realizată (implicit cea planificată)",
+                        "name": "area_ha",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.ConsumptionEstimate"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/fields": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "fields"
+                ],
+                "summary": "Listare terenuri",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Nume sau număr cadastral",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Suprafață minimă (ha)",
+                        "name": "min_area",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Suprafață maximă (ha)",
+                        "name": "max_area",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "name (implicit) sau area",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "asc (implicit) sau desc",
+                        "name": "order",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cu page: pagina; fără page: tabloul domain.Field",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Field"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                },
+                                "total_area_ha": {
+                                    "type": "number"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "produces": [
@@ -1522,13 +1833,58 @@ const docTemplate = `{
                     "implements"
                 ],
                 "summary": "Listare utilaje agricole",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Căutare text",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.Implement",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.Implement"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Implement"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
                             }
                         }
                     }
@@ -1840,13 +2196,58 @@ const docTemplate = `{
                     "machines"
                 ],
                 "summary": "Listare mașini",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Căutare text",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.Machine",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.Machine"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Machine"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
                             }
                         }
                     }
@@ -2056,6 +2457,78 @@ const docTemplate = `{
                 }
             }
         },
+        "/operation-templates": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Listare template-uri de operațiuni",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Nume, unitate sau tipul operațiunii",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cu page: pagina; fără page: tabloul domain.OperationTemplate",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.OperationTemplate"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/operators": {
             "get": {
                 "security": [
@@ -2070,13 +2543,58 @@ const docTemplate = `{
                     "operators"
                 ],
                 "summary": "Listare operatori",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Căutare text",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.Operator",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.Operator"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Operator"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
                             }
                         }
                     }
@@ -2579,9 +3097,9 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Filtru tip operațiune",
-                        "name": "operation_type_id",
+                        "type": "string",
+                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "name": "operation_type",
                         "in": "query"
                     },
                     {
@@ -2663,9 +3181,9 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Filtru tip operațiune",
-                        "name": "operation_type_id",
+                        "type": "string",
+                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "name": "operation_type",
                         "in": "query"
                     },
                     {
@@ -2747,9 +3265,9 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Filtru tip operațiune",
-                        "name": "operation_type_id",
+                        "type": "string",
+                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "name": "operation_type",
                         "in": "query"
                     },
                     {
@@ -2831,9 +3349,9 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Filtru tip operațiune",
-                        "name": "operation_type_id",
+                        "type": "string",
+                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "name": "operation_type",
                         "in": "query"
                     },
                     {
@@ -2915,9 +3433,9 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Filtru tip operațiune",
-                        "name": "operation_type_id",
+                        "type": "string",
+                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "name": "operation_type",
                         "in": "query"
                     },
                     {
@@ -2946,136 +3464,6 @@ const docTemplate = `{
                             "type": "object",
                             "properties": {
                                 "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/reports/subscription": {
-            "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "reports"
-                ],
-                "summary": "Abonament raport e-mail",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/domain.ReportSubscription"
-                        }
-                    },
-                    "204": {
-                        "description": "No Content"
-                    }
-                }
-            },
-            "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "reports"
-                ],
-                "summary": "Setare abonament raport e-mail",
-                "parameters": [
-                    {
-                        "description": "Abonamentul",
-                        "name": "payload",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handlers.reportSubscriptionRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/domain.ReportSubscription"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "error": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "tags": [
-                    "reports"
-                ],
-                "summary": "Dezactivare abonament raport e-mail",
-                "responses": {
-                    "204": {
-                        "description": "No Content"
-                    }
-                }
-            }
-        },
-        "/reports/subscription/send-now": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "reports"
-                ],
-                "summary": "Trimitere imediată raport e-mail",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "message": {
                                     "type": "string"
                                 }
                             }
@@ -3129,9 +3517,9 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Filtru tip operațiune",
-                        "name": "operation_type_id",
+                        "type": "string",
+                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "name": "operation_type",
                         "in": "query"
                     },
                     {
@@ -3152,6 +3540,71 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/domain.ReportSummary"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/reports/summary/email": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reports"
+                ],
+                "summary": "Trimitere sumar pe e-mail",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Data de început (YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data de sfârșit (YYYY-MM-DD)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
                         }
                     },
                     "400": {
@@ -3245,6 +3698,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/resources": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "resources"
+                ],
+                "summary": "Resurse",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Categoria tipului de resursă (fuel, seed, harvest…)",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Text căutat în nume, tip, categorie sau unitate",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cu page: pagina; fără page: tabloul domain.Resource",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Resource"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/resources/category-counts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "resources"
+                ],
+                "summary": "Resurse pe categorii",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.CategoryCounts"
+                        }
+                    }
+                }
+            }
+        },
         "/seasons": {
             "get": {
                 "security": [
@@ -3259,13 +3814,41 @@ const docTemplate = `{
                     "crops"
                 ],
                 "summary": "Sezoane",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.Season",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.Season"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Season"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
                             }
                         }
                     }
@@ -3450,12 +4033,6 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "integer",
-                        "description": "Filtru stoc",
-                        "name": "stock_id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
                         "description": "Filtru resursă",
                         "name": "resource_id",
                         "in": "query"
@@ -3483,15 +4060,41 @@ const docTemplate = `{
                         "description": "Număr maxim (implicit 200, maxim 500)",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, ultimele ` + "`" + `limit` + "`" + ` mișcări ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "Cu page: pagina; fără page: tabloul domain.StockMovement",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/domain.StockMovement"
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.StockMovement"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
                             }
                         }
                     },
@@ -3589,8 +4192,85 @@ const docTemplate = `{
                 }
             }
         },
+        "/users": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "Listare utilizatori",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "E-mail sau rol",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină (implicit 25, maxim 200)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cu page: pagina; fără page: tabloul domain.User",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.User"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/weather/current": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -3657,62 +4337,114 @@ const docTemplate = `{
             "enum": [
                 "active",
                 "maintenance",
-                "inactive",
-                "active",
-                "maintenance",
                 "inactive"
             ],
             "x-enum-varnames": [
                 "AssetStatusActive",
                 "AssetStatusMaintenance",
-                "AssetStatusInactive",
-                "MachineStatusActive",
-                "MachineStatusMaintenance",
-                "MachineStatusInactive"
+                "AssetStatusInactive"
             ]
         },
-        "domain.Assigment": {
+        "domain.AuditEntry": {
             "type": "object",
             "properties": {
-                "createdAt": {
+                "action": {
                     "type": "string"
                 },
-                "deletedAt": {
+                "actor_id": {
+                    "type": "integer"
+                },
+                "actor_name": {
                     "type": "string"
                 },
-                "end_date": {
+                "changes": {
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "entity_id": {
+                    "type": "string"
+                },
+                "entity_name": {
+                    "type": "string"
+                },
+                "entity_type": {
                     "type": "string"
                 },
                 "id": {
                     "type": "integer"
-                },
-                "machine_id": {
-                    "type": "integer"
-                },
-                "operator_id": {
-                    "type": "integer"
-                },
-                "start_date": {
-                    "type": "string"
-                },
-                "status": {
-                    "$ref": "#/definitions/domain.AssigmentStatus"
-                },
-                "updatedAt": {
-                    "type": "string"
                 }
             }
         },
-        "domain.AssigmentStatus": {
-            "type": "string",
-            "enum": [
-                "active",
-                "closed"
-            ],
-            "x-enum-varnames": [
-                "AssigmentStatusActive",
-                "AssigmentStatusClosed"
-            ]
+        "domain.CategoryCount": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.CategoryCounts": {
+            "type": "object",
+            "properties": {
+                "by_category": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.CategoryCount"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.ConsumptionEstimate": {
+            "type": "object",
+            "properties": {
+                "area_ha": {
+                    "type": "number"
+                },
+                "fuel_resources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.FuelStock"
+                    }
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ConsumptionEstimateItem"
+                    }
+                }
+            }
+        },
+        "domain.ConsumptionEstimateItem": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "quantity": {
+                    "type": "number"
+                },
+                "quantity_per_unit": {
+                    "type": "number"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "resource_name": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
         },
         "domain.Crop": {
             "type": "object",
@@ -3842,9 +4574,41 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.Field": {
+            "type": "object",
+            "properties": {
+                "area_ha": {
+                    "type": "number"
+                },
+                "cadastral_number": {
+                    "type": "string"
+                },
+                "createdAt": {
+                    "type": "string"
+                },
+                "deletedAt": {
+                    "type": "string"
+                },
+                "geometry": {
+                    "type": "object"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.FieldCrop": {
             "type": "object",
             "properties": {
+                "closed_at": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -3890,10 +4654,19 @@ const docTemplate = `{
                 "production_total": {
                     "type": "number"
                 },
+                "season_end": {
+                    "type": "string"
+                },
                 "season_id": {
                     "type": "integer"
                 },
                 "season_name": {
+                    "type": "string"
+                },
+                "season_start": {
+                    "type": "string"
+                },
+                "status": {
                     "type": "string"
                 },
                 "updated_at": {
@@ -3915,6 +4688,23 @@ const docTemplate = `{
                 },
                 "resource_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "domain.FuelStock": {
+            "type": "object",
+            "properties": {
+                "quantity": {
+                    "type": "number"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "resource_name": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": "string"
                 }
             }
         },
@@ -4058,25 +4848,6 @@ const docTemplate = `{
                 }
             }
         },
-        "domain.MachineStatus": {
-            "type": "string",
-            "enum": [
-                "active",
-                "maintenance",
-                "inactive",
-                "active",
-                "maintenance",
-                "inactive"
-            ],
-            "x-enum-varnames": [
-                "AssetStatusActive",
-                "AssetStatusMaintenance",
-                "AssetStatusInactive",
-                "MachineStatusActive",
-                "MachineStatusMaintenance",
-                "MachineStatusInactive"
-            ]
-        },
         "domain.MachineType": {
             "type": "string",
             "enum": [
@@ -4098,26 +4869,90 @@ const docTemplate = `{
                 "MachineTypeOther"
             ]
         },
-        "domain.Operator": {
+        "domain.OperationTemplate": {
             "type": "object",
             "properties": {
-                "allowed_machine_types": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.MachineType"
-                    }
-                },
-                "createdAt": {
+                "created_at": {
                     "type": "string"
                 },
-                "deletedAt": {
+                "crop_id": {
+                    "type": "integer"
+                },
+                "crop_name": {
                     "type": "string"
                 },
-                "email": {
+                "description": {
                     "type": "string"
                 },
                 "id": {
                     "type": "integer"
+                },
+                "implement_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "machine_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operation_type": {
+                    "$ref": "#/definitions/domain.OperationType"
+                },
+                "resources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.TemplateResource"
+                    }
+                },
+                "unit": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.OperationType": {
+            "type": "string",
+            "enum": [
+                "soil_preparation",
+                "seeding",
+                "fertilization",
+                "spraying",
+                "harvesting",
+                "irrigation"
+            ],
+            "x-enum-varnames": [
+                "OperationTypeSoilPreparation",
+                "OperationTypeSeeding",
+                "OperationTypeFertilization",
+                "OperationTypeSpraying",
+                "OperationTypeHarvesting",
+                "OperationTypeIrrigation"
+            ]
+        },
+        "domain.Operator": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "description": "Email este gol când contul are doar o adresă tehnică.",
+                    "type": "string"
+                },
+                "first_name": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_name": {
+                    "type": "string"
                 },
                 "name": {
                     "type": "string"
@@ -4130,12 +4965,6 @@ const docTemplate = `{
                 },
                 "status": {
                     "$ref": "#/definitions/domain.OperatorStatus"
-                },
-                "updatedAt": {
-                    "type": "string"
-                },
-                "user_id": {
-                    "type": "integer"
                 }
             }
         },
@@ -4243,6 +5072,9 @@ const docTemplate = `{
         "domain.ReportFieldCropRow": {
             "type": "object",
             "properties": {
+                "closed_at": {
+                    "type": "string"
+                },
                 "cost_per_ha": {
                     "type": "number"
                 },
@@ -4300,10 +5132,25 @@ const docTemplate = `{
                 "real_cost": {
                     "type": "number"
                 },
+                "season_end": {
+                    "type": "string"
+                },
                 "season_id": {
                     "type": "integer"
                 },
                 "season_name": {
+                    "type": "string"
+                },
+                "season_start": {
+                    "type": "string"
+                },
+                "secondary_products": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.ReportSecondaryProduct"
+                    }
+                },
+                "status": {
                     "type": "string"
                 },
                 "updated_at": {
@@ -4436,19 +5283,6 @@ const docTemplate = `{
                     "$ref": "#/definitions/domain.ReportPeriod"
                 }
             }
-        },
-        "domain.ReportFrequency": {
-            "type": "string",
-            "enum": [
-                "daily",
-                "weekly",
-                "monthly"
-            ],
-            "x-enum-varnames": [
-                "ReportFrequencyDaily",
-                "ReportFrequencyWeekly",
-                "ReportFrequencyMonthly"
-            ]
         },
         "domain.ReportImplementRow": {
             "type": "object",
@@ -4674,8 +5508,8 @@ const docTemplate = `{
                 "estimated_cost": {
                     "type": "number"
                 },
-                "operation_type_id": {
-                    "type": "integer"
+                "operation_type": {
+                    "$ref": "#/definitions/domain.OperationType"
                 },
                 "operation_type_name": {
                     "type": "string"
@@ -4789,12 +5623,6 @@ const docTemplate = `{
                 "active_assignments": {
                     "type": "integer"
                 },
-                "allowed_machine_types": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                },
                 "completed_count": {
                     "type": "integer"
                 },
@@ -4893,6 +5721,26 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.ReportSecondaryProduct": {
+            "type": "object",
+            "properties": {
+                "quantity": {
+                    "type": "number"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "resource_name": {
+                    "type": "string"
+                },
+                "total_value": {
+                    "type": "number"
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.ReportStockRow": {
             "type": "object",
             "properties": {
@@ -4969,38 +5817,6 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/domain.ReportNamedValue"
                     }
-                }
-            }
-        },
-        "domain.ReportSubscription": {
-            "type": "object",
-            "properties": {
-                "created_at": {
-                    "type": "string"
-                },
-                "frequency": {
-                    "$ref": "#/definitions/domain.ReportFrequency"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "is_active": {
-                    "type": "boolean"
-                },
-                "last_sent_at": {
-                    "type": "string"
-                },
-                "send_hour": {
-                    "type": "integer"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "user_id": {
-                    "type": "integer"
-                },
-                "weekday": {
-                    "type": "integer"
                 }
             }
         },
@@ -5093,6 +5909,85 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.Resource": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "minimum_quantity": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "price_per_unit": {
+                    "type": "number"
+                },
+                "quantity": {
+                    "type": "number"
+                },
+                "resource_type": {
+                    "$ref": "#/definitions/domain.ResourceType"
+                },
+                "resource_type_id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.ResourceCategory": {
+            "type": "string",
+            "enum": [
+                "fuel",
+                "fertilizer",
+                "seed",
+                "pesticide",
+                "water",
+                "harvest",
+                "other"
+            ],
+            "x-enum-varnames": [
+                "ResourceCategoryFuel",
+                "ResourceCategoryFertilizer",
+                "ResourceCategorySeed",
+                "ResourceCategoryPesticide",
+                "ResourceCategoryWater",
+                "ResourceCategoryHarvest",
+                "ResourceCategoryOther"
+            ]
+        },
+        "domain.ResourceType": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "$ref": "#/definitions/domain.ResourceCategory"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "default_unit": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.Season": {
             "type": "object",
             "properties": {
@@ -5100,6 +5995,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "end_date": {
+                    "description": "EndDate e nil cât timp sezonul e în curs; se completează când sezonul se încheie.",
                     "type": "string"
                 },
                 "id": {
@@ -5167,9 +6063,6 @@ const docTemplate = `{
                 "resulting_quantity": {
                     "type": "number"
                 },
-                "stock_id": {
-                    "type": "integer"
-                },
                 "total_cost": {
                     "type": "number"
                 },
@@ -5193,6 +6086,65 @@ const docTemplate = `{
                 "StockMovementOut",
                 "StockMovementAdjustment"
             ]
+        },
+        "domain.TemplateResource": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "quantity_per_unit": {
+                    "type": "number"
+                },
+                "resource": {
+                    "$ref": "#/definitions/domain.Resource"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "template_id": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.User": {
+            "type": "object",
+            "properties": {
+                "disabled": {
+                    "type": "boolean"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "email_confirmed": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "must_change_password": {
+                    "description": "MustChangePassword e setat pe conturile cu parolă provizorie (ex. administratorul creat la\npornire): până la schimbarea parolei, API-ul acceptă doar schimbarea ei, profilul și logout.",
+                    "type": "boolean"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "role_code": {
+                    "type": "string"
+                },
+                "role_id": {
+                    "type": "integer"
+                }
+            }
         },
         "domain.UserProfile": {
             "type": "object",
@@ -5311,19 +6263,122 @@ const docTemplate = `{
                 }
             }
         },
-        "dto.AssigmentResponse": {
+        "dto.FieldOperationConflict": {
             "type": "object",
             "properties": {
-                "end_date": {
+                "end_at": {
                     "type": "string"
+                },
+                "field_name": {
+                    "type": "string"
+                },
+                "operation_id": {
+                    "type": "integer"
+                },
+                "operation_type_name": {
+                    "type": "string"
+                },
+                "resources": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "start_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.FieldOperationResponse": {
+            "type": "object",
+            "properties": {
+                "actual_duration_minutes": {
+                    "type": "integer"
+                },
+                "actual_end_at": {
+                    "type": "string"
+                },
+                "actual_start_at": {
+                    "type": "string"
+                },
+                "area_completed_ha": {
+                    "type": "number"
+                },
+                "area_planned_ha": {
+                    "type": "number"
+                },
+                "completion_notes": {
+                    "type": "string"
+                },
+                "conflicts": {
+                    "description": "Conflicts sunt celelalte lucrări planificate sau în lucru care folosesc același operator,\naceeași mașină sau același echipament într-un interval suprapus. Doar avertisment: nu\nblochează salvarea, ci doar pornirea cât timp o lucrare suprapusă e în lucru.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.FieldOperationConflict"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "crop_name": {
+                    "type": "string"
+                },
+                "field_crop_id": {
+                    "type": "integer"
+                },
+                "field_geometry": {
+                    "type": "object"
+                },
+                "field_id": {
+                    "type": "string"
+                },
+                "field_name": {
+                    "type": "string"
+                },
+                "fuel_used_l": {
+                    "type": "number"
                 },
                 "id": {
                     "type": "integer"
+                },
+                "implement_id": {
+                    "type": "integer"
+                },
+                "implement_name": {
+                    "type": "string"
+                },
+                "implement_status": {
+                    "type": "string"
+                },
+                "machine_hours": {
+                    "type": "number"
                 },
                 "machine_id": {
                     "type": "integer"
                 },
                 "machine_name": {
+                    "type": "string"
+                },
+                "machine_status": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "operation_template_id": {
+                    "type": "integer"
+                },
+                "operation_template_name": {
+                    "type": "string"
+                },
+                "operation_type": {
+                    "description": "OperationType este tipul efectiv: al template-ului, sau tipul propriu fără template.",
+                    "type": "string"
+                },
+                "operation_type_name": {
                     "type": "string"
                 },
                 "operator_id": {
@@ -5332,69 +6387,20 @@ const docTemplate = `{
                 "operator_name": {
                     "type": "string"
                 },
-                "start_date": {
+                "planned_end_at": {
+                    "type": "string"
+                },
+                "planned_start_at": {
+                    "type": "string"
+                },
+                "season_name": {
                     "type": "string"
                 },
                 "status": {
                     "type": "string"
-                }
-            }
-        },
-        "dto.PaginatedAssignmentsResponse": {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/dto.AssigmentResponse"
-                    }
                 },
-                "meta": {
-                    "$ref": "#/definitions/dto.PaginationMeta"
-                }
-            }
-        },
-        "dto.PaginationMeta": {
-            "type": "object",
-            "properties": {
-                "limit": {
-                    "type": "integer"
-                },
-                "page": {
-                    "type": "integer"
-                },
-                "total": {
-                    "type": "integer"
-                },
-                "total_pages": {
-                    "type": "integer"
-                }
-            }
-        },
-        "handlers.CreateAssigmentRequest": {
-            "type": "object",
-            "required": [
-                "end_date",
-                "machine_id",
-                "operator_id",
-                "start_date",
-                "status"
-            ],
-            "properties": {
-                "end_date": {
+                "updated_at": {
                     "type": "string"
-                },
-                "machine_id": {
-                    "type": "integer"
-                },
-                "operator_id": {
-                    "type": "integer"
-                },
-                "start_date": {
-                    "type": "string"
-                },
-                "status": {
-                    "$ref": "#/definitions/domain.AssigmentStatus"
                 }
             }
         },
@@ -5484,19 +6490,16 @@ const docTemplate = `{
         "handlers.CreateOperatorRequest": {
             "type": "object",
             "required": [
-                "name"
+                "first_name"
             ],
             "properties": {
-                "allowed_machine_types": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.MachineType"
-                    }
-                },
                 "email": {
                     "type": "string"
                 },
-                "name": {
+                "first_name": {
+                    "type": "string"
+                },
+                "last_name": {
                     "type": "string"
                 },
                 "notes": {
@@ -5504,9 +6507,6 @@ const docTemplate = `{
                 },
                 "phone": {
                     "type": "string"
-                },
-                "user_id": {
-                    "type": "integer"
                 }
             }
         },
@@ -5593,7 +6593,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
-                    "$ref": "#/definitions/domain.MachineStatus"
+                    "$ref": "#/definitions/domain.AssetStatus"
                 },
                 "type": {
                     "$ref": "#/definitions/domain.MachineType"
@@ -5609,19 +6609,16 @@ const docTemplate = `{
         "handlers.UpdateOperatorRequest": {
             "type": "object",
             "required": [
-                "name"
+                "first_name"
             ],
             "properties": {
-                "allowed_machine_types": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.MachineType"
-                    }
-                },
                 "email": {
                     "type": "string"
                 },
-                "name": {
+                "first_name": {
+                    "type": "string"
+                },
+                "last_name": {
                     "type": "string"
                 },
                 "notes": {
@@ -5629,9 +6626,31 @@ const docTemplate = `{
                 },
                 "phone": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.closeFieldCropRequest": {
+            "type": "object",
+            "required": [
+                "closed_at",
+                "status"
+            ],
+            "properties": {
+                "closed_at": {
+                    "type": "string"
                 },
-                "user_id": {
-                    "type": "integer"
+                "notes": {
+                    "type": "string"
+                },
+                "production_total": {
+                    "type": "number"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "closed",
+                        "compromised"
+                    ]
                 }
             }
         },
@@ -5646,6 +6665,9 @@ const docTemplate = `{
                 },
                 "consume_from_template": {
                     "type": "boolean"
+                },
+                "fuel_resource_id": {
+                    "type": "integer"
                 },
                 "fuel_used_l": {
                     "type": "number"
@@ -5680,9 +6702,13 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "movement_type",
-                "stock_id"
+                "resource_id"
             ],
             "properties": {
+                "field_crop_id": {
+                    "description": "FieldCropID leagă intrarea de cultura pe teren care a produs-o (ex. paie după grâu).",
+                    "type": "integer"
+                },
                 "field_operation_id": {
                     "type": "integer"
                 },
@@ -5700,7 +6726,7 @@ const docTemplate = `{
                 "quantity": {
                     "type": "number"
                 },
-                "stock_id": {
+                "resource_id": {
                     "type": "integer"
                 },
                 "unit_cost": {
@@ -5739,6 +6765,9 @@ const docTemplate = `{
                 "season_id"
             ],
             "properties": {
+                "closed_at": {
+                    "type": "string"
+                },
                 "crop_id": {
                     "type": "integer"
                 },
@@ -5765,6 +6794,10 @@ const docTemplate = `{
                 },
                 "season_id": {
                     "type": "integer"
+                },
+                "status": {
+                    "description": "Status e folosit doar la creare (implicit open); după aceea se schimbă prin close/reopen.",
+                    "type": "string"
                 }
             }
         },
@@ -5779,40 +6812,15 @@ const docTemplate = `{
                 }
             }
         },
-        "handlers.reportSubscriptionRequest": {
-            "type": "object",
-            "required": [
-                "frequency"
-            ],
-            "properties": {
-                "frequency": {
-                    "type": "string",
-                    "enum": [
-                        "daily",
-                        "weekly",
-                        "monthly"
-                    ]
-                },
-                "is_active": {
-                    "type": "boolean"
-                },
-                "send_hour": {
-                    "type": "integer"
-                },
-                "weekday": {
-                    "type": "integer"
-                }
-            }
-        },
         "handlers.seasonRequest": {
             "type": "object",
             "required": [
-                "end_date",
                 "name",
                 "start_date"
             ],
             "properties": {
                 "end_date": {
+                    "description": "Opțional: lipsă sau null = sezon în curs.",
                     "type": "string"
                 },
                 "is_active": {

@@ -25,6 +25,11 @@ func (service *StockMovementService) List(filter domain.StockMovementFilter) ([]
 	return service.repo.List(filter)
 }
 
+// ListPage întoarce mișcările filtrate; cu page, doar pagina cerută și totalul.
+func (service *StockMovementService) ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error) {
+	return service.repo.ListPage(filter, page)
+}
+
 // StockMovementResult conține mișcarea înregistrată și starea stocului față de pragul minim.
 type StockMovementResult struct {
 	Movement     *domain.StockMovement
@@ -34,8 +39,8 @@ type StockMovementResult struct {
 
 // Create înregistrează o mișcare manuală (recepție, consum sau ajustare de inventar).
 func (service *StockMovementService) Create(input domain.StockMovementInput) (*StockMovementResult, error) {
-	if input.StockID <= 0 {
-		return nil, fmt.Errorf("%w: stocul este obligatoriu", ErrInvalidStockMovement)
+	if input.ResourceID <= 0 {
+		return nil, fmt.Errorf("%w: resursa este obligatorie", ErrInvalidStockMovement)
 	}
 	if input.MovementType != domain.StockMovementAdjustment && input.Quantity <= 0 {
 		return nil, fmt.Errorf("%w: cantitatea trebuie să fie pozitivă", ErrInvalidStockMovement)
@@ -55,19 +60,23 @@ func (service *StockMovementService) Create(input domain.StockMovementInput) (*S
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	lock, err := service.repo.LockStockByID(tx, input.StockID)
+	lock, err := service.repo.LockStock(tx, input.ResourceID)
 	if err != nil {
 		return nil, err
 	}
 	if lock == nil {
-		return nil, ErrStockNotFound
+		return nil, ErrResourceNotFound
 	}
 
 	movement, err := buildMovement(lock, input.MovementType, input.Quantity, input.UnitCost, input.FieldOperationID, input.Notes, input.ActorID)
 	if err != nil {
 		return nil, err
 	}
+	movement.FieldCropID = input.FieldCropID
 	if err := service.repo.ApplyMovement(tx, movement); err != nil {
+		if errors.Is(err, repository.ErrForeignKeyViolation) {
+			return nil, fmt.Errorf("%w: cultura pe teren sau lucrarea indicată nu există", ErrInvalidStockMovement)
+		}
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -80,7 +89,7 @@ func (service *StockMovementService) Create(input domain.StockMovementInput) (*S
 	}, nil
 }
 
-// buildMovement calculează variația și cantitatea rezultată pentru un stoc blocat.
+// buildMovement calculează variația și cantitatea rezultată pentru stocul blocat al unei resurse.
 func buildMovement(
 	lock *repository.StockLock,
 	movementType domain.StockMovementType,
@@ -101,8 +110,9 @@ func buildMovement(
 	default:
 		return nil, ErrInvalidStockMovement
 	}
+	delta = roundQuantity(delta)
 
-	resulting := lock.Quantity + delta
+	resulting := roundQuantity(lock.Quantity + delta)
 	if resulting < 0 {
 		return nil, fmt.Errorf("%w: stoc insuficient (disponibil %.3f, necesar %.3f)", ErrInvalidStockMovement, lock.Quantity, quantity)
 	}
@@ -114,8 +124,9 @@ func buildMovement(
 	total := math.Abs(delta) * cost
 
 	return &domain.StockMovement{
-		StockID:           lock.StockID,
 		ResourceID:        lock.ResourceID,
+		ResourceName:      lock.ResourceName,
+		Category:          lock.Category,
 		FieldOperationID:  fieldOperationID,
 		MovementType:      movementType,
 		QuantityDelta:     delta,
@@ -125,4 +136,10 @@ func buildMovement(
 		Notes:             notes,
 		ActorID:           actorID,
 	}, nil
+}
+
+// roundQuantity rotunjește la precizia coloanelor de cantitate (4 zecimale), ca suma
+// variațiilor salvate să fie egală cu cantitatea salvată a resursei.
+func roundQuantity(value float64) float64 {
+	return math.Round(value*10000) / 10000
 }

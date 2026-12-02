@@ -13,7 +13,7 @@ import (
 
 type ReportHandler struct {
 	service *usecase.ReportService
-	digest  *usecase.ReportDigestService
+	email   *usecase.ReportEmailService
 	users   *usecase.UserService
 }
 
@@ -27,15 +27,16 @@ func NewReportHandler(service *usecase.ReportService, opts ...func(*ReportHandle
 
 func parseReportQuery(c *gin.Context) (usecase.ReportQuery, error) {
 	query := usecase.ReportQuery{
-		From:    c.Query("from"),
-		To:      c.Query("to"),
-		FieldID: c.Query("field_id"),
+		From:          c.Query("from"),
+		To:            c.Query("to"),
+		FieldID:       c.Query("field_id"),
+		OperationType: c.Query("operation_type"),
+	}
+	if query.OperationType != "" && !domain.OperationType(query.OperationType).IsValid() {
+		return query, errors.New("operation_type invalid")
 	}
 
 	var err error
-	if query.OperationTypeID, err = optionalInt64Query(c.Query("operation_type_id")); err != nil {
-		return query, errors.New("operation_type_id invalid")
-	}
 	if query.MachineID, err = optionalInt64Query(c.Query("machine_id")); err != nil {
 		return query, errors.New("machine_id invalid")
 	}
@@ -54,7 +55,11 @@ func optionalInt64Query(raw string) (int64, error) {
 
 func respondReport(c *gin.Context, payload interface{}, err error) {
 	if err != nil {
-		if errors.Is(err, usecase.ErrInvalidReportPeriod) {
+		if errors.Is(err, usecase.ErrCompareNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, usecase.ErrInvalidReportPeriod) || errors.Is(err, usecase.ErrInvalidCompare) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
@@ -72,7 +77,7 @@ func respondReport(c *gin.Context, payload interface{}, err error) {
 // @Param        from query string false "Data de început (YYYY-MM-DD, implicit ultimele 30 de zile)"
 // @Param        to query string false "Data de sfârșit (YYYY-MM-DD, implicit azi)"
 // @Param        field_id query string false "Filtru teren"
-// @Param        operation_type_id query int false "Filtru tip operațiune"
+// @Param        operation_type query string false "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)"
 // @Param        machine_id query int false "Filtru mașină"
 // @Param        operator_id query int false "Filtru operator"
 // @Success      200 {object} domain.ReportSummary
@@ -97,7 +102,7 @@ func (h *ReportHandler) GetSummary(c *gin.Context) {
 // @Param        from query string false "Data de început (YYYY-MM-DD)"
 // @Param        to query string false "Data de sfârșit (YYYY-MM-DD)"
 // @Param        field_id query string false "Filtru teren"
-// @Param        operation_type_id query int false "Filtru tip operațiune"
+// @Param        operation_type query string false "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)"
 // @Param        machine_id query int false "Filtru mașină"
 // @Param        operator_id query int false "Filtru operator"
 // @Success      200 {object} domain.ReportOperations
@@ -114,6 +119,73 @@ func (h *ReportHandler) GetOperations(c *gin.Context) {
 	respondReport(c, report, err)
 }
 
+// GetMyOperations returnează raportul operațiunilor contului curent (pagina „Rapoartele mele” a operatorului).
+// @Summary      Raportul operațiunilor proprii
+// @Description  Ca /reports/operations, dar mereu pentru contul autentificat (operator_id e ignorat) și fără costuri.
+// @Tags         reports
+// @Produce      json
+// @Security     BearerAuth
+// @Param        from query string false "Data de început (YYYY-MM-DD, implicit ultimele 30 de zile)"
+// @Param        to query string false "Data de sfârșit (YYYY-MM-DD, implicit azi)"
+// @Param        field_id query string false "Filtru teren"
+// @Param        operation_type query string false "Filtru tip operațiune"
+// @Param        machine_id query int false "Filtru mașină"
+// @Success      200 {object} domain.ReportOperations
+// @Failure      400 {object} object{error=string}
+// @Failure      401 {object} object{error=string}
+// @Failure      500 {object} object{error=string}
+// @Router       /reports/my-operations [get]
+func (h *ReportHandler) GetMyOperations(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
+		return
+	}
+	query, err := parseReportQuery(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	report, err := h.service.GetOperatorOperations(userID, query)
+	respondReport(c, report, err)
+}
+
+// Compare pune față în față două entități de același tip: operatori, mașini sau sezoane.
+// @Summary      Comparație între doi operatori, două mașini sau două sezoane
+// @Description  Operatori și mașini: indicatorii din perioada aleasă, cu serie temporală. Sezoane: tot sezonul (perioada e ignorată), cu producția pe culturi.
+// @Tags         reports
+// @Produce      json
+// @Security     BearerAuth
+// @Param        kind query string true "operators, machines sau seasons"
+// @Param        a query int true "Prima entitate"
+// @Param        b query int true "A doua entitate"
+// @Param        from query string false "Data de început (YYYY-MM-DD); nu se aplică sezoanelor"
+// @Param        to query string false "Data de sfârșit (YYYY-MM-DD); nu se aplică sezoanelor"
+// @Param        operation_type query string false "Filtru tip operațiune"
+// @Success      200 {object} domain.ReportCompare
+// @Failure      400 {object} object{error=string}
+// @Failure      404 {object} object{error=string}
+// @Failure      500 {object} object{error=string}
+// @Router       /reports/compare [get]
+func (h *ReportHandler) Compare(c *gin.Context) {
+	base, err := parseReportQuery(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	query := usecase.ReportCompareQuery{ReportQuery: base, Kind: domain.ReportCompareKind(c.Query("kind"))}
+	if query.A, err = optionalInt64Query(c.Query("a")); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "a invalid"})
+		return
+	}
+	if query.B, err = optionalInt64Query(c.Query("b")); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "b invalid"})
+		return
+	}
+	report, err := h.service.Compare(query)
+	respondReport(c, report, err)
+}
+
 // GetFields returnează raportul terenurilor (suprafețe, lucrări, geometrie pentru hartă).
 // @Summary      Raport terenuri
 // @Tags         reports
@@ -122,7 +194,7 @@ func (h *ReportHandler) GetOperations(c *gin.Context) {
 // @Param        from query string false "Data de început (YYYY-MM-DD)"
 // @Param        to query string false "Data de sfârșit (YYYY-MM-DD)"
 // @Param        field_id query string false "Filtru teren"
-// @Param        operation_type_id query int false "Filtru tip operațiune"
+// @Param        operation_type query string false "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)"
 // @Param        machine_id query int false "Filtru mașină"
 // @Param        operator_id query int false "Filtru operator"
 // @Success      200 {object} domain.ReportFields
@@ -147,7 +219,7 @@ func (h *ReportHandler) GetFields(c *gin.Context) {
 // @Param        from query string false "Data de început (YYYY-MM-DD)"
 // @Param        to query string false "Data de sfârșit (YYYY-MM-DD)"
 // @Param        field_id query string false "Filtru teren"
-// @Param        operation_type_id query int false "Filtru tip operațiune"
+// @Param        operation_type query string false "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)"
 // @Param        machine_id query int false "Filtru mașină"
 // @Param        operator_id query int false "Filtru operator"
 // @Success      200 {object} domain.ReportFleet
@@ -172,7 +244,7 @@ func (h *ReportHandler) GetFleet(c *gin.Context) {
 // @Param        from query string false "Data de început (YYYY-MM-DD)"
 // @Param        to query string false "Data de sfârșit (YYYY-MM-DD)"
 // @Param        field_id query string false "Filtru teren"
-// @Param        operation_type_id query int false "Filtru tip operațiune"
+// @Param        operation_type query string false "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)"
 // @Param        machine_id query int false "Filtru mașină"
 // @Param        operator_id query int false "Filtru operator"
 // @Success      200 {object} domain.ReportOperators
@@ -197,7 +269,7 @@ func (h *ReportHandler) GetOperators(c *gin.Context) {
 // @Param        from query string false "Data de început (YYYY-MM-DD)"
 // @Param        to query string false "Data de sfârșit (YYYY-MM-DD)"
 // @Param        field_id query string false "Filtru teren"
-// @Param        operation_type_id query int false "Filtru tip operațiune"
+// @Param        operation_type query string false "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)"
 // @Param        machine_id query int false "Filtru mașină"
 // @Param        operator_id query int false "Filtru operator"
 // @Success      200 {object} domain.ReportStocks
@@ -214,10 +286,10 @@ func (h *ReportHandler) GetStocks(c *gin.Context) {
 	respondReport(c, report, err)
 }
 
-// WithReportDigest injectează serviciul de abonamente/e-mail și serviciul de utilizatori.
-func WithReportDigest(digest *usecase.ReportDigestService, users *usecase.UserService) func(*ReportHandler) {
+// WithReportEmail injectează serviciul de trimitere pe e-mail și serviciul de utilizatori.
+func WithReportEmail(email *usecase.ReportEmailService, users *usecase.UserService) func(*ReportHandler) {
 	return func(h *ReportHandler) {
-		h.digest = digest
+		h.email = email
 		h.users = users
 	}
 }
@@ -265,120 +337,20 @@ func (h *ReportHandler) GetWeather(c *gin.Context) {
 	respondReport(c, report, err)
 }
 
-type reportSubscriptionRequest struct {
-	Frequency string `json:"frequency" binding:"required,oneof=daily weekly monthly"`
-	SendHour  int    `json:"send_hour"`
-	Weekday   int    `json:"weekday"`
-	IsActive  bool   `json:"is_active"`
-}
-
-// GetSubscription returnează abonamentul utilizatorului curent la raportul pe e-mail.
-// @Summary      Abonament raport e-mail
+// SendSummaryEmail trimite sumarul perioadei pe e-mailul utilizatorului curent.
+// @Summary      Trimitere sumar pe e-mail
 // @Tags         reports
 // @Produce      json
 // @Security     BearerAuth
-// @Success      200 {object} domain.ReportSubscription
-// @Success      204
-// @Router       /reports/subscription [get]
-func (h *ReportHandler) GetSubscription(c *gin.Context) {
-	if h.digest == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "rapoartele pe e-mail nu sunt configurate"})
-		return
-	}
-	userID, ok := currentUserID(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
-		return
-	}
-	subscription, err := h.digest.GetSubscription(userID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	if subscription == nil {
-		c.Status(http.StatusNoContent)
-		return
-	}
-	c.JSON(http.StatusOK, subscription)
-}
-
-// UpsertSubscription creează sau actualizează abonamentul utilizatorului curent.
-// @Summary      Setare abonament raport e-mail
-// @Tags         reports
-// @Accept       json
-// @Produce      json
-// @Security     BearerAuth
-// @Param        payload body reportSubscriptionRequest true "Abonamentul"
-// @Success      200 {object} domain.ReportSubscription
-// @Failure      400 {object} object{error=string}
-// @Router       /reports/subscription [put]
-func (h *ReportHandler) UpsertSubscription(c *gin.Context) {
-	if h.digest == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "rapoartele pe e-mail nu sunt configurate"})
-		return
-	}
-	userID, ok := currentUserID(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
-		return
-	}
-	var req reportSubscriptionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	subscription, err := h.digest.UpsertSubscription(&domain.ReportSubscription{
-		UserID:    userID,
-		Frequency: domain.ReportFrequency(req.Frequency),
-		SendHour:  req.SendHour,
-		Weekday:   req.Weekday,
-		IsActive:  req.IsActive,
-	})
-	if err != nil {
-		if errors.Is(err, usecase.ErrReportSubscriptionInvalid) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, subscription)
-}
-
-// DeleteSubscription dezactivează abonamentul utilizatorului curent.
-// @Summary      Dezactivare abonament raport e-mail
-// @Tags         reports
-// @Security     BearerAuth
-// @Success      204
-// @Router       /reports/subscription [delete]
-func (h *ReportHandler) DeleteSubscription(c *gin.Context) {
-	if h.digest == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "rapoartele pe e-mail nu sunt configurate"})
-		return
-	}
-	userID, ok := currentUserID(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
-		return
-	}
-	if err := h.digest.Deactivate(userID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.Status(http.StatusNoContent)
-}
-
-// SendDigestNow trimite imediat raportul sumar pe e-mailul utilizatorului curent.
-// @Summary      Trimitere imediată raport e-mail
-// @Tags         reports
-// @Produce      json
-// @Security     BearerAuth
+// @Param        from query string false "Data de început (YYYY-MM-DD)"
+// @Param        to query string false "Data de sfârșit (YYYY-MM-DD)"
 // @Success      200 {object} object{message=string}
+// @Failure      400 {object} object{error=string}
 // @Failure      500 {object} object{error=string}
-// @Router       /reports/subscription/send-now [post]
-func (h *ReportHandler) SendDigestNow(c *gin.Context) {
-	if h.digest == nil || h.users == nil {
-		c.JSON(http.StatusNotImplemented, gin.H{"error": "rapoartele pe e-mail nu sunt configurate"})
+// @Router       /reports/summary/email [post]
+func (h *ReportHandler) SendSummaryEmail(c *gin.Context) {
+	if h.email == nil || h.users == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "trimiterea pe e-mail nu este configurată"})
 		return
 	}
 	userID, ok := currentUserID(c)
@@ -392,8 +364,9 @@ func (h *ReportHandler) SendDigestNow(c *gin.Context) {
 		return
 	}
 	displayName, _ := h.users.GetUserDisplayName(userID)
-	if err := h.digest.SendNow(userID, user.Email, displayName); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	query := usecase.ReportQuery{From: c.Query("from"), To: c.Query("to")}
+	if err := h.email.SendSummary(query, user.Email, displayName); err != nil {
+		respondReport(c, nil, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Raportul a fost trimis pe " + user.Email})

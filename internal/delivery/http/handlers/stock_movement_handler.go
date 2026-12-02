@@ -24,12 +24,14 @@ func NewStockMovementHandler(service *usecase.StockMovementService, audit *useca
 }
 
 type createStockMovementRequest struct {
-	StockID          int64    `json:"stock_id" binding:"required"`
+	ResourceID       int64    `json:"resource_id" binding:"required"`
 	MovementType     string   `json:"movement_type" binding:"required,oneof=in out adjustment"`
 	Quantity         float64  `json:"quantity"`
 	UnitCost         *float64 `json:"unit_cost"`
 	FieldOperationID *int64   `json:"field_operation_id"`
-	Notes            string   `json:"notes"`
+	// FieldCropID leagă intrarea de cultura pe teren care a produs-o (ex. paie după grâu).
+	FieldCropID *int64 `json:"field_crop_id"`
+	Notes       string `json:"notes"`
 }
 
 // List returnează istoricul mișcărilor de stoc.
@@ -37,23 +39,24 @@ type createStockMovementRequest struct {
 // @Tags         stocks
 // @Produce      json
 // @Security     BearerAuth
-// @Param        stock_id query int false "Filtru stoc"
 // @Param        resource_id query int false "Filtru resursă"
 // @Param        field_operation_id query int false "Filtru operațiune pe teren"
 // @Param        from query string false "De la (YYYY-MM-DD)"
 // @Param        to query string false "Până la (YYYY-MM-DD, inclusiv)"
 // @Param        limit query int false "Număr maxim (implicit 200, maxim 500)"
-// @Success      200 {array} domain.StockMovement
+// @Param        page query int false "Pagina (de la 1); fără ea, ultimele `limit` mișcări ca tablou"
+// @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
+// @Success      200 {object} object{items=[]domain.StockMovement,total=int,page=int,page_size=int} "Cu page: pagina; fără page: tabloul domain.StockMovement"
 // @Failure      400 {object} object{error=string}
 // @Failure      500 {object} object{error=string}
 // @Router       /stock-movements [get]
 func (h *StockMovementHandler) List(c *gin.Context) {
-	filter := domain.StockMovementFilter{}
-	var err error
-	if filter.StockID, err = optionalInt64Query(c.Query("stock_id")); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "stock_id invalid"})
+	page, err := pageRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	filter := domain.StockMovementFilter{}
 	if filter.ResourceID, err = optionalInt64Query(c.Query("resource_id")); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "resource_id invalid"})
 		return
@@ -83,12 +86,21 @@ func (h *StockMovementHandler) List(c *gin.Context) {
 		filter.To = &exclusive
 	}
 
-	items, err := h.service.List(filter)
+	if page == nil {
+		items, err := h.service.List(filter)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		respondList(c, items, len(items), nil)
+		return
+	}
+	items, total, err := h.service.ListPage(filter, page)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, items)
+	respondList(c, items, total, page)
 }
 
 // Create înregistrează o mișcare manuală de stoc (recepție, consum, ajustare).
@@ -111,8 +123,9 @@ func (h *StockMovementHandler) Create(c *gin.Context) {
 	}
 
 	result, err := h.service.Create(domain.StockMovementInput{
-		StockID:          req.StockID,
+		ResourceID:       req.ResourceID,
 		FieldOperationID: req.FieldOperationID,
+		FieldCropID:      req.FieldCropID,
 		MovementType:     domain.StockMovementType(req.MovementType),
 		Quantity:         req.Quantity,
 		UnitCost:         req.UnitCost,
@@ -121,7 +134,7 @@ func (h *StockMovementHandler) Create(c *gin.Context) {
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, usecase.ErrStockNotFound):
+		case errors.Is(err, usecase.ErrResourceNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, usecase.ErrInvalidStockMovement):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -134,7 +147,7 @@ func (h *StockMovementHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, movement)
 
 	if h.audit != nil {
-		h.audit.Log("stock", auditID(movement.StockID), "movement", currentActorID(c), map[string]interface{}{
+		h.audit.Log("stock", auditID(movement.ResourceID), "movement", currentActorID(c), map[string]interface{}{
 			"movement_type":      string(movement.MovementType),
 			"quantity_delta":     movement.QuantityDelta,
 			"resulting_quantity": movement.ResultingQuantity,
@@ -145,8 +158,8 @@ func (h *StockMovementHandler) Create(c *gin.Context) {
 		h.notif.Emit(
 			domain.NotifStockLow,
 			"Stoc scăzut",
-			fmt.Sprintf("Stocul #%d a atins nivelul minim (%.2f / %.2f) după o mișcare de stoc", movement.StockID, movement.ResultingQuantity, result.Minimum),
-			"stock", strconv.FormatInt(movement.StockID, 10),
+			fmt.Sprintf("Stocul „%s” a atins nivelul minim (%.2f / %.2f) după o mișcare de stoc", movement.ResourceName, movement.ResultingQuantity, result.Minimum),
+			"stock", strconv.FormatInt(movement.ResourceID, 10),
 		)
 	}
 }

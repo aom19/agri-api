@@ -33,6 +33,10 @@ type Config struct {
 	RedisPassword string
 	RedisDB       int
 
+	// Cache-ul Redis pentru rutele de citire
+	CacheEnabled bool
+	CacheTTL     string
+
 	SMTPHost     string
 	SMTPPort     int
 	SMTPUser     string
@@ -47,8 +51,10 @@ type Config struct {
 
 	// Intervalul la care se salvează observațiile meteo pentru terenuri ("0" dezactivează)
 	WeatherSnapshotInterval string
-	// Intervalul la care se verifică abonamentele la rapoartele pe e-mail
-	ReportDigestCheckInterval string
+
+	// Contul de administrator creat la pornire dacă instalarea nu are niciunul (T23).
+	AdminEmail    string
+	AdminPassword string
 }
 
 func LoadConfig() *Config {
@@ -58,6 +64,8 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
+		AdminEmail:        getEnv("ADMIN_EMAIL", ""),
+		AdminPassword:     getEnv("ADMIN_PASSWORD", ""),
 		AppName:           getEnv("APP_NAME", "agri-api"),
 		AppEnv:            getEnv("APP_ENV", "development"),
 		ServerHost:        getEnv("SERVER_HOST", "0.0.0.0"),
@@ -76,6 +84,8 @@ func LoadConfig() *Config {
 		RedisAddr:         getEnv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword:     getEnv("REDIS_PASSWORD", ""),
 		RedisDB:           getEnvInt("REDIS_DB", 0),
+		CacheEnabled:      getEnv("CACHE_ENABLED", "true") != "false",
+		CacheTTL:          getEnv("CACHE_TTL", "5m"),
 		SMTPHost:          getEnv("SMTP_HOST", "localhost"),
 		SMTPPort:          getEnvInt("SMTP_PORT", 1025),
 		SMTPUser:          getEnv("SMTP_USER", ""),
@@ -86,7 +96,6 @@ func LoadConfig() *Config {
 
 		FieldOperationOverdueCheckInterval: getEnv("FIELD_OPERATION_OVERDUE_CHECK_INTERVAL", "1m"),
 		WeatherSnapshotInterval:            getEnv("WEATHER_SNAPSHOT_INTERVAL", "1h"),
-		ReportDigestCheckInterval:          getEnv("REPORT_DIGEST_CHECK_INTERVAL", "1m"),
 	}
 }
 

@@ -12,9 +12,10 @@ const (
 )
 
 type FieldOperation struct {
-	ID                  int64                `json:"id"`
-	FieldID             string               `json:"field_id"`
-	OperationTypeID     int64                `json:"operation_type_id"`
+	ID      int64  `json:"id"`
+	FieldID string `json:"field_id"`
+	// OperationType este tipul propriu, reținut doar fără template; cu template, tipul vine din el.
+	OperationType       OperationType        `json:"operation_type,omitempty"`
 	OperationTemplateID *int64               `json:"operation_template_id,omitempty"`
 	MachineID           *int64               `json:"machine_id,omitempty"`
 	ImplementID         *int64               `json:"implement_id,omitempty"`
@@ -25,19 +26,24 @@ type FieldOperation struct {
 	Notes               string               `json:"notes"`
 	Status              FieldOperationStatus `json:"status"`
 	FieldCropID         *int64               `json:"field_crop_id,omitempty"`
-	ActualStartAt       *time.Time           `json:"actual_start_at,omitempty"`
-	ActualEndAt         *time.Time           `json:"actual_end_at,omitempty"`
-	AreaCompletedHa     *float64             `json:"area_completed_ha,omitempty"`
-	FuelUsedL           *float64             `json:"fuel_used_l,omitempty"`
-	MachineHours        *float64             `json:"machine_hours,omitempty"`
-	CompletionNotes     string               `json:"completion_notes"`
+	// FieldCropNone cere explicit o lucrare fără cultură. Fără el, FieldCropID nil înseamnă
+	// „cultura deschisă a terenului”.
+	FieldCropNone   bool       `json:"-"`
+	ActualStartAt   *time.Time `json:"actual_start_at,omitempty"`
+	ActualEndAt     *time.Time `json:"actual_end_at,omitempty"`
+	AreaCompletedHa *float64   `json:"area_completed_ha,omitempty"`
+	FuelUsedL       *float64   `json:"fuel_used_l,omitempty"`
+	MachineHours    *float64   `json:"machine_hours,omitempty"`
+	CompletionNotes string     `json:"completion_notes"`
 
 	Auditfields
 }
 
-type FieldOperationChecklist struct {
-	MachineStatus   bool `json:"machine_status"`
-	ImplementStatus bool `json:"implement_status"`
-	FieldArea       bool `json:"field_area"`
-	NotesConfirmed  bool `json:"notes_confirmed"`
+// AssetCompatibility descrie ce tipuri de mașini și echipamente acceptă template-ul unei
+// operațiuni (listă goală = orice tip) și ce tip au mașina și echipamentul alese (gol = neales).
+type AssetCompatibility struct {
+	TemplateMachineTypes   []string
+	TemplateImplementTypes []string
+	MachineType            string
+	ImplementType          string
 }

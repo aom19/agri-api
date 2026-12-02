@@ -20,6 +20,15 @@ func wrapUnique(err error) error {
 	return err
 }
 
+// wrapInUse traduce o ștergere refuzată de o cheie străină (rândul are istoric) în motivul dat.
+func wrapInUse(err error, reason string) error {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23503" {
+		return &repository.InUseError{Reason: reason}
+	}
+	return err
+}
+
 type CropRepo struct {
 	db *sql.DB
 }
@@ -37,29 +46,31 @@ const seasonSelect = `
 func scanSeason(row interface {
 	Scan(dest ...interface{}) error
 }) (*domain.Season, error) {
-	var season domain.Season
-	if err := row.Scan(&season.ID, &season.Name, &season.StartDate, &season.EndDate, &season.IsActive, &season.Notes, &season.CreatedAt, &season.UpdatedAt); err != nil {
+	var (
+		season domain.Season
+		end    sql.NullString
+	)
+	if err := row.Scan(&season.ID, &season.Name, &season.StartDate, &end, &season.IsActive, &season.Notes, &season.CreatedAt, &season.UpdatedAt); err != nil {
 		return nil, err
 	}
+	season.EndDate = nullStringPtr(end)
 	return &season, nil
 }
 
 func (repo *CropRepo) GetSeasons() ([]domain.Season, error) {
-	rows, err := repo.db.Query(seasonSelect + " ORDER BY start_date DESC, id DESC")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	items, _, err := repo.ListSeasons(nil)
+	return items, err
+}
 
-	items := []domain.Season{}
-	for rows.Next() {
+// ListSeasons întoarce sezoanele, cele mai recente primele; cu page, doar pagina cerută și totalul.
+func (repo *CropRepo) ListSeasons(page *domain.PageRequest) ([]domain.Season, int, error) {
+	return listPage(repo.db, seasonSelect, nil, "start_date DESC, id DESC", page, func(rows *sql.Rows) (domain.Season, error) {
 		season, err := scanSeason(rows)
 		if err != nil {
-			return nil, err
+			return domain.Season{}, err
 		}
-		items = append(items, *season)
-	}
-	return items, rows.Err()
+		return *season, nil
+	})
 }
 
 func (repo *CropRepo) GetSeasonByID(id int64) (*domain.Season, error) {
@@ -92,9 +103,9 @@ func (repo *CropRepo) CreateSeason(season *domain.Season) error {
 	}
 	err = tx.QueryRow(`
 		INSERT INTO seasons (name, start_date, end_date, is_active, notes)
-		VALUES ($1, $2::date, $3::date, $4, $5)
+		VALUES ($1, $2::date, NULLIF($3, '')::date, $4, $5)
 		RETURNING id, created_at, updated_at`,
-		season.Name, season.StartDate, season.EndDate, season.IsActive, season.Notes,
+		season.Name, season.StartDate, derefString(season.EndDate), season.IsActive, season.Notes,
 	).Scan(&season.ID, &season.CreatedAt, &season.UpdatedAt)
 	if err != nil {
 		return wrapUnique(err)
@@ -116,9 +127,9 @@ func (repo *CropRepo) UpdateSeason(id int64, season *domain.Season) error {
 	}
 	result, err := tx.Exec(`
 		UPDATE seasons
-		SET name = $1, start_date = $2::date, end_date = $3::date, is_active = $4, notes = $5, updated_at = NOW()
+		SET name = $1, start_date = $2::date, end_date = NULLIF($3, '')::date, is_active = $4, notes = $5, updated_at = NOW()
 		WHERE id = $6`,
-		season.Name, season.StartDate, season.EndDate, season.IsActive, season.Notes, id,
+		season.Name, season.StartDate, derefString(season.EndDate), season.IsActive, season.Notes, id,
 	)
 	if err != nil {
 		return wrapUnique(err)
@@ -132,7 +143,7 @@ func (repo *CropRepo) UpdateSeason(id int64, season *domain.Season) error {
 func (repo *CropRepo) DeleteSeason(id int64) error {
 	result, err := repo.db.Exec(`DELETE FROM seasons WHERE id = $1`, id)
 	if err != nil {
-		return err
+		return wrapInUse(err, "sezonul are culturi pe terenuri; șterge-le întâi")
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return sql.ErrNoRows
@@ -164,21 +175,19 @@ func scanCrop(row interface {
 }
 
 func (repo *CropRepo) GetCrops() ([]domain.Crop, error) {
-	rows, err := repo.db.Query(cropSelect + " ORDER BY name")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	items, _, err := repo.ListCrops(nil)
+	return items, err
+}
 
-	items := []domain.Crop{}
-	for rows.Next() {
+// ListCrops întoarce catalogul de culturi după nume; cu page, doar pagina cerută și totalul.
+func (repo *CropRepo) ListCrops(page *domain.PageRequest) ([]domain.Crop, int, error) {
+	return listPage(repo.db, cropSelect, nil, "name, id", page, func(rows *sql.Rows) (domain.Crop, error) {
 		crop, err := scanCrop(rows)
 		if err != nil {
-			return nil, err
+			return domain.Crop{}, err
 		}
-		items = append(items, *crop)
-	}
-	return items, rows.Err()
+		return *crop, nil
+	})
 }
 
 func (repo *CropRepo) GetCropByID(id int64) (*domain.Crop, error) {
@@ -218,11 +227,7 @@ func (repo *CropRepo) UpdateCrop(id int64, crop *domain.Crop) error {
 func (repo *CropRepo) DeleteCrop(id int64) error {
 	result, err := repo.db.Exec(`DELETE FROM crops WHERE id = $1`, id)
 	if err != nil {
-		var pqErr *pq.Error
-		if errors.As(err, &pqErr) && pqErr.Code == "23503" {
-			return fmt.Errorf("cultura este folosită pe terenuri și nu poate fi ștearsă")
-		}
-		return err
+		return wrapInUse(err, "cultura este folosită pe terenuri și nu poate fi ștearsă")
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return sql.ErrNoRows
@@ -235,8 +240,9 @@ func (repo *CropRepo) DeleteCrop(id int64) error {
 const fieldCropSelect = `
 	SELECT
 		fc.id, fc.field_id, f.name, f.area_ha,
-		fc.season_id, s.name, to_char(s.start_date, 'YYYY-MM-DD'), to_char(s.end_date, 'YYYY-MM-DD'),
+		fc.season_id, s.name, to_char(s.start_date, 'YYYY-MM-DD'), COALESCE(to_char(s.end_date, 'YYYY-MM-DD'), ''),
 		fc.crop_id, c.name, c.yield_unit,
+		fc.status, to_char(fc.closed_at, 'YYYY-MM-DD'),
 		fc.planted_area_ha,
 		to_char(fc.planted_at, 'YYYY-MM-DD'),
 		to_char(fc.harvested_at, 'YYYY-MM-DD'),
@@ -255,6 +261,7 @@ func scanFieldCrop(row interface {
 		item        domain.FieldCrop
 		fieldArea   sql.NullFloat64
 		plantedArea sql.NullFloat64
+		closedAt    sql.NullString
 		plantedAt   sql.NullString
 		harvestedAt sql.NullString
 		production  sql.NullFloat64
@@ -266,11 +273,13 @@ func scanFieldCrop(row interface {
 		&item.ID, &item.FieldID, &item.FieldName, &fieldArea,
 		&item.SeasonID, &item.SeasonName, &item.SeasonStart, &item.SeasonEnd,
 		&item.CropID, &item.CropName, &item.YieldUnit,
+		&item.Status, &closedAt,
 		&plantedArea, &plantedAt, &harvestedAt, &production, &expected, &item.Notes,
 		&recordedQty, &recordedAt, &item.CreatedAt, &item.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
+	item.ClosedAt = nullStringPtr(closedAt)
 	item.HarvestRecordedQty = nullFloatPtr(recordedQty)
 	if recordedAt.Valid {
 		value := recordedAt.Time
@@ -287,6 +296,13 @@ func scanFieldCrop(row interface {
 }
 
 func (repo *CropRepo) ListFieldCrops(filter domain.FieldCropFilter) ([]domain.FieldCrop, error) {
+	items, _, err := repo.ListFieldCropsPage(filter, nil)
+	return items, err
+}
+
+// ListFieldCropsPage întoarce culturile pe terenuri filtrate, cele deschise primele, apoi cele mai
+// recente; cu page, doar pagina cerută și totalul.
+func (repo *CropRepo) ListFieldCropsPage(filter domain.FieldCropFilter, page *domain.PageRequest) ([]domain.FieldCrop, int, error) {
 	var where strings.Builder
 	where.WriteString(" WHERE f.deleted_at IS NULL")
 	args := []interface{}{}
@@ -302,22 +318,18 @@ func (repo *CropRepo) ListFieldCrops(filter domain.FieldCropFilter) ([]domain.Fi
 		args = append(args, filter.FieldID)
 		fmt.Fprintf(&where, " AND fc.field_id = $%d", len(args))
 	}
-
-	rows, err := repo.db.Query(fieldCropSelect+where.String()+" ORDER BY s.start_date DESC, c.name, f.name", args...)
-	if err != nil {
-		return nil, err
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		fmt.Fprintf(&where, " AND fc.status = $%d", len(args))
 	}
-	defer rows.Close()
-
-	items := []domain.FieldCrop{}
-	for rows.Next() {
+	query := fieldCropSelect + where.String() + textSearchClause(filter.Query, &args, "f.name", "c.name")
+	return listPage(repo.db, query, args, "(fc.status = 'open') DESC, s.start_date DESC, c.name, f.name, fc.id", page, func(rows *sql.Rows) (domain.FieldCrop, error) {
 		item, err := scanFieldCrop(rows)
 		if err != nil {
-			return nil, err
+			return domain.FieldCrop{}, err
 		}
-		items = append(items, *item)
-	}
-	return items, rows.Err()
+		return *item, nil
+	})
 }
 
 func (repo *CropRepo) GetFieldCropByID(id int64) (*domain.FieldCrop, error) {
@@ -330,14 +342,62 @@ func (repo *CropRepo) GetFieldCropByID(id int64) (*domain.FieldCrop, error) {
 
 func (repo *CropRepo) CreateFieldCrop(item *domain.FieldCrop) error {
 	err := repo.db.QueryRow(`
-		INSERT INTO field_crops (field_id, season_id, crop_id, planted_area_ha, planted_at, harvested_at, production_total, expected_yield_per_ha, notes)
-		VALUES ($1, $2, $3, $4, NULLIF($5, '')::date, NULLIF($6, '')::date, $7, $8, $9)
+		INSERT INTO field_crops (field_id, season_id, crop_id, planted_area_ha, planted_at, harvested_at, production_total, expected_yield_per_ha, notes, status, closed_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::date, NULLIF($6, '')::date, $7, $8, $9, $10, NULLIF($11, '')::date)
 		RETURNING id, created_at, updated_at`,
 		item.FieldID, item.SeasonID, item.CropID, item.PlantedAreaHa,
 		derefString(item.PlantedAt), derefString(item.HarvestedAt),
 		item.ProductionTotal, item.ExpectedYieldPerHa, item.Notes,
+		item.Status, derefString(item.ClosedAt),
 	).Scan(&item.ID, &item.CreatedAt, &item.UpdatedAt)
 	return wrapUnique(err)
+}
+
+// GetOpenFieldCrop întoarce cultura deschisă a terenului, sau nil.
+func (repo *CropRepo) GetOpenFieldCrop(fieldID string) (*domain.FieldCrop, error) {
+	item, err := scanFieldCrop(repo.db.QueryRow(fieldCropSelect+" WHERE fc.field_id = $1 AND fc.status = 'open'", fieldID))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return item, err
+}
+
+// CloseFieldCrop închide cultura (closed sau compromised). Nu atinge nicio lucrare: lucrările
+// păstrează field_crop_id; doar lucrările noi de pe teren nu mai merg la această cultură.
+func (repo *CropRepo) CloseFieldCrop(id int64, input domain.FieldCropClose) error {
+	result, err := repo.db.Exec(`
+		UPDATE field_crops
+		SET status           = $1,
+		    closed_at        = $2::date,
+		    harvested_at     = CASE WHEN $1 = 'closed' THEN COALESCE(harvested_at, $2::date) ELSE harvested_at END,
+		    production_total = COALESCE($3, production_total),
+		    notes            = COALESCE($4, notes),
+		    updated_at       = NOW()
+		WHERE id = $5`,
+		input.Status, input.ClosedAt, input.ProductionTotal, input.Notes, id,
+	)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// ReopenFieldCrop redeschide cultura; indexul unic parțial refuză dacă terenul are deja una deschisă.
+func (repo *CropRepo) ReopenFieldCrop(id int64) error {
+	result, err := repo.db.Exec(`
+		UPDATE field_crops
+		SET status = 'open', closed_at = NULL, updated_at = NOW()
+		WHERE id = $1`, id)
+	if err != nil {
+		return wrapUnique(err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (repo *CropRepo) UpdateFieldCrop(id int64, item *domain.FieldCrop) error {
@@ -363,7 +423,7 @@ func (repo *CropRepo) UpdateFieldCrop(id int64, item *domain.FieldCrop) error {
 func (repo *CropRepo) DeleteFieldCrop(id int64) error {
 	result, err := repo.db.Exec(`DELETE FROM field_crops WHERE id = $1`, id)
 	if err != nil {
-		return err
+		return wrapInUse(err, "recolta culturii e înregistrată în stoc, deci cultura nu mai poate fi ștearsă; corectează producția")
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return sql.ErrNoRows
@@ -386,40 +446,37 @@ func nullFloatPtr(value sql.NullFloat64) *float64 {
 	return &result
 }
 
-// RelinkOperations leagă operațiunile terenurilor din sezon de cultura corespunzătoare
-// (după data planificată) și desface legăturile către culturi care nu mai corespund.
-func (repo *CropRepo) RelinkOperations(seasonID int64) error {
-	if _, err := repo.db.Exec(`
-		UPDATE field_operations fo
-		SET field_crop_id = NULL
-		FROM field_crops fc
-		JOIN seasons s ON s.id = fc.season_id
-		WHERE fo.field_crop_id = fc.id AND s.id = $1
-		  AND (fo.field_id <> fc.field_id
-		       OR COALESCE(fo.planned_start_at, fo.created_at) < s.start_date
-		       OR COALESCE(fo.planned_start_at, fo.created_at) >= s.end_date + INTERVAL '1 day')`, seasonID); err != nil {
-		return err
+// LockFieldCropHarvest blochează cultura pe teren până la finalul tranzacției și întoarce
+// producția și cantitatea deja mutată în stoc (0 dacă recolta nu a fost înregistrată).
+func (repo *CropRepo) LockFieldCropHarvest(tx *sql.Tx, fieldCropID int64) (*float64, float64, error) {
+	var production, recorded sql.NullFloat64
+	err := tx.QueryRow(`
+		SELECT production_total, harvest_recorded_quantity
+		FROM field_crops
+		WHERE id = $1
+		FOR UPDATE`, fieldCropID).Scan(&production, &recorded)
+	if err != nil {
+		return nil, 0, err
 	}
-	_, err := repo.db.Exec(`
-		UPDATE field_operations fo
-		SET field_crop_id = fc.id
-		FROM field_crops fc
-		JOIN seasons s ON s.id = fc.season_id
-		WHERE s.id = $1
-		  AND fo.deleted_at IS NULL
-		  AND fo.field_id = fc.field_id
-		  AND fo.field_crop_id IS NULL
-		  AND COALESCE(fo.planned_start_at, fo.created_at) >= s.start_date
-		  AND COALESCE(fo.planned_start_at, fo.created_at) < s.end_date + INTERVAL '1 day'`, seasonID)
-	return err
+	if !production.Valid {
+		return nil, recorded.Float64, nil
+	}
+	value := production.Float64
+	return &value, recorded.Float64, nil
 }
 
 // EnsureHarvestResource garantează că cultura are o resursă de stoc pentru recoltă
 // (tip de resursă cu categoria "harvest" și unitatea culturii) și întoarce id-ul resursei.
 func (repo *CropRepo) EnsureHarvestResource(tx *sql.Tx, crop *domain.Crop) (int64, error) {
-	if crop.HarvestResourceID != nil {
+	// Rândul culturii e blocat: cererile simultane pentru aceeași cultură așteaptă aici și
+	// găsesc resursa creată de prima, în loc să creeze fiecare câte una.
+	var current sql.NullInt64
+	if err := tx.QueryRow(`SELECT harvest_resource_id FROM crops WHERE id = $1 FOR UPDATE`, crop.ID).Scan(&current); err != nil {
+		return 0, err
+	}
+	if current.Valid {
 		var exists int64
-		err := tx.QueryRow(`SELECT id FROM resources WHERE id = $1`, *crop.HarvestResourceID).Scan(&exists)
+		err := tx.QueryRow(`SELECT id FROM resources WHERE id = $1`, current.Int64).Scan(&exists)
 		if err == nil {
 			return exists, nil
 		}
@@ -458,15 +515,6 @@ func (repo *CropRepo) EnsureHarvestResource(tx *sql.Tx, crop *domain.Crop) (int6
 		return 0, err
 	}
 	return resourceID, nil
-}
-
-// EnsureStock creează rândul de stoc al resursei dacă nu există.
-func (repo *CropRepo) EnsureStock(tx *sql.Tx, resourceID int64) error {
-	_, err := tx.Exec(`
-		INSERT INTO stocks (resource_id, quantity, minimum_quantity)
-		SELECT $1, 0, 0
-		WHERE NOT EXISTS (SELECT 1 FROM stocks WHERE resource_id = $1)`, resourceID)
-	return err
 }
 
 func (repo *CropRepo) MarkHarvestRecorded(tx *sql.Tx, fieldCropID int64, quantity float64) error {

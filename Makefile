@@ -6,10 +6,12 @@ export
 SHELL := /bin/bash
 
 DB_URL=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=$(DB_SSLMODE)
+# Baza testelor de integrare: ștearsă și recreată din migrații la fiecare `make test-db`
+TEST_DB_URL=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)_test?sslmode=$(DB_SSLMODE)
 MIGRATE=migrate -path ./migrations -database "$(DB_URL)"
 
-.PHONY: run migrate-up migrate-down migrate-status migrate-create fmt lint swagger test test-cover \
-        docker-infra docker-dev docker-prod docker-build seed \
+.PHONY: run migrate-up migrate-down migrate-status migrate-create fmt lint swagger test test-cover test-db \
+        docker-infra docker-dev docker-prod docker-build seed admin tunnel \
         sonar-up sonar-down sonar-token sonar sonar-api sonar-front sonar-check
 
 ## Pornește serverul cu live-reload
@@ -68,13 +70,39 @@ docker-build:
 
 ## ─── Seed ────────────────────────────────────────────────────────────────────
 
-## Populează baza de date cu date de test (rulează manual, nu la migrate-up)
+## Populează baza de date cu date de test (rulează manual, nu la migrate-up). Rulează într-o singură
+## tranzacție: la prima eroare nu se schimbă nimic.
 seed:
-	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) < seeds/seed.sql
+	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 --single-transaction < seeds/seed.sql
 
-## Populează roluri, permisiuni și relațiile RBAC (rulează după migrate-up)
-seed-rbac:
-	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) < seeds/rbac_seed.sql
+## Expune aplicația (frontend + API prin proxy-ul Vite, portul 3000) pe internet prin ngrok.
+## Prima dată: ngrok config add-authtoken <token>. Cu NGROK_DOMAIN în .env (domeniul static
+## gratuit din dashboard-ul ngrok), adresa rămâne aceeași la fiecare pornire.
+NGROK ?= $(shell command -v ngrok 2>/dev/null || echo $(HOME)/.local/bin/ngrok)
+tunnel:
+	@test -x "$(NGROK)" || { echo "ngrok nu e instalat (https://ngrok.com/download)"; exit 1; }
+	$(NGROK) http $(if $(NGROK_DOMAIN),--url=$(NGROK_DOMAIN)) 3000
+
+## Dă rolul admin unui cont existent: make admin email=ana@exemplu.ro
+## Rolurile și permisiunile vin din migrații (000054), iar înregistrarea dă mereu viewer.
+admin:
+	@test -n "$(email)" || { echo "Folosește: make admin email=adresa@exemplu.ro"; exit 1; }
+	echo "UPDATE users SET role_id = (SELECT id FROM roles WHERE code = 'admin') WHERE LOWER(email) = LOWER(:'email');" \
+		| docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 -v email="$(email)"
+
+## Trei sezoane complete (culturi, lucrări, consumuri, recolte, paie) pentru testarea rapoartelor.
+## Rulează după `make seed`. Fiecare sezon poate fi rulat și separat; fișierele se regenerează cu
+## `python3 seeds/seasons/generate.py`.
+seed-seasons: seed-season-2024 seed-season-2025 seed-season-2026
+
+seed-season-2024:
+	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 < seeds/seasons/sezon_2023_2024.sql
+
+seed-season-2025:
+	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 < seeds/seasons/sezon_2024_2025.sql
+
+seed-season-2026:
+	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 < seeds/seasons/sezon_2025_2026.sql
 
 ## ─── Teste ───────────────────────────────────────────────────────────────────
 
@@ -86,6 +114,11 @@ TEST_PKGS=$(shell go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}
 ## Rulează testele unitare (nu au nevoie de Postgres, Redis sau SMTP)
 test:
 	go test $(TEST_PKGS)
+
+## Rulează testele de integrare pe Postgres real (cere `make docker-infra`). Baza $(DB_NAME)_test
+## e ștearsă și recreată din migrații la fiecare rulare; baza de dezvoltare nu e atinsă.
+test-db:
+	TEST_DATABASE_URL="$(TEST_DB_URL)" go test -count=1 ./internal/repository/postgres/test/
 
 ## Rulează testele și generează coverage.out + test-report.json (citite de SonarQube)
 test-cover:

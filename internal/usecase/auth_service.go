@@ -4,7 +4,7 @@ import (
 	"agri-api/internal/auth"
 	"agri-api/internal/domain"
 	"agri-api/internal/email"
-	"agri-api/internal/store"
+	"agri-api/internal/repository"
 	"context"
 	"errors"
 	"fmt"
@@ -15,9 +15,13 @@ import (
 
 var ErrEmailNotConfirmed = errors.New("email not confirmed")
 
+// defaultRegisterRole e rolul atribuit oricărui cont creat prin înregistrare publică
+const defaultRegisterRole = "viewer"
+
 // AuthService conține logica de business pentru autentificare
 type AuthService struct {
-	store        *store.Store
+	users        repository.UserRepository
+	roles        repository.RoleRepository
 	jwtService   *auth.JWTService
 	refreshRepo  *auth.Repo
 	blacklist    *auth.Blacklist
@@ -25,12 +29,13 @@ type AuthService struct {
 	clientOrigin string
 }
 
-func NewAuthService(s *store.Store, jwt *auth.JWTService, refreshRepo *auth.Repo, blacklist *auth.Blacklist, emailService *email.EmailService, clientOrigin string) *AuthService {
+func NewAuthService(users repository.UserRepository, roles repository.RoleRepository, jwt *auth.JWTService, refreshRepo *auth.Repo, blacklist *auth.Blacklist, emailService *email.EmailService, clientOrigin string) *AuthService {
 	if clientOrigin == "" {
 		clientOrigin = "http://localhost:3000"
 	}
 	return &AuthService{
-		store:        s,
+		users:        users,
+		roles:        roles,
 		jwtService:   jwt,
 		refreshRepo:  refreshRepo,
 		blacklist:    blacklist,
@@ -39,38 +44,71 @@ func NewAuthService(s *store.Store, jwt *auth.JWTService, refreshRepo *auth.Repo
 	}
 }
 
-func (service *AuthService) Login(email, password string) (string, string, error) {
-	user, err := service.store.UserRepo.GetByEmail(email)
+// accessClaims sunt revendicările suplimentare din access token, derivate din cont.
+func accessClaims(user *domain.User) map[string]interface{} {
+	if !user.MustChangePassword {
+		return nil
+	}
+	return map[string]interface{}{auth.ClaimMustChangePassword: true}
+}
+
+// issueSession emite o pereche nouă de token-uri pentru cont și o înregistrează.
+func (service *AuthService) issueSession(user *domain.User) (string, string, error) {
+	access, err := service.jwtService.GenerateAccessWithClaims(fmt.Sprintf("%d", user.ID), user.RoleID, user.RoleCode, user.RoleName, accessClaims(user))
 	if err != nil {
 		return "", "", err
 	}
-	if user == nil || !auth.CheckPasswordHash(password, user.PasswordHash) {
-		return "", "", errors.New("invalid credentials")
+	accessJTI, _, _ := service.jwtService.ExtractJTIAndTTL(access)
+	refresh := auth.GenerateRefreshToken()
+	if err := service.refreshRepo.StoreRefreshToken(user.ID, refresh, accessJTI, time.Now().Add(7*24*time.Hour)); err != nil {
+		return "", "", err
 	}
-	if !user.EmailConfirmed {
-		return "", "", ErrEmailNotConfirmed
-	}
+	return access, refresh, nil
+}
 
-	// Revocă toate sesiunile active și blacklistează access token-urile lor
-	oldJTIs, _ := service.refreshRepo.RevokeAllUserSessions(user.ID)
+// revokeAllSessions revocă toate sesiunile contului și blacklistează access token-urile lor.
+func (service *AuthService) revokeAllSessions(userID int64) {
+	oldJTIs, _ := service.refreshRepo.RevokeAllUserSessions(userID)
 	for _, jti := range oldJTIs {
 		_ = service.blacklist.Add(context.Background(), jti, service.jwtService.AccessTokenTTL())
 	}
+}
 
-	access, err := service.jwtService.GenerateAccess(fmt.Sprintf("%d", user.ID), user.RoleID, user.RoleCode, user.RoleName)
+// LoginResult este rezultatul autentificării: token-urile și dacă parola trebuie schimbată acum.
+type LoginResult struct {
+	AccessToken        string
+	RefreshToken       string
+	MustChangePassword bool
+}
+
+func (service *AuthService) Login(email, password string) (string, string, error) {
+	result, err := service.LoginWithResult(email, password)
 	if err != nil {
 		return "", "", err
 	}
+	return result.AccessToken, result.RefreshToken, nil
+}
 
-	accessJTI, _, _ := service.jwtService.ExtractJTIAndTTL(access)
-	refresh := auth.GenerateRefreshToken()
-	expiresAt := time.Now().Add(7 * 24 * time.Hour)
-
-	if err := service.refreshRepo.StoreRefreshToken(user.ID, refresh, accessJTI, expiresAt); err != nil {
-		return "", "", err
+// LoginWithResult autentifică utilizatorul; o sesiune nouă le revocă pe cele vechi.
+func (service *AuthService) LoginWithResult(email, password string) (*LoginResult, error) {
+	user, err := service.users.GetByEmail(email)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || !auth.CheckPasswordHash(password, user.PasswordHash) {
+		return nil, errors.New("invalid credentials")
+	}
+	if !user.EmailConfirmed {
+		return nil, ErrEmailNotConfirmed
 	}
 
-	return access, refresh, nil
+	service.revokeAllSessions(user.ID)
+
+	access, refresh, err := service.issueSession(user)
+	if err != nil {
+		return nil, err
+	}
+	return &LoginResult{AccessToken: access, RefreshToken: refresh, MustChangePassword: user.MustChangePassword}, nil
 }
 
 func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string, string, error) {
@@ -79,7 +117,7 @@ func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string
 		return "", "", err
 	}
 
-	user, err := service.store.UserRepo.GetByID(userID)
+	user, err := service.users.GetByID(userID)
 	if err != nil {
 		return "", "", err
 	}
@@ -102,18 +140,8 @@ func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string
 		}
 	}
 
-	newAccess, err := service.jwtService.GenerateAccess(fmt.Sprintf("%d", user.ID), user.RoleID, user.RoleCode, user.RoleName)
-	if err != nil {
-		return "", "", err
-	}
-
-	newJTI, _, _ := service.jwtService.ExtractJTIAndTTL(newAccess)
-	newRefresh := auth.GenerateRefreshToken()
-	if err := service.refreshRepo.StoreRefreshToken(user.ID, newRefresh, newJTI, time.Now().Add(7*24*time.Hour)); err != nil {
-		return "", "", err
-	}
-
-	return newAccess, newRefresh, nil
+	// revendicarea de schimbare a parolei vine din cont, deci dispare de la sine după schimbare
+	return service.issueSession(user)
 }
 
 func (service *AuthService) Logout(refreshToken, accessToken string) error {
@@ -129,8 +157,9 @@ func (service *AuthService) Logout(refreshToken, accessToken string) error {
 	return nil
 }
 
-func (service *AuthService) Register(email, password, role string) error {
-	existing, err := service.store.UserRepo.GetByEmail(email)
+// Register creează mereu un cont cu rolul viewer; rolurile se schimbă doar din administrarea utilizatorilor.
+func (service *AuthService) Register(email, password string) error {
+	existing, err := service.users.GetByEmail(email)
 	if err != nil {
 		return err
 	}
@@ -145,21 +174,16 @@ func (service *AuthService) Register(email, password, role string) error {
 	if err != nil {
 		return err
 	}
-	if role == "" {
-		role = "viewer"
-	}
-
-	// Găsește role_id după nume
-	roleEntity, err := service.store.RoleRepo.GetByCode(role)
+	roleEntity, err := service.roles.GetByCode(defaultRegisterRole)
 	if err != nil {
 		return err
 	}
 	if roleEntity == nil {
-		return errors.New("role not found: " + role)
+		return errors.New("role not found: " + defaultRegisterRole)
 	}
 
 	user := &domain.User{Email: email, PasswordHash: hash, RoleID: roleEntity.ID, RoleCode: roleEntity.Code, RoleName: roleEntity.Name}
-	if err := service.store.UserRepo.Create(user); err != nil {
+	if err := service.users.Create(user); err != nil {
 		return err
 	}
 
@@ -167,7 +191,7 @@ func (service *AuthService) Register(email, password, role string) error {
 }
 
 func (service *AuthService) ForgotPassword(email string) error {
-	user, err := service.store.UserRepo.GetByEmail(email)
+	user, err := service.users.GetByEmail(email)
 	if err != nil {
 		return err
 	}
@@ -205,7 +229,13 @@ func (service *AuthService) ResetPassword(token, newPassword string) error {
 		return err
 	}
 
-	if err := service.store.UserRepo.UpdatePassword(userID, hash); err != nil {
+	if err := service.users.UpdatePassword(userID, hash); err != nil {
+		return err
+	}
+
+	// Link-ul de resetare ajunge doar pe e-mailul contului, deci folosirea lui confirmă adresa: altfel
+	// un cont neconfirmat (ex. operatorii din seed, activați prin resetarea parolei) nu s-ar putea loga.
+	if err := service.users.MarkEmailConfirmed(userID); err != nil {
 		return err
 	}
 
@@ -217,14 +247,14 @@ func (service *AuthService) ConfirmEmail(token string) error {
 	if err != nil {
 		// Token deja folosit — verifică dacă userul e deja confirmat (idempotent)
 		if uid, lookupErr := service.refreshRepo.GetEmailConfirmationTokenUserID(token); lookupErr == nil {
-			if user, userErr := service.store.UserRepo.GetByID(uid); userErr == nil && user != nil && user.EmailConfirmed {
+			if user, userErr := service.users.GetByID(uid); userErr == nil && user != nil && user.EmailConfirmed {
 				return nil
 			}
 		}
 		return err
 	}
 
-	if err := service.store.UserRepo.MarkEmailConfirmed(userID); err != nil {
+	if err := service.users.MarkEmailConfirmed(userID); err != nil {
 		return err
 	}
 
@@ -232,7 +262,7 @@ func (service *AuthService) ConfirmEmail(token string) error {
 }
 
 func (service *AuthService) ResendConfirmation(emailAddr string) error {
-	user, err := service.store.UserRepo.GetByEmail(emailAddr)
+	user, err := service.users.GetByEmail(emailAddr)
 	if err != nil {
 		return err
 	}
@@ -263,26 +293,53 @@ func (service *AuthService) sendAccountConfirmation(userID int64, emailAddr stri
 
 // ChangePassword verifică parola veche și o înlocuiește cu una nouă
 func (service *AuthService) ChangePassword(userID int64, oldPassword, newPassword string) error {
-	user, err := service.store.UserRepo.GetByID(userID)
+	_, err := service.ChangePasswordWithSession(userID, oldPassword, newPassword)
+	return err
+}
+
+// ChangePasswordWithSession schimbă parola, ridică obligația de schimbare, revocă toate sesiunile
+// (inclusiv pe cea curentă, care nu mai poartă revendicarea veche) și emite una nouă.
+func (service *AuthService) ChangePasswordWithSession(userID int64, oldPassword, newPassword string) (*LoginResult, error) {
+	user, err := service.users.GetByID(userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if user == nil {
-		return errors.New("user not found")
+		return nil, errors.New("user not found")
 	}
 	if !auth.CheckPasswordHash(oldPassword, user.PasswordHash) {
-		return errors.New("parola curentă este incorectă")
+		return nil, errors.New("parola curentă este incorectă")
+	}
+	if oldPassword == newPassword {
+		return nil, errors.New("parola nouă trebuie să fie diferită de cea curentă")
 	}
 	hash, err := auth.HashPassword(newPassword)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := service.store.UserRepo.UpdatePassword(userID, hash); err != nil {
-		return err
+	if err := service.users.UpdatePassword(userID, hash); err != nil {
+		return nil, err
 	}
+	if user.MustChangePassword {
+		if err := service.users.SetMustChangePassword(userID, false); err != nil {
+			return nil, err
+		}
+		user.MustChangePassword = false
+	}
+
+	result := &LoginResult{}
+	if service.refreshRepo != nil && service.jwtService != nil {
+		service.revokeAllSessions(userID)
+		access, refresh, err := service.issueSession(user)
+		if err != nil {
+			return nil, err
+		}
+		result.AccessToken, result.RefreshToken = access, refresh
+	}
+
 	// Trimite email de confirmare (non-blocant față de răspunsul HTTP)
 	if service.emailService != nil {
 		go func() { _ = service.emailService.SendPasswordChanged(user.Email) }()
 	}
-	return nil
+	return result, nil
 }
