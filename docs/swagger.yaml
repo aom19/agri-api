@@ -239,6 +239,18 @@ definitions:
       resource_id:
         type: integer
     type: object
+  domain.FieldOperationStatus:
+    enum:
+    - planned
+    - in_progress
+    - completed
+    - canceled
+    type: string
+    x-enum-varnames:
+    - FieldOperationStatusPlanned
+    - FieldOperationStatusInProgress
+    - FieldOperationStatusCompleted
+    - FieldOperationStatusCanceled
   domain.FuelStock:
     properties:
       quantity:
@@ -368,6 +380,217 @@ definitions:
     - MachineTypeCar
     - MachineTypeSmallTruck
     - MachineTypeOther
+  domain.MapCropFeature:
+    properties:
+      geometry:
+        type: object
+      properties:
+        $ref: '#/definitions/domain.MapCropProperties'
+      type:
+        type: string
+    type: object
+  domain.MapCropProperties:
+    properties:
+      area_ha:
+        type: number
+      color:
+        type: string
+      crop_id:
+        type: integer
+      crop_name:
+        type: string
+      days_since_seeding:
+        type: integer
+      field_id:
+        type: string
+      last_work_date:
+        type: string
+      last_work_label:
+        type: string
+      last_work_type:
+        $ref: '#/definitions/domain.OperationType'
+      name:
+        type: string
+      seeded_at:
+        type: string
+    type: object
+  domain.MapCropSummary:
+    properties:
+      color:
+        type: string
+      crop_id:
+        type: integer
+      crop_name:
+        type: string
+      fields_count:
+        type: integer
+      total_area_ha:
+        type: number
+    type: object
+  domain.MapCropsResponse:
+    properties:
+      features:
+        items:
+          $ref: '#/definitions/domain.MapCropFeature'
+        type: array
+      fields_without_crop:
+        description: Terenurile fără cultură în sezon (gri pe hartă).
+        type: integer
+      fields_without_crop_area_ha:
+        type: number
+      season:
+        $ref: '#/definitions/domain.Season'
+      summary:
+        items:
+          $ref: '#/definitions/domain.MapCropSummary'
+        type: array
+      type:
+        type: string
+    type: object
+  domain.MapFieldWork:
+    properties:
+      actual_end_at:
+        type: string
+      actual_start_at:
+        type: string
+      id:
+        type: integer
+      implement_name:
+        type: string
+      machine_name:
+        type: string
+      operator_name:
+        type: string
+      planned_end_at:
+        type: string
+      planned_start_at:
+        type: string
+      resources:
+        items:
+          $ref: '#/definitions/domain.MapWorkResource'
+        type: array
+      status:
+        $ref: '#/definitions/domain.FieldOperationStatus'
+      template_name:
+        type: string
+      total_cost:
+        type: number
+      type:
+        $ref: '#/definitions/domain.OperationType'
+      type_label:
+        type: string
+    type: object
+  domain.MapFieldWorksResponse:
+    properties:
+      field_id:
+        type: string
+      field_name:
+        type: string
+      total_cost:
+        type: number
+      works:
+        items:
+          $ref: '#/definitions/domain.MapFieldWork'
+        type: array
+    type: object
+  domain.MapStageStatus:
+    enum:
+    - in_progress
+    - done
+    - none
+    type: string
+    x-enum-varnames:
+    - MapStageInProgress
+    - MapStageDone
+    - MapStageNone
+  domain.MapStageSummary:
+    properties:
+      color:
+        type: string
+      fields_count:
+        type: integer
+      in_progress_count:
+        type: integer
+      label:
+        type: string
+      stage:
+        $ref: '#/definitions/domain.OperationType'
+      total_area_ha:
+        type: number
+    type: object
+  domain.MapWorkFeature:
+    properties:
+      geometry:
+        type: object
+      properties:
+        $ref: '#/definitions/domain.MapWorkProperties'
+      type:
+        type: string
+    type: object
+  domain.MapWorkProperties:
+    properties:
+      area_ha:
+        type: number
+      days_in_stage:
+        description: Zile de la începutul lucrării în desfășurare sau de la finalizarea
+          ultimei lucrări.
+        type: integer
+      field_id:
+        type: string
+      name:
+        type: string
+      next_work_date:
+        type: string
+      next_work_label:
+        type: string
+      next_work_type:
+        $ref: '#/definitions/domain.OperationType'
+      stage:
+        allOf:
+        - $ref: '#/definitions/domain.OperationType'
+        description: Etapa = tipul operațiunii în desfășurare sau, altfel, al ultimei
+          finalizate.
+      stage_color:
+        type: string
+      stage_date:
+        type: string
+      stage_label:
+        type: string
+      stage_status:
+        $ref: '#/definitions/domain.MapStageStatus'
+    type: object
+  domain.MapWorkResource:
+    properties:
+      cost:
+        type: number
+      quantity:
+        type: number
+      resource_id:
+        type: integer
+      resource_name:
+        type: string
+      unit:
+        type: string
+    type: object
+  domain.MapWorksResponse:
+    properties:
+      features:
+        items:
+          $ref: '#/definitions/domain.MapWorkFeature'
+        type: array
+      fields_without_works:
+        description: Terenurile fără nicio lucrare începută sau finalizată (gri pe
+          hartă).
+        type: integer
+      fields_without_works_area_ha:
+        type: number
+      summary:
+        items:
+          $ref: '#/definitions/domain.MapStageSummary'
+        type: array
+      type:
+        type: string
+    type: object
   domain.OperationTemplate:
     properties:
       created_at:
@@ -445,6 +668,54 @@ definitions:
     x-enum-varnames:
     - OperatorStatusActive
     - OperatorStatusInactive
+  domain.ReportCompare:
+    properties:
+      a:
+        $ref: '#/definitions/domain.ReportCompareSide'
+      b:
+        $ref: '#/definitions/domain.ReportCompareSide'
+      kind:
+        $ref: '#/definitions/domain.ReportCompareKind'
+      period:
+        $ref: '#/definitions/domain.ReportPeriod'
+    type: object
+  domain.ReportCompareKind:
+    enum:
+    - operators
+    - machines
+    - seasons
+    type: string
+    x-enum-varnames:
+    - ReportCompareOperators
+    - ReportCompareMachines
+    - ReportCompareSeasons
+  domain.ReportCompareSide:
+    properties:
+      by_crop:
+        items:
+          $ref: '#/definitions/domain.ReportCropStat'
+        type: array
+      by_type:
+        items:
+          $ref: '#/definitions/domain.ReportOperationTypeStat'
+        type: array
+      crop_totals:
+        $ref: '#/definitions/domain.ReportCropsTotals'
+      id:
+        type: integer
+      metrics:
+        $ref: '#/definitions/domain.ReportOperationsMetrics'
+      name:
+        type: string
+      season:
+        allOf:
+        - $ref: '#/definitions/domain.Season'
+        description: 'Doar pentru sezoane: perioada sezonului și producția pe culturi.'
+      timeline:
+        items:
+          $ref: '#/definitions/domain.ReportTimeBucket'
+        type: array
+    type: object
   domain.ReportCropStat:
     properties:
       cost_per_ha:
@@ -2556,10 +2827,29 @@ paths:
         in: query
         name: machine_id
         type: integer
-      - description: Operator
+      - description: 'Operator (ignorat pentru rolul operator: vede doar lucrările
+          proprii)'
         in: query
         name: operator_id
         type: integer
+      - description: Căutare în teren, template, mașină, echipament, operator, cultură
+          și note
+        in: query
+        name: q
+        type: string
+      - description: Început planificat de la (RFC3339, inclusiv)
+        in: query
+        name: planned_from
+        type: string
+      - description: Început planificat până la (RFC3339, exclusiv)
+        in: query
+        name: planned_to
+        type: string
+      - description: recent (implicit), planned_asc, planned_desc, area_asc, area_desc,
+          field_asc, field_desc
+        in: query
+        name: sort
+        type: string
       - description: Pagina (de la 1); fără ea, lista întreagă ca tablou
         in: query
         name: page
@@ -2749,6 +3039,40 @@ paths:
       security:
       - BearerAuth: []
       summary: Suprapuneri de resurse pentru o lucrare
+      tags:
+      - field-operations
+  /field-operations/status-counts:
+    get:
+      description: 'Pentru tab-urile listei: aceleași filtre ca GET /field-operations,
+        statusul ignorat. Operatorul își numără doar lucrările proprii.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            properties:
+              canceled:
+                type: integer
+              completed:
+                type: integer
+              in_progress:
+                type: integer
+              planned:
+                type: integer
+              total:
+                type: integer
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Numărul lucrărilor pe status
       tags:
       - field-operations
   /fields:
@@ -3224,6 +3548,96 @@ paths:
       summary: Actualizare mașină
       tags:
       - machines
+  /map/crops:
+    get:
+      description: 'GeoJSON FeatureCollection: câte un feature pe teren, cu cultura
+        curentă din sezon, culoarea ei și ultima lucrare. `summary` e legenda.'
+      parameters:
+      - description: Sezon (implicit cel activ sau cel mai recent)
+        in: query
+        name: season_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.MapCropsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Harta culturilor
+      tags:
+      - map
+  /map/fields/{id}/works:
+    get:
+      parameters:
+      - description: ID-ul terenului
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Câte lucrări (implicit 10, maxim 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.MapFieldWorksResponse'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Ultimele lucrări ale unui teren (hartă)
+      tags:
+      - map
+  /map/works:
+    get:
+      description: 'GeoJSON FeatureCollection: etapa fiecărui teren = tipul operațiunii
+        în desfășurare sau, altfel, al ultimei finalizate, plus următoarea lucrare
+        planificată. `summary` e legenda, pe tipuri de operațiune.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.MapWorksResponse'
+      security:
+      - BearerAuth: []
+      summary: Harta lucrărilor
+      tags:
+      - map
   /operation-templates:
     get:
       parameters:
@@ -3565,6 +3979,71 @@ paths:
       summary: Upload profile photo
       tags:
       - profile
+  /reports/compare:
+    get:
+      description: 'Operatori și mașini: indicatorii din perioada aleasă, cu serie
+        temporală. Sezoane: tot sezonul (perioada e ignorată), cu producția pe culturi.'
+      parameters:
+      - description: operators, machines sau seasons
+        in: query
+        name: kind
+        required: true
+        type: string
+      - description: Prima entitate
+        in: query
+        name: a
+        required: true
+        type: integer
+      - description: A doua entitate
+        in: query
+        name: b
+        required: true
+        type: integer
+      - description: Data de început (YYYY-MM-DD); nu se aplică sezoanelor
+        in: query
+        name: from
+        type: string
+      - description: Data de sfârșit (YYYY-MM-DD); nu se aplică sezoanelor
+        in: query
+        name: to
+        type: string
+      - description: Filtru tip operațiune
+        in: query
+        name: operation_type
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.ReportCompare'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Comparație între doi operatori, două mașini sau două sezoane
+      tags:
+      - reports
   /reports/crops:
     get:
       parameters:
@@ -3708,6 +4187,64 @@ paths:
       security:
       - BearerAuth: []
       summary: Raport flotă
+      tags:
+      - reports
+  /reports/my-operations:
+    get:
+      description: Ca /reports/operations, dar mereu pentru contul autentificat (operator_id
+        e ignorat) și fără costuri.
+      parameters:
+      - description: Data de început (YYYY-MM-DD, implicit ultimele 30 de zile)
+        in: query
+        name: from
+        type: string
+      - description: Data de sfârșit (YYYY-MM-DD, implicit azi)
+        in: query
+        name: to
+        type: string
+      - description: Filtru teren
+        in: query
+        name: field_id
+        type: string
+      - description: Filtru tip operațiune
+        in: query
+        name: operation_type
+        type: string
+      - description: Filtru mașină
+        in: query
+        name: machine_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.ReportOperations'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Raportul operațiunilor proprii
       tags:
       - reports
   /reports/operations:

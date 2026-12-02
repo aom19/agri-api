@@ -21,6 +21,9 @@ import (
 // T18: rolurile și permisiunile sunt fixe, definite doar în migrația 054.
 const fixedRolesMigration = "000054_fixed_roles_and_permissions"
 
+// Migrațiile de după 054 care adaugă permisiuni; 054 reaplicată le șterge, deci se reaplică și ele.
+var laterPermissionMigrations = []string{"000060_map_permission"}
+
 // requireRBAC întoarce permisiunile fiecărui rol de după migrații (vezi rbacAfterMigrations).
 func requireRBAC(t *testing.T) map[string][]string {
 	t.Helper()
@@ -137,8 +140,9 @@ func TestRBAC_EveryPermissionIsCheckedByARoute(t *testing.T) {
 			t.Errorf("permisiunea %q nu respectă formatul modul:read / modul:write", name)
 		}
 	}
-	if len(inDB) != 24 {
-		t.Errorf("mă așteptam la 24 de permisiuni, am %d", len(inDB))
+	// 24 din migrația 054 + map:read din migrația 060 (harta, doar pentru admin)
+	if len(inDB) != 25 {
+		t.Errorf("mă așteptam la 25 de permisiuni, am %d", len(inDB))
 	}
 }
 
@@ -228,6 +232,9 @@ func TestRBAC_MigrationFixesRoles(t *testing.T) {
 		t.Helper()
 		applied = true
 		runMigrationFile(t, db, fixedRolesMigration+".up.sql")
+		for _, migration := range laterPermissionMigrations {
+			runMigrationFile(t, db, migration+".up.sql")
+		}
 	}
 	t.Cleanup(func() {
 		if !applied {
