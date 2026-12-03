@@ -9,6 +9,199 @@
     "host": "localhost:8080",
     "basePath": "/api",
     "paths": {
+        "/ai-analyses": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai-analyses"
+                ],
+                "summary": "Analize AI salvate",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Doar analizele unui sezon",
+                        "name": "season_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.AiAnalysis"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Calculează consumurile și costurile sezonului, le trimite modelului ales prin nivel (standard / premium) și salvează răspunsul verificat.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai-analyses"
+                ],
+                "summary": "Generează o analiză AI",
+                "parameters": [
+                    {
+                        "description": "Sezonul, tipul analizei și nivelul raportului",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.CreateAiAnalysisRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/domain.AiAnalysis"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/ai-analyses/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ai-analyses"
+                ],
+                "summary": "O analiză AI salvată",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID-ul analizei",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.AiAnalysis"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/audit-log": {
             "get": {
                 "security": [
@@ -4733,6 +4926,158 @@
         }
     },
     "definitions": {
+        "domain.AiAnalysis": {
+            "type": "object",
+            "properties": {
+                "analysis_type": {
+                    "$ref": "#/definitions/domain.AiAnalysisType"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "cost_usd": {
+                    "type": "number"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by_name": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "input_data": {
+                    "type": "object"
+                },
+                "input_tokens": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "result": {
+                    "$ref": "#/definitions/domain.AiAnalysisResult"
+                },
+                "season_id": {
+                    "type": "integer"
+                },
+                "season_name": {
+                    "type": "string"
+                },
+                "tier": {
+                    "$ref": "#/definitions/domain.AiAnalysisTier"
+                }
+            }
+        },
+        "domain.AiAnalysisResult": {
+            "type": "object",
+            "properties": {
+                "anomalies": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.AiAnomaly"
+                    }
+                },
+                "data_gaps": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "recommendations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.AiRecommendation"
+                    }
+                },
+                "summary": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.AiAnalysisTier": {
+            "type": "string",
+            "enum": [
+                "standard",
+                "premium"
+            ],
+            "x-enum-varnames": [
+                "AiAnalysisTierStandard",
+                "AiAnalysisTierPremium"
+            ]
+        },
+        "domain.AiAnalysisType": {
+            "type": "string",
+            "enum": [
+                "optimizare_consumuri",
+                "comparatie_sezoane",
+                "comparatie_parcele"
+            ],
+            "x-enum-varnames": [
+                "AiAnalysisOptimizeConsumption",
+                "AiAnalysisCompareSeasons",
+                "AiAnalysisCompareParcels"
+            ]
+        },
+        "domain.AiAnomaly": {
+            "type": "object",
+            "properties": {
+                "metric": {
+                    "type": "string"
+                },
+                "note": {
+                    "type": "string"
+                },
+                "parcel": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.AiRecommendation": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "estimated_savings_lei": {
+                    "type": "number"
+                },
+                "finding": {
+                    "type": "string"
+                },
+                "needs_agronomist": {
+                    "type": "boolean"
+                },
+                "parcel": {
+                    "type": "string"
+                },
+                "possible_causes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "work_type": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.AssetStatus": {
             "type": "string",
             "enum": [
@@ -7206,6 +7551,30 @@
                 },
                 "updated_at": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.CreateAiAnalysisRequest": {
+            "type": "object",
+            "required": [
+                "analysis_type",
+                "season_id",
+                "tier"
+            ],
+            "properties": {
+                "analysis_type": {
+                    "$ref": "#/definitions/domain.AiAnalysisType"
+                },
+                "season_id": {
+                    "type": "integer"
+                },
+                "tier": {
+                    "description": "standard (Claude Sonnet 5.5) sau premium (Claude Opus 5.5)",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.AiAnalysisTier"
+                        }
+                    ]
                 }
             }
         },

@@ -16,6 +16,8 @@ import (
 
 // Permisiunile cerute de rute (tabela permissions); numele sunt cele din migrația RBAC.
 const (
+	permAiAnalysisRead         = "ai_analysis:read"
+	permAiAnalysisWrite        = "ai_analysis:write"
 	permAuditRead              = "audit:read"
 	permCropsRead              = "crops:read"
 	permCropsWrite             = "crops:write"
@@ -61,6 +63,7 @@ type AppDeps struct {
 	WeatherService                  *usecase.WeatherService
 	AuditService                    *usecase.AuditService
 	MapService                      *usecase.MapService
+	AiAnalysisService               *usecase.AiAnalysisService
 	NotificationService             *usecase.NotificationService
 	AuditRepo                       repository.AuditRepository
 	AuthService                     *usecase.AuthService
@@ -139,6 +142,13 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/map/crops", perm(permMapRead), mapHandler.GetCrops)
 	api.GET("/map/works", perm(permMapRead), mapHandler.GetWorks)
 	api.GET("/map/fields/:id/works", perm(permMapRead), mapHandler.GetFieldWorks)
+
+	// ─── AI analyses ─────────────────────────────────────────────────────────
+	// Analiza AI a consumurilor și costurilor; generarea e o cerere plătită către model.
+	aiAnalysisHandler := handlers.NewAiAnalysisHandler(deps.AiAnalysisService)
+	api.GET("/ai-analyses", perm(permAiAnalysisRead), aiAnalysisHandler.List)
+	api.GET("/ai-analyses/:id", perm(permAiAnalysisRead), aiAnalysisHandler.Get)
+	api.POST("/ai-analyses", perm(permAiAnalysisWrite), aiAnalysisHandler.Create)
 
 	// ─── Seasons, crops, field crops ─────────────────────────────────────────
 	cropHandler := handlers.NewCropHandler(deps.CropService, deps.AuditService)

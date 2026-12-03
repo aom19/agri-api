@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"sync"
@@ -1298,4 +1299,44 @@ func (m *mapRepoMock) ListStageOperations() ([]domain.MapStageOperation, error) 
 func (m *mapRepoMock) ListFieldWorks(_ string, limit int) ([]domain.MapFieldWork, error) {
 	m.gotLimit = limit
 	return m.fieldWorks, nil
+}
+
+// ─── AI analyses ─────────────────────────────────────────────────────────────
+
+type aiAnalysisRepoMock struct {
+	rows     map[int64]*domain.AiSeasonRows
+	previous *domain.Season
+	created  *domain.AiAnalysis
+	creator  *int64
+}
+
+func (m *aiAnalysisRepoMock) GetSeasonRows(seasonID int64) (*domain.AiSeasonRows, error) {
+	if rows, ok := m.rows[seasonID]; ok {
+		return rows, nil
+	}
+	return &domain.AiSeasonRows{}, nil
+}
+func (m *aiAnalysisRepoMock) GetPreviousSeason(int64) (*domain.Season, error) { return m.previous, nil }
+func (m *aiAnalysisRepoMock) Create(analysis *domain.AiAnalysis, createdBy *int64) error {
+	analysis.ID = 1
+	m.created, m.creator = analysis, createdBy
+	return nil
+}
+func (m *aiAnalysisRepoMock) List(int64) ([]domain.AiAnalysis, error) { return nil, nil }
+func (m *aiAnalysisRepoMock) GetByID(id int64) (*domain.AiAnalysis, error) {
+	if m.created != nil && m.created.ID == id {
+		return m.created, nil
+	}
+	return nil, nil
+}
+
+type aiModelMock struct {
+	response *domain.AiModelResponse
+	err      error
+	request  *domain.AiModelRequest
+}
+
+func (m *aiModelMock) Analyze(_ context.Context, request domain.AiModelRequest) (*domain.AiModelResponse, error) {
+	m.request = &request
+	return m.response, m.err
 }

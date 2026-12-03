@@ -1,5 +1,107 @@
 basePath: /api
 definitions:
+  domain.AiAnalysis:
+    properties:
+      analysis_type:
+        $ref: '#/definitions/domain.AiAnalysisType'
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      cost_usd:
+        type: number
+      created_at:
+        type: string
+      created_by_name:
+        type: string
+      duration_ms:
+        type: integer
+      id:
+        type: integer
+      input_data:
+        type: object
+      input_tokens:
+        type: integer
+      model:
+        type: string
+      output_tokens:
+        type: integer
+      result:
+        $ref: '#/definitions/domain.AiAnalysisResult'
+      season_id:
+        type: integer
+      season_name:
+        type: string
+      tier:
+        $ref: '#/definitions/domain.AiAnalysisTier'
+    type: object
+  domain.AiAnalysisResult:
+    properties:
+      anomalies:
+        items:
+          $ref: '#/definitions/domain.AiAnomaly'
+        type: array
+      data_gaps:
+        items:
+          type: string
+        type: array
+      recommendations:
+        items:
+          $ref: '#/definitions/domain.AiRecommendation'
+        type: array
+      summary:
+        type: string
+    type: object
+  domain.AiAnalysisTier:
+    enum:
+    - standard
+    - premium
+    type: string
+    x-enum-varnames:
+    - AiAnalysisTierStandard
+    - AiAnalysisTierPremium
+  domain.AiAnalysisType:
+    enum:
+    - optimizare_consumuri
+    - comparatie_sezoane
+    - comparatie_parcele
+    type: string
+    x-enum-varnames:
+    - AiAnalysisOptimizeConsumption
+    - AiAnalysisCompareSeasons
+    - AiAnalysisCompareParcels
+  domain.AiAnomaly:
+    properties:
+      metric:
+        type: string
+      note:
+        type: string
+      parcel:
+        type: string
+    type: object
+  domain.AiRecommendation:
+    properties:
+      action:
+        type: string
+      category:
+        type: string
+      estimated_savings_lei:
+        type: number
+      finding:
+        type: string
+      needs_agronomist:
+        type: boolean
+      parcel:
+        type: string
+      possible_causes:
+        items:
+          type: string
+        type: array
+      priority:
+        type: integer
+      work_type:
+        type: string
+    type: object
   domain.AssetStatus:
     enum:
     - active
@@ -1668,6 +1770,21 @@ definitions:
       updated_at:
         type: string
     type: object
+  handlers.CreateAiAnalysisRequest:
+    properties:
+      analysis_type:
+        $ref: '#/definitions/domain.AiAnalysisType'
+      season_id:
+        type: integer
+      tier:
+        allOf:
+        - $ref: '#/definitions/domain.AiAnalysisTier'
+        description: standard (Claude Sonnet 5.5) sau premium (Claude Opus 5.5)
+    required:
+    - analysis_type
+    - season_id
+    - tier
+    type: object
   handlers.CreateImplementRequest:
     properties:
       brand:
@@ -1967,6 +2084,127 @@ info:
   title: Agri API
   version: "1.0"
 paths:
+  /ai-analyses:
+    get:
+      parameters:
+      - description: Doar analizele unui sezon
+        in: query
+        name: season_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.AiAnalysis'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Analize AI salvate
+      tags:
+      - ai-analyses
+    post:
+      consumes:
+      - application/json
+      description: Calculează consumurile și costurile sezonului, le trimite modelului
+        ales prin nivel (standard / premium) și salvează răspunsul verificat.
+      parameters:
+      - description: Sezonul, tipul analizei și nivelul raportului
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.CreateAiAnalysisRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.AiAnalysis'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "422":
+          description: Unprocessable Entity
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "429":
+          description: Too Many Requests
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "502":
+          description: Bad Gateway
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "503":
+          description: Service Unavailable
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Generează o analiză AI
+      tags:
+      - ai-analyses
+  /ai-analyses/{id}:
+    get:
+      parameters:
+      - description: ID-ul analizei
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.AiAnalysis'
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: O analiză AI salvată
+      tags:
+      - ai-analyses
   /audit-log:
     get:
       parameters:
