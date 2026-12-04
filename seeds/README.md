@@ -1,0 +1,30 @@
+# Date de test
+
+Doar pentru dezvoltare, pe baza locală.
+
+| Comandă | Ce face |
+|---|---|
+| `make seed` | Golește și repune datele fermei (`seed.sql`), apoi creează conturile de test. |
+| `make seed-accounts` | Doar conturile de test (`test_accounts.sql`). Nu golește nimic, se poate rula oricând. |
+| `make seed-seasons` | Trei sezoane complete pentru rapoarte (`seasons/`). |
+
+## Conturi de test (T67)
+
+Toate au parola **`AgriTest2026!`**, e-mailul confirmat și nu cer schimbarea parolei.
+
+| Rol | E-mail | Nume |
+|---|---|---|
+| admin | `admin@agrierp.test` | Ana Admin |
+| manager | `manager@agrierp.test` | Mihai Manager |
+| operator | `operator1@agrierp.test` | Ion Operator |
+| operator | `operator2@agrierp.test` | Vasile Operator |
+| operator | `operator3@agrierp.test` | Elena Operator |
+| viewer | `viewer@agrierp.test` | Victor Vizitator |
+
+Rularea din nou a scriptului readuce conturile la starea de mai sus (rol, parolă, cont activ).
+În frontend, când rulează în modul de dezvoltare (`npm run dev`), pagina de autentificare are
+butoanele „Intră ca…” pentru fiecare cont: te deconectezi și intri imediat ca alt rol. Build-ul de
+producție nu le conține.
+
+Parolele sunt publice în repository: conturile `@agrierp.test` nu trebuie create niciodată pe o
+instalare reală.

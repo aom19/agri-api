@@ -10,7 +10,7 @@ DB_URL=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?ssl
 TEST_DB_URL=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)_test?sslmode=$(DB_SSLMODE)
 MIGRATE=migrate -path ./migrations -database "$(DB_URL)"
 
-.PHONY: run migrate-up migrate-down migrate-status migrate-create fmt lint swagger test test-cover test-db \
+.PHONY: run seed-accounts migrate-up migrate-down migrate-status migrate-create fmt lint swagger test test-cover test-db \
         docker-infra docker-dev docker-prod docker-build seed admin tunnel \
         sonar-up sonar-down sonar-token sonar sonar-api sonar-front sonar-check
 
@@ -74,6 +74,11 @@ docker-build:
 ## tranzacție: la prima eroare nu se schimbă nimic.
 seed:
 	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 --single-transaction < seeds/seed.sql
+	$(MAKE) seed-accounts
+
+## Conturi de test pentru fiecare rol, cu parola din seeds/README.md (T67). Nu golește nimic.
+seed-accounts:
+	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 --single-transaction < seeds/test_accounts.sql
 
 ## Expune aplicația (frontend + API prin proxy-ul Vite, portul 3000) pe internet prin ngrok.
 ## Prima dată: ngrok config add-authtoken <token>. Cu NGROK_DOMAIN în .env (domeniul static
