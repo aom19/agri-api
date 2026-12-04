@@ -2077,7 +2077,7 @@ definitions:
     - name
     - start_date
     type: object
-host: localhost:8080
+host: localhost:8090
 info:
   contact: {}
   description: API REST pentru managementul mașinilor agricole, operatorilor și asignărilor.

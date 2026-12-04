@@ -72,7 +72,7 @@ func LoadConfig() *Config {
 		AppName:           getEnv("APP_NAME", "agri-api"),
 		AppEnv:            getEnv("APP_ENV", "development"),
 		ServerHost:        getEnv("SERVER_HOST", "0.0.0.0"),
-		ServerPort:        getEnv("SERVER_PORT", "8080"),
+		ServerPort:        getEnv("SERVER_PORT", "8090"),
 		ClientOrigin:      getEnv("CLIENT_ORIGIN", "http://localhost:3000"),
 		DBHost:            getEnv("DB_HOST", "localhost"),
 		DBPort:            getEnv("DB_PORT", "5432"),
@@ -94,7 +94,7 @@ func LoadConfig() *Config {
 		SMTPUser:          getEnv("SMTP_USER", ""),
 		SMTPPassword:      getEnv("SMTP_PASSWORD", ""),
 		SMTPFrom:          getEnv("SMTP_FROM", "noreply@agri-manager.local"),
-		PublicURL:         getEnv("PUBLIC_URL", "http://localhost:8080"),
+		PublicURL:         getEnv("PUBLIC_URL", "http://localhost:8090"),
 		OpenWeatherAPIKey: getEnv("OPENWEATHER_API_KEY", ""),
 		AnthropicAPIKey:   getEnv("ANTHROPIC_API_KEY", ""),
 
