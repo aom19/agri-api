@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"agri-api/internal/ai"
 	"agri-api/internal/auth"
 	"agri-api/internal/config"
 	"agri-api/internal/db"
@@ -119,6 +120,7 @@ func main() {
 	reportService := usecase.NewReportService(reportRepo).WithCrops(cropRepo).WithWeather(weatherSnapshotRepo)
 	weatherService := usecase.NewWeatherService(cfg.OpenWeatherAPIKey)
 	mapService := usecase.NewMapService(postgres.NewMapRepo(sqlDB), cropRepo)
+	aiAnalysisService := usecase.NewAiAnalysisService(postgres.NewAiAnalysisRepo(sqlDB), cropRepo, ai.NewClaudeAnalyzer(cfg.AnthropicAPIKey))
 
 	// 2.7 Monitor: salvează periodic observațiile meteo pentru terenuri (istoric meteo în rapoarte)
 	if cfg.WeatherSnapshotInterval != "0" {
@@ -227,6 +229,7 @@ func main() {
 		WeatherService:                  weatherService,
 		AuditService:                    auditService,
 		MapService:                      mapService,
+		AiAnalysisService:               aiAnalysisService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,
 		AuthService:                     authService,

@@ -46,6 +46,9 @@ type Config struct {
 	PublicURL         string
 	OpenWeatherAPIKey string
 
+	// Cheia pentru analiza AI (T24). Goală: SDK-ul caută profilul din `ant auth login`.
+	AnthropicAPIKey string
+
 	// Intervalul la care se verifică operațiunile pe teren care au depășit timpul estimat de lucru
 	FieldOperationOverdueCheckInterval string
 
@@ -93,6 +96,7 @@ func LoadConfig() *Config {
 		SMTPFrom:          getEnv("SMTP_FROM", "noreply@agri-manager.local"),
 		PublicURL:         getEnv("PUBLIC_URL", "http://localhost:8080"),
 		OpenWeatherAPIKey: getEnv("OPENWEATHER_API_KEY", ""),
+		AnthropicAPIKey:   getEnv("ANTHROPIC_API_KEY", ""),
 
 		FieldOperationOverdueCheckInterval: getEnv("FIELD_OPERATION_OVERDUE_CHECK_INTERVAL", "1m"),
 		WeatherSnapshotInterval:            getEnv("WEATHER_SNAPSHOT_INTERVAL", "1h"),

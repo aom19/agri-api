@@ -22,7 +22,7 @@ import (
 const fixedRolesMigration = "000054_fixed_roles_and_permissions"
 
 // Migrațiile de după 054 care adaugă permisiuni; 054 reaplicată le șterge, deci se reaplică și ele.
-var laterPermissionMigrations = []string{"000060_map_permission"}
+var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions"}
 
 // requireRBAC întoarce permisiunile fiecărui rol de după migrații (vezi rbacAfterMigrations).
 func requireRBAC(t *testing.T) map[string][]string {
@@ -140,9 +140,9 @@ func TestRBAC_EveryPermissionIsCheckedByARoute(t *testing.T) {
 			t.Errorf("permisiunea %q nu respectă formatul modul:read / modul:write", name)
 		}
 	}
-	// 24 din migrația 054 + map:read din migrația 060 (harta, doar pentru admin)
-	if len(inDB) != 25 {
-		t.Errorf("mă așteptam la 25 de permisiuni, am %d", len(inDB))
+	// 24 din migrația 054 + map:read (060) + ai_analysis:read și :write (062), toate doar pentru admin
+	if len(inDB) != 27 {
+		t.Errorf("mă așteptam la 27 de permisiuni, am %d", len(inDB))
 	}
 }
 
