@@ -91,7 +91,7 @@ Variabile necesare:
 APP_ENV=development
 
 SERVER_HOST=0.0.0.0
-SERVER_PORT=8080
+SERVER_PORT=8090
 
 DB_HOST=localhost
 DB_PORT=5432
@@ -108,7 +108,7 @@ REDIS_ADDR=localhost:6379
 REDIS_PASSWORD=agri123
 REDIS_DB=0
 
-PUBLIC_URL=http://localhost:8080
+PUBLIC_URL=http://localhost:8090
 OPENWEATHER_API_KEY=your_openweathermap_api_key
 
 LOG_LEVEL=debug
@@ -131,6 +131,10 @@ make run
 # 4. Înregistrarea dă mereu rolul viewer; primul admin se numește din linia de comandă
 make admin email=adresa@exemplu.ro
 ```
+
+Serverul ascultă pe portul **8090**. Frontend-ul îl apelează prin proxy-ul Vite (`/api`), deci aplicația
+se poate testa și de pe telefon: din rețeaua locală sau cu `make tunnel` (pașii în `agri-front/README.md`,
+secțiunea „Testare de pe telefon”).
 
 ---
 

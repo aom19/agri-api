@@ -24,7 +24,7 @@ import (
 // @title           Agri API
 // @version         1.0
 // @description     API REST pentru managementul mașinilor agricole, operatorilor și asignărilor.
-// @host            localhost:8080
+// @host            localhost:8090
 // @BasePath        /api
 // @securityDefinitions.apikey BearerAuth
 // @in header

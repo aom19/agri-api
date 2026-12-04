@@ -39,6 +39,6 @@ RUN mkdir -p uploads/avatars && chown -R app:app uploads
 
 USER app
 
-EXPOSE 8080
+EXPOSE 8090
 
 CMD ["./server"]

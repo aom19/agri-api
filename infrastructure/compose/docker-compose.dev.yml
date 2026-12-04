@@ -34,7 +34,7 @@ services:
       - DB_HOST=db
       - REDIS_ADDR=redis:6379
     ports:
-      - "8080:8080"
+      - "8090:8090"
     depends_on:
       db:
         condition: service_healthy
