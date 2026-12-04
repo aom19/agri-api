@@ -23,7 +23,8 @@ Toate au parola **`AgriTest2026!`**, e-mailul confirmat și nu cer schimbarea pa
 
 Rularea din nou a scriptului readuce conturile la starea de mai sus (rol, parolă, cont activ).
 În frontend, când rulează în modul de dezvoltare (`npm run dev`), pagina de autentificare are
-butoanele „Intră ca…” pentru fiecare cont, iar meniul utilizatorului are „Schimbă contul”.
+butoanele „Intră ca…” pentru fiecare cont: te deconectezi și intri imediat ca alt rol. Build-ul de
+producție nu le conține.
 
 Parolele sunt publice în repository: conturile `@agrierp.test` nu trebuie create niciodată pe o
 instalare reală.
