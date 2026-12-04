@@ -22,7 +22,7 @@ import (
 const fixedRolesMigration = "000054_fixed_roles_and_permissions"
 
 // Migrațiile de după 054 care adaugă permisiuni; 054 reaplicată le șterge, deci se reaplică și ele.
-var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions"}
+var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions", "000063_map_permission_manager"}
 
 // requireRBAC întoarce permisiunile fiecărui rol de după migrații (vezi rbacAfterMigrations).
 func requireRBAC(t *testing.T) map[string][]string {
@@ -140,7 +140,7 @@ func TestRBAC_EveryPermissionIsCheckedByARoute(t *testing.T) {
 			t.Errorf("permisiunea %q nu respectă formatul modul:read / modul:write", name)
 		}
 	}
-	// 24 din migrația 054 + map:read (060) + ai_analysis:read și :write (062), toate doar pentru admin
+	// 24 din migrația 054 + map:read (060, și pentru manager din 063) + ai_analysis:read și :write (062, doar admin)
 	if len(inDB) != 27 {
 		t.Errorf("mă așteptam la 27 de permisiuni, am %d", len(inDB))
 	}
@@ -186,7 +186,7 @@ func rolePermissions(t *testing.T, db *sql.DB, code string) []string {
 	return rbac[code]
 }
 
-// Cele 4 roluri fixe și permisiunile lor, așa cum le definește migrația 054.
+// Cele 4 roluri fixe și permisiunile lor: migrația 054, plus map:read pentru manager (063).
 func TestRBAC_FixedRoles(t *testing.T) {
 	rbac := requireRBAC(t)
 	if roles := queryStrings(t, testDB, `SELECT code FROM roles ORDER BY code`); strings.Join(roles, ",") != "admin,manager,operator,viewer" {
@@ -201,7 +201,7 @@ func TestRBAC_FixedRoles(t *testing.T) {
 			"crops:read", "crops:write", "dashboard:read",
 			"field_operations:execute", "field_operations:read", "field_operations:write",
 			"fields:read", "fields:write", "implements:read", "implements:write",
-			"machines:read", "machines:write", "notifications:read",
+			"machines:read", "machines:write", "map:read", "notifications:read",
 			"operations:read", "operations:write", "operators:read", "operators:write",
 			"reports:read", "resources:read", "resources:write",
 		},
