@@ -13,4 +13,6 @@ type OperationTemplateRepository interface {
 	SetResources(templateID int64, resources []domain.TemplateResource) error
 	SetMachineTypes(templateID int64, machineTypes []string) error
 	SetImplementTypes(templateID int64, implementTypes []string) error
+	// SetSupportCrews înlocuiește echipajele de sprijin propuse de template, în ordinea dată.
+	SetSupportCrews(templateID int64, crews []domain.TemplateCrew) error
 }

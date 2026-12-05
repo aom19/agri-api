@@ -19,7 +19,7 @@ BEGIN
         'field_operation_crews', 'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements',
         'fields',
         'implements', 'machines',
-        'template_resources', 'template_machine_types', 'template_implement_types',
+        'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews',
         'operation_templates'
     ]) AS t
     WHERE to_regclass('public.' || t) IS NOT NULL;
@@ -257,6 +257,18 @@ FROM (
 ) AS ti(template_name, implement_type)
 JOIN operation_templates tpl ON tpl.name = ti.template_name
 ON CONFLICT DO NOTHING;
+
+-- Seed: echipaje de sprijin propuse (T56): combina e urmata de 1-2 transporturi, semanatoarea
+-- de o aprovizionare cu samanta
+INSERT INTO template_crews (template_id, role, machine_types, implement_types, min_count, max_count, position)
+SELECT tpl.id, tc.role, tc.machine_types::text[], tc.implement_types::text[], tc.min_count, tc.max_count, tc.position
+FROM (
+    VALUES
+        ('Recoltare grau', 'transport', '{tractor,small_truck}', '{trailer}', 1, 2, 0),
+        ('Semanat grau standard', 'supply', '{tractor,small_truck}', '{trailer}', 1, 1, 0),
+        ('Semanat porumb standard', 'supply', '{tractor,small_truck}', '{trailer}', 1, 1, 0)
+) AS tc(template_name, role, machine_types, implement_types, min_count, max_count, position)
+JOIN operation_templates tpl ON tpl.name = tc.template_name;
 
 -- Seed: terenuri agricole reale (poligoane OSM) din jurul satelor Lingura, Tartaul, Cirpesti, Plopi si Gotesti (raionul Cantemir)
 -- Geometrii preluate din OpenStreetMap (c) OpenStreetMap contributors, ODbL 1.0 - http://osm.org/copyright

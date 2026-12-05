@@ -4,6 +4,7 @@ import (
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
 	"errors"
+	"fmt"
 )
 
 var (
@@ -11,7 +12,42 @@ var (
 	ErrTemplateNameRequired      = errors.New("template name is required")
 	ErrTemplateUnitRequired      = errors.New("template unit is required")
 	ErrInvalidOperationType      = errors.New("invalid operation_type")
+	ErrInvalidTemplateCrew       = errors.New("invalid template crew")
 )
+
+// TemplateCrewError explică de ce un echipaj de sprijin al template-ului e refuzat.
+type TemplateCrewError struct{ Message string }
+
+func (e *TemplateCrewError) Error() string        { return e.Message }
+func (e *TemplateCrewError) Is(target error) bool { return target == ErrInvalidTemplateCrew }
+
+// validateSupportCrews verifică rolul, tipurile și intervalul de echipaje propuse.
+func validateSupportCrews(crews []domain.TemplateCrew) error {
+	for i, crew := range crews {
+		position := i + 1
+		if !crew.Role.IsSupport() {
+			return &TemplateCrewError{fmt.Sprintf("Echipajul %d: rolul trebuie să fie transport sau aprovizionare", position)}
+		}
+		for _, machineType := range crew.MachineTypes {
+			if !domain.MachineType(machineType).IsValid() {
+				return &TemplateCrewError{fmt.Sprintf("Echipajul %d: tip de utilaj necunoscut: %s", position, machineType)}
+			}
+		}
+		for _, implementType := range crew.ImplementTypes {
+			if !domain.ImplementType(implementType).IsValid() {
+				return &TemplateCrewError{fmt.Sprintf("Echipajul %d: tip de echipament necunoscut: %s", position, implementType)}
+			}
+		}
+		if crew.MinCount < 0 || crew.MaxCount < 1 || crew.MaxCount > domain.MaxTemplateCrewCount || crew.MinCount > crew.MaxCount {
+			return &TemplateCrewError{fmt.Sprintf("Echipajul %d: numărul trebuie să fie între 0 și %d, cu minimul cel mult cât maximul",
+				position, domain.MaxTemplateCrewCount)}
+		}
+	}
+	if len(crews) > domain.MaxSupportCrews {
+		return &TemplateCrewError{fmt.Sprintf("Cel mult %d echipaje de sprijin", domain.MaxSupportCrews)}
+	}
+	return nil
+}
 
 type OperationService struct {
 	templateRepo repository.OperationTemplateRepository
@@ -53,6 +89,9 @@ func (s *OperationService) CreateTemplate(input *domain.OperationTemplate) (*dom
 	if !input.OperationType.IsValid() {
 		return nil, ErrInvalidOperationType
 	}
+	if err := validateSupportCrews(input.SupportCrews); err != nil {
+		return nil, err
+	}
 
 	t := &domain.OperationTemplate{
 		OperationType: input.OperationType,
@@ -81,6 +120,11 @@ func (s *OperationService) CreateTemplate(input *domain.OperationTemplate) (*dom
 			return nil, err
 		}
 	}
+	if len(input.SupportCrews) > 0 {
+		if err := s.templateRepo.SetSupportCrews(t.ID, input.SupportCrews); err != nil {
+			return nil, err
+		}
+	}
 
 	return s.templateRepo.GetByID(t.ID)
 }
@@ -102,6 +146,9 @@ func (s *OperationService) UpdateTemplate(id int64, input *domain.OperationTempl
 	}
 	if !input.OperationType.IsValid() {
 		return nil, ErrInvalidOperationType
+	}
+	if err := validateSupportCrews(input.SupportCrews); err != nil {
+		return nil, err
 	}
 
 	t := &domain.OperationTemplate{
@@ -128,6 +175,11 @@ func (s *OperationService) UpdateTemplate(id int64, input *domain.OperationTempl
 	}
 	if input.ImplementTypes != nil {
 		if err := s.templateRepo.SetImplementTypes(id, input.ImplementTypes); err != nil {
+			return nil, err
+		}
+	}
+	if input.SupportCrews != nil {
+		if err := s.templateRepo.SetSupportCrews(id, input.SupportCrews); err != nil {
 			return nil, err
 		}
 	}
