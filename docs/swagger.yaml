@@ -271,6 +271,74 @@ definitions:
       total_stocks:
         type: integer
     type: object
+  domain.EffectiveLocation:
+    properties:
+      latitude:
+        type: number
+      longitude:
+        type: number
+      name:
+        type: string
+      source:
+        type: string
+      zoom:
+        type: integer
+    type: object
+  domain.FarmSettings:
+    properties:
+      farm_name:
+        type: string
+      map_center:
+        $ref: '#/definitions/domain.EffectiveLocation'
+      map_center_latitude:
+        type: number
+      map_center_longitude:
+        type: number
+      map_zoom:
+        type: integer
+      updated_at:
+        type: string
+      updated_by:
+        type: integer
+      updated_by_name:
+        type: string
+      weather:
+        allOf:
+        - $ref: '#/definitions/domain.EffectiveLocation'
+        description: Calculate la citire.
+      weather_latitude:
+        type: number
+      weather_location_name:
+        type: string
+      weather_longitude:
+        type: number
+      work_day_start:
+        description: HH:MM
+        type: string
+      work_hours_per_day:
+        type: number
+    type: object
+  domain.FarmSettingsInput:
+    properties:
+      farm_name:
+        type: string
+      map_center_latitude:
+        type: number
+      map_center_longitude:
+        type: number
+      map_zoom:
+        type: integer
+      weather_latitude:
+        type: number
+      weather_location_name:
+        type: string
+      weather_longitude:
+        type: number
+      work_day_start:
+        type: string
+      work_hours_per_day:
+        type: number
+    type: object
   domain.Field:
     properties:
       area_ha:
@@ -383,6 +451,19 @@ definitions:
     - FuelTypeGasoline
     - FuelTypeElectric
     - FuelTypeHybrid
+  domain.GeoPlace:
+    properties:
+      country:
+        type: string
+      latitude:
+        type: number
+      longitude:
+        type: number
+      name:
+        type: string
+      region:
+        type: string
+    type: object
   domain.Implement:
     properties:
       brand:
@@ -5384,6 +5465,85 @@ paths:
       summary: Actualizare sezon
       tags:
       - crops
+  /settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.FarmSettings'
+      security:
+      - BearerAuth: []
+      summary: Setările fermei
+      tags:
+      - settings
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Setări
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/domain.FarmSettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.FarmSettings'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Modificare setări fermă
+      tags:
+      - settings
+  /settings/places:
+    get:
+      parameters:
+      - description: Numele localității (minim 2 litere)
+        in: query
+        name: q
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.GeoPlace'
+            type: array
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "502":
+          description: Bad Gateway
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Căutare localitate
+      tags:
+      - settings
   /stock-movements:
     get:
       parameters:

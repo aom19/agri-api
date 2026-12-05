@@ -118,6 +118,7 @@ func main() {
 	weatherSnapshotRepo := postgres.NewWeatherSnapshotRepo(sqlDB)
 	reportService := usecase.NewReportService(reportRepo).WithCrops(cropRepo).WithWeather(weatherSnapshotRepo)
 	weatherService := usecase.NewWeatherService(cfg.OpenWeatherAPIKey)
+	settingsService := usecase.NewSettingsService(postgres.NewSettingsRepo(sqlDB), fieldRepo)
 	mapService := usecase.NewMapService(postgres.NewMapRepo(sqlDB), cropRepo)
 	aiAnalysisService := usecase.NewAiAnalysisService(postgres.NewAiAnalysisRepo(sqlDB), cropRepo, ai.NewClaudeAnalyzer(cfg.AnthropicAPIKey))
 
@@ -229,6 +230,7 @@ func main() {
 		AuditService:                    auditService,
 		MapService:                      mapService,
 		AiAnalysisService:               aiAnalysisService,
+		SettingsService:                 settingsService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,
 		AuthService:                     authService,

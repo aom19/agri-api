@@ -12,15 +12,28 @@ import (
 
 type WeatherHandler struct {
 	service *usecase.WeatherService
+	// farmLocation dă locația fermei din setări (T74); fără ea, se folosește Cantemir.
+	farmLocation func() (usecase.WeatherLocation, error)
 }
 
 type CurrentWeatherResponse = domain.CurrentWeather
 
-func NewWeatherHandler(service *usecase.WeatherService) *WeatherHandler {
-	return &WeatherHandler{service: service}
+type WeatherHandlerOption func(*WeatherHandler)
+
+// WithFarmLocation folosește locația din setările fermei când cererea nu are coordonate.
+func WithFarmLocation(location func() (usecase.WeatherLocation, error)) WeatherHandlerOption {
+	return func(h *WeatherHandler) { h.farmLocation = location }
 }
 
-// GetCurrent returneaza vremea curenta pentru Cantemir sau pentru coordonatele cerute.
+func NewWeatherHandler(service *usecase.WeatherService, opts ...WeatherHandlerOption) *WeatherHandler {
+	handler := &WeatherHandler{service: service}
+	for _, opt := range opts {
+		opt(handler)
+	}
+	return handler
+}
+
+// GetCurrent returneaza vremea curenta pentru locatia fermei (din setari) sau pentru coordonatele cerute.
 // @Summary      Vreme curenta
 // @Tags         weather
 // @Produce      json
@@ -35,10 +48,10 @@ func NewWeatherHandler(service *usecase.WeatherService) *WeatherHandler {
 func (h *WeatherHandler) GetCurrent(c *gin.Context) {
 	latQuery := c.Query("lat")
 	lngQuery := c.Query("lng")
-	locationName := c.DefaultQuery("location", "Cantemir")
+	locationName := c.DefaultQuery("location", "Teren")
 
 	if latQuery == "" && lngQuery == "" {
-		weather, err := h.service.GetCurrent(c.Request.Context())
+		weather, err := h.currentForFarm(c)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "Serviciul meteo este indisponibil"})
 			return
@@ -76,4 +89,15 @@ func (h *WeatherHandler) GetCurrent(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, weather)
+}
+
+func (h *WeatherHandler) currentForFarm(c *gin.Context) (domain.CurrentWeather, error) {
+	if h.farmLocation == nil {
+		return h.service.GetCurrent(c.Request.Context())
+	}
+	location, err := h.farmLocation()
+	if err != nil {
+		return h.service.GetCurrent(c.Request.Context())
+	}
+	return h.service.GetCurrentFor(c.Request.Context(), location)
 }
