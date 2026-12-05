@@ -85,6 +85,11 @@ func (service *RefuelService) Create(input domain.RefuelInput) (*RefuelResult, e
 		return nil, refuelInvalid(fmt.Sprintf("„%s” este electric și nu se alimentează cu combustibil", machine.Name))
 	}
 
+	latestMeter, err := service.checkHourMeter(tx, machine.ID, refueledAt, input.HourMeter)
+	if err != nil {
+		return nil, err
+	}
+
 	lock, err := service.movements.LockStock(tx, input.ResourceID)
 	if err != nil {
 		return nil, err
@@ -132,6 +137,11 @@ func (service *RefuelService) Create(input domain.RefuelInput) (*RefuelResult, e
 	}
 	if err := service.refuels.Insert(tx, refuel); err != nil {
 		return nil, err
+	}
+	if latestMeter {
+		if err := service.refuels.SetMachineMeter(tx, machine.ID, *input.HourMeter); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -282,4 +292,26 @@ func (service *RefuelService) validate(input *domain.RefuelInput) (time.Time, er
 
 func formatQuantity(value float64) string {
 	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.3f", value), "0"), ".")
+}
+
+// checkHourMeter verifică orele de pe bord (T61, opționale): nu pot fi mai mici decât la
+// alimentarea anterioară a utilajului, nici mai mari decât la una ulterioară (alimentare trecută
+// mai târziu). Întoarce true când citirea e cea mai nouă, deci devine contorul utilajului.
+func (service *RefuelService) checkHourMeter(tx *sql.Tx, machineID int64, at time.Time, meter *float64) (bool, error) {
+	if meter == nil {
+		return false, nil
+	}
+	before, after, err := service.refuels.MeterBounds(tx, machineID, at)
+	if err != nil {
+		return false, err
+	}
+	if before != nil && *meter < *before {
+		return false, refuelInvalid(fmt.Sprintf("orele de pe bord (%s) sunt mai mici decât la alimentarea anterioară (%s)",
+			formatQuantity(*meter), formatQuantity(*before)))
+	}
+	if after != nil && *meter > *after {
+		return false, refuelInvalid(fmt.Sprintf("orele de pe bord (%s) sunt mai mari decât la alimentarea următoare (%s)",
+			formatQuantity(*meter), formatQuantity(*after)))
+	}
+	return after == nil, nil
 }

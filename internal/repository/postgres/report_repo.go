@@ -124,7 +124,7 @@ func (repo *ReportRepo) GetOperationsMetrics(filter domain.ReportFilter) (*domai
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(fo.area_completed_ha) FILTER (WHERE fo.status = 'completed'), 0),
 			COALESCE(SUM(%s), 0),
-			COALESCE(SUM(fo.machine_hours), 0),
+			COALESCE(SUM(`+machineHoursExpr+`), 0),
 			COALESCE(SUM(%s), 0)
 		FROM field_operations fo
 		WHERE %s`, reportOverdueExpr, reportOnTimeExpr, reportEstimatedCostExpr, reportDurationExpr, fuelUsedExpr, reportRealCostExpr, where)
@@ -308,7 +308,7 @@ func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) 
 			%s,
 			fo.area_completed_ha,
 			%s,
-			fo.machine_hours,
+			NULLIF(`+machineHoursExpr+`, 0),
 			%s
 		FROM field_operations fo
 		JOIN fields f ON f.id = fo.field_id
@@ -511,6 +511,11 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 		args = append(args, filter.MachineID)
 		machineClause = fmt.Sprintf(" AND m.id = $%d", len(args))
 	}
+	refuelPeriod := ""
+	if !filter.From.IsZero() {
+		args = append(args, filter.From, filter.To)
+		refuelPeriod = fmt.Sprintf(" AND mr.refueled_at >= $%d AND mr.refueled_at < $%d", len(args)-1, len(args))
+	}
 	query := fmt.Sprintf(`
 		SELECT
 			m.id,
@@ -530,11 +535,16 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 				WHERE c.machine_id = m.id AND %[3]s),
 			(SELECT COALESCE(SUM(%[4]s), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
 				WHERE c.machine_id = m.id AND c.role = 'main' AND %[1]s),
-			(SELECT COALESCE(SUM(COALESCE(c.machine_hours, fo.machine_hours)), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
-				WHERE c.machine_id = m.id AND %[1]s)
+			-- orele: din zilele de lucru ale lucrării sau corectate pe echipaj (T61)
+			(SELECT COALESCE(SUM(COALESCE(c.machine_hours, `+machineHoursExpr+`)), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.machine_id = m.id AND %[1]s),
+			-- orele de pe bord: diferența dintre prima și ultima citire de la alimentări, în perioadă
+			(SELECT CASE WHEN COUNT(mr.hour_meter) >= 2 THEN (MAX(mr.hour_meter) - MIN(mr.hour_meter))::float8 END
+				FROM machine_refuels mr
+				WHERE mr.machine_id = m.id AND mr.cancelled_at IS NULL AND mr.hour_meter IS NOT NULL%[5]s)
 		FROM machines m
 		WHERE m.deleted_at IS NULL%[2]s
-		ORDER BY 9 DESC, m.name`, where, machineClause, reportActiveAllocationExpr, fuelUsedExpr)
+		ORDER BY 9 DESC, m.name`, where, machineClause, reportActiveAllocationExpr, fuelUsedExpr, refuelPeriod)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -549,10 +559,11 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 			fuelType sql.NullString
 			year     sql.NullInt64
 			hours    sql.NullFloat64
+			meter    sql.NullFloat64
 		)
 		if err := rows.Scan(
 			&row.ID, &row.Name, &row.Code, &row.Type, &row.Status, &fuelType, &year, &hours,
-			&row.OperationsCount, &row.PlannedAreaHa, &row.ActiveAssignments, &row.FuelUsedL, &row.HoursInPeriod,
+			&row.OperationsCount, &row.PlannedAreaHa, &row.ActiveAssignments, &row.FuelUsedL, &row.HoursInPeriod, &meter,
 		); err != nil {
 			return nil, err
 		}
@@ -564,6 +575,10 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 		if hours.Valid {
 			value := hours.Float64
 			row.OperatingHours = &value
+		}
+		if meter.Valid {
+			value := meter.Float64
+			row.MeterHours = &value
 		}
 		items = append(items, row)
 	}
@@ -632,7 +647,9 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 			-- suprafața doar pentru lucrările în care e operatorul principal
 			COALESCE(SUM(fo.area_planned_ha) FILTER (WHERE oc.role = 'main'), 0),
 			(SELECT COUNT(*) FROM field_operations fa JOIN field_operation_crews c ON c.field_operation_id = fa.id
-				WHERE c.operator_id = ou.id AND %s)
+				WHERE c.operator_id = ou.id AND %s),
+			-- orele lucrate: din zilele de lucru ale lucrărilor lui, fără să le tasteze cineva (T61)
+			COALESCE(SUM(`+operationHoursExpr+`) FILTER (WHERE fo.id IS NOT NULL), 0)
 		FROM users ou
 		JOIN roles our ON our.id = ou.role_id AND our.code = 'operator'
 		LEFT JOIN user_profiles oup ON oup.user_id = ou.id
@@ -655,7 +672,7 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 		if err := rows.Scan(
 			&row.ID, &row.Name, &row.Status,
 			&row.OperationsCount, &row.CompletedCount, &row.InProgressCount, &row.PlannedCount,
-			&row.OnTimeCount, &row.OverdueCount, &row.PlannedAreaHa, &row.ActiveAssignments,
+			&row.OnTimeCount, &row.OverdueCount, &row.PlannedAreaHa, &row.ActiveAssignments, &row.HoursWorked,
 		); err != nil {
 			return nil, err
 		}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
@@ -22,7 +23,8 @@ func (repo *RefuelRepo) GetMachine(tx *sql.Tx, machineID int64) (*repository.Ref
 	var fuelType sql.NullString
 	err := tx.QueryRow(`
 		SELECT id, name, asset_status, fuel_type FROM machines
-		WHERE id = $1 AND deleted_at IS NULL`, machineID,
+		WHERE id = $1 AND deleted_at IS NULL
+		FOR UPDATE`, machineID,
 	).Scan(&machine.ID, &machine.Name, &machine.Status, &fuelType)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -32,6 +34,27 @@ func (repo *RefuelRepo) GetMachine(tx *sql.Tx, machineID int64) (*repository.Ref
 	}
 	machine.FuelType = nullStringPtr(fuelType)
 	return machine, nil
+}
+
+func (repo *RefuelRepo) MeterBounds(tx *sql.Tx, machineID int64, at time.Time) (*float64, *float64, error) {
+	var before, after sql.NullFloat64
+	err := tx.QueryRow(`
+		SELECT
+			(SELECT hour_meter::float8 FROM machine_refuels
+			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL AND refueled_at <= $2
+			 ORDER BY refueled_at DESC, id DESC LIMIT 1),
+			(SELECT hour_meter::float8 FROM machine_refuels
+			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL AND refueled_at > $2
+			 ORDER BY refueled_at, id LIMIT 1)`, machineID, at).Scan(&before, &after)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nullFloatPtr(before), nullFloatPtr(after), nil
+}
+
+func (repo *RefuelRepo) SetMachineMeter(tx *sql.Tx, machineID int64, hours float64) error {
+	_, err := tx.Exec(`UPDATE machines SET operating_hours = $1, updated_at = NOW() WHERE id = $2`, hours, machineID)
+	return err
 }
 
 func (repo *RefuelRepo) Insert(tx *sql.Tx, refuel *domain.Refuel) error {

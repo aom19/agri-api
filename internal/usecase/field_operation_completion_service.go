@@ -109,9 +109,23 @@ func (service *FieldOperationCompletionService) complete(
 	if err := service.ops.Complete(tx, existing.ID, completion, endAt); err != nil {
 		return nil, err
 	}
-	if completion.MachineHours != nil && *completion.MachineHours > 0 && existing.MachineID != nil {
-		if err := service.ops.AddMachineHours(tx, *existing.MachineID, *completion.MachineHours); err != nil {
+	// contorul utilajelor crește cu orele din zilele de lucru de după ultima citire de pe bord
+	// (T61); orele tastate rămân doar pentru clienții vechi
+	machineHours := func(machineID int64) (float64, error) {
+		if completion.MachineHours != nil {
+			return *completion.MachineHours, nil
+		}
+		return service.ops.WorkedHoursSinceMeter(tx, existing.ID, machineID)
+	}
+	if existing.MachineID != nil {
+		hours, err := machineHours(*existing.MachineID)
+		if err != nil {
 			return nil, err
+		}
+		if hours > 0 {
+			if err := service.ops.AddMachineHours(tx, *existing.MachineID, hours); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, crew := range crewHours {
@@ -120,8 +134,17 @@ func (service *FieldOperationCompletionService) complete(
 				return nil, err
 			}
 		}
-		if crew.machineID != nil && crew.hours > 0 {
-			if err := service.ops.AddMachineHours(tx, *crew.machineID, crew.hours); err != nil {
+		if crew.machineID == nil {
+			continue
+		}
+		hours := crew.hours
+		if !crew.corrected {
+			if hours, err = machineHours(*crew.machineID); err != nil {
+				return nil, err
+			}
+		}
+		if hours > 0 {
+			if err := service.ops.AddMachineHours(tx, *crew.machineID, hours); err != nil {
 				return nil, err
 			}
 		}
@@ -212,8 +235,8 @@ type crewMachineHours struct {
 	corrected bool
 }
 
-// supportCrewHours stabilește orele fiecărui echipaj de sprijin: cele corectate la finalizare
-// sau, implicit, orele lucrării. Orele se adaugă la contorul utilajului.
+// supportCrewHours ia orele corectate la finalizare pentru echipajele de sprijin; celelalte
+// primesc orele lucrării, din zilele de lucru. Orele se adaugă la contorul utilajului.
 func supportCrewHours(existing *dto.FieldOperationResponse, completion domain.FieldOperationCompletion) ([]crewMachineHours, error) {
 	corrections := map[int64]float64{}
 	for _, item := range completion.CrewHours {
@@ -228,8 +251,6 @@ func supportCrewHours(existing *dto.FieldOperationResponse, completion domain.Fi
 		if hours, ok := corrections[crew.ID]; ok {
 			item.hours, item.corrected = hours, true
 			delete(corrections, crew.ID)
-		} else if completion.MachineHours != nil {
-			item.hours = *completion.MachineHours
 		}
 		result = append(result, item)
 	}

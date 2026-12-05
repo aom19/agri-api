@@ -99,6 +99,9 @@ type FieldOperationRepository interface {
 	GetTemplateOperationType(templateID int64) (domain.OperationType, error)
 	// GetTemplateResources returnează normele de consum ale șablonului (resurse + prețuri).
 	GetTemplateResources(templateID int64) ([]domain.TemplateResourceUsage, error)
+	// WorkedHoursSinceMeter sunt orele lucrate pe lucrare (din zilele de lucru, T61) după ultima
+	// citire de pe bord a utilajului: orele dinainte sunt deja în citire.
+	WorkedHoursSinceMeter(tx *sql.Tx, id, machineID int64) (float64, error)
 	// AddMachineHours adaugă ore de funcționare la mașină, în tranzacția dată.
 	AddMachineHours(tx *sql.Tx, machineID int64, hours float64) error
 	// SetCrewHours reține orele corectate ale utilajului unui echipaj de sprijin.

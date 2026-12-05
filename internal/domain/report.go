@@ -179,6 +179,8 @@ type ReportMachineRow struct {
 	ActiveAssignments int      `json:"active_assignments"`
 	FuelUsedL         float64  `json:"fuel_used_l"`
 	HoursInPeriod     float64  `json:"hours_in_period"`
+	// MeterHours: orele de pe bord în perioadă, din citirile de la alimentări (cel puțin două).
+	MeterHours *float64 `json:"meter_hours,omitempty"`
 }
 
 type ReportImplementRow struct {
@@ -214,12 +216,15 @@ type ReportOperatorRow struct {
 	OverdueCount      int     `json:"overdue_count"`
 	PlannedAreaHa     float64 `json:"planned_area_ha"`
 	ActiveAssignments int     `json:"active_assignments"`
+	// HoursWorked: orele din zilele de lucru ale lucrărilor operatorului, în oricare echipaj.
+	HoursWorked float64 `json:"hours_worked"`
 }
 
 type ReportOperators struct {
 	Period          ReportPeriod        `json:"period"`
 	TotalOperators  int                 `json:"total_operators"`
 	ActiveOperators int                 `json:"active_operators"`
+	TotalHours      float64             `json:"total_hours"`
 	Items           []ReportOperatorRow `json:"items"`
 }
 
