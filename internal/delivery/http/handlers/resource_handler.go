@@ -81,6 +81,7 @@ func rejectStockFields(c *gin.Context, quantity, price *float64) bool {
 // @Security     BearerAuth
 // @Param        category query string false "Categoria resursei (fuel, fertilizer, pesticide, seed, water, harvest, other)"
 // @Param        q query string false "Text căutat în nume, categorie sau unitate"
+// @Param        below_minimum query bool false "Doar resursele cu stocul la sau sub minim (ordonate după cât de jos sunt)"
 // @Param        page query int false "Pagina (de la 1); fără ea, lista întreagă ca tablou"
 // @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
 // @Success      200 {object} object{items=[]domain.Resource,total=int,page=int,page_size=int} "Cu page: pagina; fără page: tabloul domain.Resource"
@@ -118,7 +119,28 @@ func (h *ResourceHandler) GetResourceCategoryCounts(c *gin.Context) {
 
 // resourceFilterFromQuery citește criteriile de listare din query string.
 func resourceFilterFromQuery(c *gin.Context) domain.ResourceFilter {
-	return domain.ResourceFilter{Category: c.Query("category"), Query: c.Query("q")}
+	return domain.ResourceFilter{
+		Category:     c.Query("category"),
+		Query:        c.Query("q"),
+		BelowMinimum: c.Query("below_minimum") == "true",
+	}
+}
+
+// GetStockSummary dă cifrele paginii Stocuri: valoarea stocului la prețul mediu, câte resurse
+// sunt sub minim, valoarea materialelor date la lucrări în curs și achizițiile lunii curente.
+// @Summary      Rezumatul stocurilor
+// @Tags         resources
+// @Produce      json
+// @Security     BearerAuth
+// @Success      200 {object} domain.StockSummary
+// @Router       /resources/summary [get]
+func (h *ResourceHandler) GetStockSummary(c *gin.Context) {
+	summary, err := h.service.StockSummary()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, summary)
 }
 
 func (h *ResourceHandler) GetResourceByID(c *gin.Context) {

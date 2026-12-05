@@ -10,6 +10,8 @@ type ResourceRepository interface {
 	List(filter domain.ResourceFilter) ([]domain.Resource, error)
 	ListPage(filter domain.ResourceFilter, page *domain.PageRequest) ([]domain.Resource, int, error)
 	CountByCategory() (*domain.CategoryCounts, error)
+	// Summary calculează cifrele paginii Stocuri (valoare, sub minim, la lucrări, achizițiile lunii).
+	Summary() (*domain.StockSummary, error)
 	GetByID(id int64) (*domain.Resource, error)
 	// Create inserează resursa cu stocul 0 și prețul mediu 0; ambele vin din mișcări (achiziții).
 	Create(r *domain.Resource) error

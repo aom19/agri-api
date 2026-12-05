@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,6 +46,121 @@ func (service *StockMovementService) List(filter domain.StockMovementFilter) ([]
 // ListPage întoarce mișcările filtrate; cu page, doar pagina cerută și totalul.
 func (service *StockMovementService) ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error) {
 	return service.repo.ListPage(filter, page)
+}
+
+// Summary adună mișcările care trec de filtru, pentru totalurile de sub tabel.
+func (service *StockMovementService) Summary(filter domain.StockMovementFilter) (*domain.StockMovementSummary, error) {
+	return service.repo.Summary(filter)
+}
+
+// FilterOptions întoarce partenerii și autorii folosiți deja (pentru filtrele paginilor).
+func (service *StockMovementService) FilterOptions(reasons []domain.StockMovementReason) (*domain.StockMovementFilterOptions, error) {
+	return service.repo.FilterOptions(reasons)
+}
+
+// stockHistoryLimit e numărul maxim de puncte din graficele unei resurse.
+const stockHistoryLimit = 2000
+
+// History întoarce evoluția stocului și a prețului mediu al resursei în perioada [from, to).
+func (service *StockMovementService) History(resourceID int64, from, to *time.Time) (*domain.StockHistory, error) {
+	if resourceID <= 0 {
+		return nil, ErrResourceNotFound
+	}
+	if from != nil && to != nil && !from.Before(*to) {
+		return nil, fmt.Errorf("%w: perioada trebuie să înceapă înainte să se termine", ErrInvalidStockMovement)
+	}
+	return service.repo.History(resourceID, from, to, stockHistoryLimit)
+}
+
+// stockBatchMaxLines limitează un document cu mai multe produse.
+const stockBatchMaxLines = 50
+
+// CreateBatch înregistrează un document cu mai multe produse (achiziție sau vânzare) într-o
+// singură tranzacție: ori intră toate liniile, ori niciuna. Resursele se blochează în ordinea
+// id-urilor, ca două documente simultane să nu se blocheze reciproc; aceeași resursă poate
+// apărea pe mai multe linii, iar fiecare linie pornește de la stocul lăsat de cea dinainte.
+func (service *StockMovementService) CreateBatch(input domain.StockMovementBatchInput) ([]*StockMovementResult, error) {
+	invalid := func(message string) error {
+		return fmt.Errorf("%w: %s", ErrInvalidStockMovement, message)
+	}
+	if !input.Reason.HasDocumentPrice() {
+		return nil, invalid("un document cu mai multe produse e o achiziție sau o vânzare")
+	}
+	if len(input.Lines) == 0 {
+		return nil, invalid("documentul are cel puțin un produs")
+	}
+	if len(input.Lines) > stockBatchMaxLines {
+		return nil, invalid(fmt.Sprintf("documentul are cel mult %d produse", stockBatchMaxLines))
+	}
+	specs := make([]movementSpec, len(input.Lines))
+	resourceIDs := []int64{}
+	seen := map[int64]bool{}
+	for i, line := range input.Lines {
+		notes := strings.TrimSpace(line.Notes)
+		if notes == "" {
+			notes = input.Notes
+		}
+		spec, err := service.validateInput(domain.StockMovementInput{
+			ResourceID:     line.ResourceID,
+			Reason:         input.Reason,
+			Quantity:       line.Quantity,
+			UnitPrice:      line.UnitPrice,
+			OperationDate:  input.OperationDate,
+			Counterparty:   input.Counterparty,
+			DocumentNumber: input.DocumentNumber,
+			Notes:          notes,
+			ActorID:        input.ActorID,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("linia %d: %w", i+1, err)
+		}
+		specs[i] = spec
+		if !seen[line.ResourceID] {
+			seen[line.ResourceID] = true
+			resourceIDs = append(resourceIDs, line.ResourceID)
+		}
+	}
+	sort.Slice(resourceIDs, func(a, b int) bool { return resourceIDs[a] < resourceIDs[b] })
+
+	tx, err := service.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	locks := make(map[int64]*repository.StockLock, len(resourceIDs))
+	for _, id := range resourceIDs {
+		lock, err := service.repo.LockStock(tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if lock == nil {
+			return nil, ErrResourceNotFound
+		}
+		locks[id] = lock
+	}
+
+	results := make([]*StockMovementResult, len(specs))
+	for i, spec := range specs {
+		lock := locks[input.Lines[i].ResourceID]
+		movement, err := buildMovement(lock, spec)
+		if err != nil {
+			return nil, fmt.Errorf("linia %d (%s): %w", i+1, lock.ResourceName, err)
+		}
+		if err := service.repo.ApplyMovement(tx, movement); err != nil {
+			return nil, err
+		}
+		// linia următoare pe aceeași resursă pornește de la stocul și prețul mediu de acum
+		lock.Quantity = movement.ResultingQuantity
+		if movement.ResultingAveragePrice != nil {
+			lock.PriceUnit = *movement.ResultingAveragePrice
+		}
+		results[i] = newStockMovementResult(lock, movement)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
 // StockMovementResult conține mișcarea înregistrată și starea stocului față de pragul minim.

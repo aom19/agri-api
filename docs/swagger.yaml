@@ -697,6 +697,13 @@ definitions:
       type:
         type: string
     type: object
+  domain.NamedOption:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
   domain.OperationGroup:
     enum:
     - soil_preparation
@@ -1492,6 +1499,10 @@ definitions:
         type: string
       id:
         type: integer
+      in_progress_quantity:
+        type: number
+      last_purchase_price:
+        type: number
       minimum_quantity:
         type: number
       name:
@@ -1503,6 +1514,11 @@ definitions:
           (T50); nu se editează.
         type: number
       quantity:
+        type: number
+      stock_value:
+        description: |-
+          Calculate din mișcări: valoarea stocului la prețul mediu, ultimul preț de achiziție și
+          cantitatea dată la lucrări aflate în curs (consumată minus returnată).
         type: number
       unit:
         type: string
@@ -1548,6 +1564,36 @@ definitions:
       updated_at:
         type: string
     type: object
+  domain.StockHistory:
+    properties:
+      opening:
+        $ref: '#/definitions/domain.StockHistoryPoint'
+      points:
+        items:
+          $ref: '#/definitions/domain.StockHistoryPoint'
+        type: array
+      truncated:
+        type: boolean
+    type: object
+  domain.StockHistoryPoint:
+    properties:
+      at:
+        type: string
+      average_price:
+        type: number
+      operation_date:
+        type: string
+      purchase_price:
+        description: 'PurchasePrice: prețul de cumpărare, doar la achiziții (nu la
+          anularea lor).'
+        type: number
+      quantity:
+        type: number
+      quantity_delta:
+        type: number
+      reason:
+        $ref: '#/definitions/domain.StockMovementReason'
+    type: object
   domain.StockMovement:
     properties:
       actor_id:
@@ -1574,12 +1620,26 @@ definitions:
         type: string
       id:
         type: integer
+      machine_id:
+        type: integer
+      machine_name:
+        type: string
       movement_type:
         $ref: '#/definitions/domain.StockMovementType'
       notes:
         type: string
       operation_date:
         type: string
+      operator_id:
+        description: 'OperatorID / MachineID: operatorul și utilajul lucrării de la
+          care vine mișcarea.'
+        type: integer
+      operator_name:
+        type: string
+      previous_average_price:
+        description: PreviousAveragePrice e prețul mediu dinaintea mișcării (pentru
+          „7,20 → 7,40” la achiziții).
+        type: number
       quantity_delta:
         type: number
       reason:
@@ -1609,6 +1669,17 @@ definitions:
       unit_cost:
         type: number
     type: object
+  domain.StockMovementFilterOptions:
+    properties:
+      actors:
+        items:
+          $ref: '#/definitions/domain.NamedOption'
+        type: array
+      counterparties:
+        items:
+          type: string
+        type: array
+    type: object
   domain.StockMovementReason:
     enum:
     - purchase
@@ -1627,6 +1698,31 @@ definitions:
     - ReasonRefuel
     - ReasonHarvest
     - ReasonInventory
+  domain.StockMovementSummary:
+    properties:
+      count:
+        type: integer
+      document_count:
+        type: integer
+      document_total:
+        type: number
+      in_quantity:
+        type: number
+      in_value:
+        type: number
+      out_quantity:
+        type: number
+      out_value:
+        type: number
+      top_counterparty:
+        type: string
+      top_counterparty_total:
+        type: number
+      units:
+        items:
+          type: string
+        type: array
+    type: object
   domain.StockMovementType:
     enum:
     - in
@@ -1637,6 +1733,22 @@ definitions:
     - StockMovementIn
     - StockMovementOut
     - StockMovementAdjustment
+  domain.StockSummary:
+    properties:
+      below_minimum_count:
+        type: integer
+      in_progress_value:
+        description: 'InProgressValue: valoarea materialelor date la lucrări în curs,
+          nereturnate încă.'
+        type: number
+      month_purchases:
+        description: 'MonthPurchases: totalul achizițiilor din luna curentă (după
+          data documentului).'
+        type: number
+      total_value:
+        description: 'TotalValue: valoarea întregului stoc, la prețul mediu.'
+        type: number
+    type: object
   domain.TemplateResource:
     properties:
       created_at:
@@ -2063,6 +2175,43 @@ definitions:
           $ref: '#/definitions/domain.StockMovement'
         type: array
       operation: {}
+    type: object
+  handlers.createStockBatchLine:
+    properties:
+      notes:
+        type: string
+      quantity:
+        type: number
+      resource_id:
+        type: integer
+      unit_price:
+        type: number
+    required:
+    - resource_id
+    type: object
+  handlers.createStockBatchRequest:
+    properties:
+      counterparty:
+        type: string
+      document_number:
+        type: string
+      lines:
+        items:
+          $ref: '#/definitions/handlers.createStockBatchLine'
+        minItems: 1
+        type: array
+      notes:
+        type: string
+      operation_date:
+        type: string
+      reason:
+        enum:
+        - purchase
+        - sale
+        type: string
+    required:
+    - lines
+    - reason
     type: object
   handlers.createStockMovementRequest:
     properties:
@@ -4926,6 +5075,11 @@ paths:
         in: query
         name: q
         type: string
+      - description: Doar resursele cu stocul la sau sub minim (ordonate după cât
+          de jos sunt)
+        in: query
+        name: below_minimum
+        type: boolean
       - description: Pagina (de la 1); fără ea, lista întreagă ca tablou
         in: query
         name: page
@@ -4964,6 +5118,41 @@ paths:
       summary: Resurse
       tags:
       - resources
+  /resources/{id}/history:
+    get:
+      parameters:
+      - description: ID-ul resursei
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: De la (YYYY-MM-DD)
+        in: query
+        name: from
+        type: string
+      - description: Până la (YYYY-MM-DD, inclusiv)
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.StockHistory'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Evoluția stocului unei resurse
+      tags:
+      - stocks
   /resources/category-counts:
     get:
       produces:
@@ -4976,6 +5165,20 @@ paths:
       security:
       - BearerAuth: []
       summary: Resurse pe categorii
+      tags:
+      - resources
+  /resources/summary:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.StockSummary'
+      security:
+      - BearerAuth: []
+      summary: Rezumatul stocurilor
       tags:
       - resources
   /seasons:
@@ -5119,6 +5322,10 @@ paths:
         in: query
         name: resource_id
         type: integer
+      - description: Resurse, id-uri separate prin virgulă
+        in: query
+        name: resource_ids
+        type: string
       - description: Filtru operațiune pe teren
         in: query
         name: field_operation_id
@@ -5128,6 +5335,26 @@ paths:
         in: query
         name: reason
         type: string
+      - description: Categoria resursei
+        in: query
+        name: category
+        type: string
+      - description: Operatorul lucrării de la care vine mișcarea
+        in: query
+        name: operator_id
+        type: integer
+      - description: Utilajul lucrării de la care vine mișcarea
+        in: query
+        name: machine_id
+        type: integer
+      - description: Furnizorul sau clientul (exact)
+        in: query
+        name: counterparty
+        type: string
+      - description: Cine a înregistrat mișcarea
+        in: query
+        name: actor_id
+        type: integer
       - description: Data operațiunii de la (YYYY-MM-DD)
         in: query
         name: from
@@ -5276,6 +5503,134 @@ paths:
       security:
       - BearerAuth: []
       summary: Anulare achiziție sau vânzare
+      tags:
+      - stocks
+  /stock-movements/batch:
+    post:
+      consumes:
+      - application/json
+      description: Achiziție sau vânzare cu mai multe linii; data, partenerul și numărul
+        documentului sunt comune. Ori intră toate liniile, ori niciuna.
+      parameters:
+      - description: Documentul
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.createStockBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            properties:
+              items:
+                items:
+                  $ref: '#/definitions/domain.StockMovement'
+                type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Document cu mai multe produse
+      tags:
+      - stocks
+  /stock-movements/filter-options:
+    get:
+      parameters:
+      - description: Motive, separate prin virgulă (ex. purchase pentru furnizori)
+        in: query
+        name: reason
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.StockMovementFilterOptions'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Opțiunile filtrelor de mișcări
+      tags:
+      - stocks
+  /stock-movements/summary:
+    get:
+      parameters:
+      - description: Resurse, id-uri separate prin virgulă
+        in: query
+        name: resource_ids
+        type: string
+      - description: Motive, separate prin virgulă
+        in: query
+        name: reason
+        type: string
+      - description: Categoria resursei
+        in: query
+        name: category
+        type: string
+      - description: Operatorul lucrării
+        in: query
+        name: operator_id
+        type: integer
+      - description: Utilajul lucrării
+        in: query
+        name: machine_id
+        type: integer
+      - description: Furnizorul sau clientul
+        in: query
+        name: counterparty
+        type: string
+      - description: Cine a înregistrat mișcarea
+        in: query
+        name: actor_id
+        type: integer
+      - description: Data operațiunii de la (YYYY-MM-DD)
+        in: query
+        name: from
+        type: string
+      - description: Data operațiunii până la (YYYY-MM-DD, inclusiv)
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.StockMovementSummary'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Totalurile mișcărilor de stoc
       tags:
       - stocks
   /users:

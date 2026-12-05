@@ -77,6 +77,19 @@ func IsValidResourceUnit(unit string) bool {
 type ResourceFilter struct {
 	Category string
 	Query    string
+	// BelowMinimum: doar resursele cu prag minim și stocul la sau sub el (epuizate primele).
+	BelowMinimum bool
+}
+
+// StockSummary sunt cifrele de sus ale paginii Stocuri.
+type StockSummary struct {
+	// TotalValue: valoarea întregului stoc, la prețul mediu.
+	TotalValue        float64 `json:"total_value"`
+	BelowMinimumCount int     `json:"below_minimum_count"`
+	// InProgressValue: valoarea materialelor date la lucrări în curs, nereturnate încă.
+	InProgressValue float64 `json:"in_progress_value"`
+	// MonthPurchases: totalul achizițiilor din luna curentă (după data documentului).
+	MonthPurchases float64 `json:"month_purchases"`
 }
 
 // CategoryCount este numărul de rânduri dintr-o categorie de resurse.
@@ -100,10 +113,15 @@ type Resource struct {
 	Category ResourceCategory `json:"category"`
 	Unit     string           `json:"unit"`
 	// PricePerUnit e prețul mediu ponderat, calculat din achiziții (T50); nu se editează.
-	PricePerUnit    float64   `json:"price_per_unit"`
-	Quantity        float64   `json:"quantity"`
-	MinimumQuantity float64   `json:"minimum_quantity"`
-	Notes           string    `json:"notes,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	PricePerUnit    float64 `json:"price_per_unit"`
+	Quantity        float64 `json:"quantity"`
+	MinimumQuantity float64 `json:"minimum_quantity"`
+	Notes           string  `json:"notes,omitempty"`
+	// Calculate din mișcări: valoarea stocului la prețul mediu, ultimul preț de achiziție și
+	// cantitatea dată la lucrări aflate în curs (consumată minus returnată).
+	StockValue         float64   `json:"stock_value"`
+	LastPurchasePrice  *float64  `json:"last_purchase_price,omitempty"`
+	InProgressQuantity float64   `json:"in_progress_quantity"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }

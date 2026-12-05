@@ -2,6 +2,7 @@ package repository
 
 import (
 	"database/sql"
+	"time"
 
 	"agri-api/internal/domain"
 )
@@ -27,6 +28,12 @@ type StockMovementRepository interface {
 	LockMovement(tx *sql.Tx, movementID int64) (*domain.StockMovement, error)
 	List(filter domain.StockMovementFilter) ([]domain.StockMovement, error)
 	ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error)
+	// Summary adună mișcările care trec de filtru (cantități, valori, documente, partenerul principal).
+	Summary(filter domain.StockMovementFilter) (*domain.StockMovementSummary, error)
+	// FilterOptions întoarce partenerii și autorii folosiți deja pe motivele date.
+	FilterOptions(reasons []domain.StockMovementReason) (*domain.StockMovementFilterOptions, error)
+	// History întoarce evoluția stocului și a prețului mediu al resursei în perioadă.
+	History(resourceID int64, from, to *time.Time, limit int) (*domain.StockHistory, error)
 	// ListFuelStocks returnează resursele de combustibil, cu stocul lor.
 	ListFuelStocks() ([]domain.FuelStock, error)
 }

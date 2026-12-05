@@ -32,6 +32,11 @@ func (s *ResourceService) ListResources(filter domain.ResourceFilter) ([]domain.
 	return s.resourceRepo.List(filter)
 }
 
+// StockSummary dă cifrele de sus ale paginii Stocuri.
+func (s *ResourceService) StockSummary() (*domain.StockSummary, error) {
+	return s.resourceRepo.Summary()
+}
+
 func (s *ResourceService) ResourceCategoryCounts() (*domain.CategoryCounts, error) {
 	return s.resourceRepo.CountByCategory()
 }
