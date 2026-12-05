@@ -44,6 +44,22 @@ type FieldOperationResponse struct {
 	RefueledTodayL  *float64 `json:"refueled_today_l"`
 	MachineHours    *float64 `json:"machine_hours,omitempty"`
 	CompletionNotes string   `json:"completion_notes"`
+	// Zile de lucru (T60). ProgressPercent: cât e gata, din „Opresc pentru azi”. WorkHoursPerDay:
+	// programul operatorului principal (al lui sau al fermei). PlannedWorkHours: timpul estimat din
+	// planificare, fără nopți; PlannedWorkDays și MultiDay spun dacă lucrarea ține mai multe zile.
+	ProgressPercent  int      `json:"progress_percent"`
+	WorkHoursPerDay  float64  `json:"work_hours_per_day"`
+	PlannedWorkHours *float64 `json:"planned_work_hours"`
+	PlannedWorkDays  *int     `json:"planned_work_days"`
+	MultiDay         bool     `json:"multi_day"`
+	// WorkedHours: suma zilelor de lucru, inclusiv cea deschisă până acum. OpenSessionStartedAt:
+	// ziua de lucru în curs (null = nimeni nu lucrează acum). SessionsToReview: zile închise singure.
+	WorkedHours          float64    `json:"worked_hours"`
+	OpenSessionStartedAt *time.Time `json:"open_session_started_at"`
+	SessionsToReview     int        `json:"sessions_to_review"`
+	// OverdueHours: cu cât orele lucrate depășesc timpul estimat; 0 dacă nu e depășită. Se
+	// socotește din orele lucrate, nu pe ceas: noaptea dintre zile nu face lucrarea depășită.
+	OverdueHours float64 `json:"overdue_hours"`
 	// Conflicts sunt celelalte lucrări planificate sau în lucru care folosesc același operator,
 	// aceeași mașină sau același echipament într-un interval suprapus. Doar avertisment: nu
 	// blochează salvarea, ci doar pornirea cât timp o lucrare suprapusă e în lucru.
@@ -78,13 +94,16 @@ const (
 // FieldOperationConflict este o altă lucrare care ține ocupată, în același interval, una din
 // resursele lucrării: operatorul, mașina sau echipamentul (Resources spune care).
 type FieldOperationConflict struct {
-	OperationID       int64     `json:"operation_id"`
-	FieldName         string    `json:"field_name"`
-	OperationTypeName string    `json:"operation_type_name"`
-	Status            string    `json:"status"`
-	StartAt           time.Time `json:"start_at"`
-	EndAt             time.Time `json:"end_at"`
-	Resources         []string  `json:"resources"`
+	OperationID       int64  `json:"operation_id"`
+	FieldName         string `json:"field_name"`
+	OperationTypeName string `json:"operation_type_name"`
+	Status            string `json:"status"`
+	// Working: la cealaltă lucrare se lucrează acum (ziua de lucru deschisă); doar atunci
+	// blochează pornirea (T60).
+	Working   bool      `json:"working"`
+	StartAt   time.Time `json:"start_at"`
+	EndAt     time.Time `json:"end_at"`
+	Resources []string  `json:"resources"`
 	// Shared sunt resursele comune, cu nume: operatorul Ion Pop, mașina JD 6R etc.
 	Shared []SharedResource `json:"shared"`
 }
@@ -107,4 +126,7 @@ type OverdueFieldOperation struct {
 	OperatorUserIDs []int64
 	PlannedStartAt  *time.Time
 	PlannedEndAt    time.Time
+	// PlannedWorkHours: timpul estimat din planificare (fără nopți); WorkedHours: orele lucrate.
+	PlannedWorkHours float64
+	WorkedHours      float64
 }

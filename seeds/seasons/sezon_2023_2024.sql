@@ -1658,4 +1658,20 @@ BEGIN
     IF v_res IS NOT NULL THEN UPDATE resources SET price_per_unit = COALESCE(v_avg, price_per_unit) WHERE id = v_res; END IF;
 END $avg$;
 
+-- T60: zilele de lucru. Lucrările finalizate au una, de la pornire la sfârșit; cele în lucru au
+-- ziua deschisă de la pornire (monitorul o închide la sfârșitul programului, „de verificat”).
+INSERT INTO field_operation_sessions (field_operation_id, started_at, ended_at, progress_percent)
+SELECT fo.id, fo.actual_start_at, fo.actual_end_at, 100
+FROM field_operations fo
+WHERE fo.status = 'completed' AND fo.deleted_at IS NULL
+  AND fo.actual_start_at IS NOT NULL AND fo.actual_end_at >= fo.actual_start_at
+  AND NOT EXISTS (SELECT 1 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id);
+INSERT INTO field_operation_sessions (field_operation_id, started_at)
+SELECT fo.id, COALESCE(fo.actual_start_at, fo.planned_start_at)
+FROM field_operations fo
+WHERE fo.status = 'in_progress' AND fo.deleted_at IS NULL
+  AND COALESCE(fo.actual_start_at, fo.planned_start_at) IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id);
+UPDATE field_operations SET progress_percent = 100 WHERE status = 'completed' AND progress_percent <> 100;
+
 COMMIT;

@@ -156,7 +156,9 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 	return s.repo.GetByID(id)
 }
 
-func (s *FieldOperationService) Start(id int64) (*dto.FieldOperationResponse, error) {
+// Start pornește lucrarea sau, la o lucrare pe mai multe zile oprită pentru azi, deschide o
+// nouă zi de lucru (T60). Cu ziua deja deschisă nu face nimic.
+func (s *FieldOperationService) Start(id int64, actorID *int64) (*dto.FieldOperationResponse, error) {
 	existing, err := s.repo.GetByID(id)
 	if err != nil {
 		return nil, err
@@ -164,24 +166,30 @@ func (s *FieldOperationService) Start(id int64) (*dto.FieldOperationResponse, er
 	if existing == nil {
 		return nil, ErrFieldOperationNotFound
 	}
-	if err := s.start(existing); err != nil {
+	if err := s.start(existing, actorID); err != nil {
 		return nil, err
 	}
 	return s.repo.GetByID(id)
 }
 
-// start trece lucrarea în lucru după verificări: utilajele active și resursele libere.
-func (s *FieldOperationService) start(existing *dto.FieldOperationResponse) error {
+// start trece lucrarea în lucru (sau deschide ziua de lucru următoare) după verificări: utilajele
+// active și resursele libere.
+func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, actorID *int64) error {
+	if isWorkingNow(existing) {
+		return nil
+	}
 	if err := validateStartReadiness(existing); err != nil {
 		return err
-	}
-	if existing.Status == string(domain.FieldOperationStatusInProgress) {
-		return nil
 	}
 	if err := s.ensureResourcesFree(existing.ID, savedCrewResources(existing)); err != nil {
 		return err
 	}
-	return s.repo.MarkStarted(existing.ID, time.Now())
+	return s.repo.MarkStarted(existing.ID, time.Now(), actorID)
+}
+
+// isWorkingNow: lucrarea e în lucru și are ziua de lucru deschisă.
+func isWorkingNow(op *dto.FieldOperationResponse) bool {
+	return op.Status == string(domain.FieldOperationStatusInProgress) && op.OpenSessionStartedAt != nil
 }
 
 func (s *FieldOperationService) StartForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error) {
@@ -195,7 +203,7 @@ func (s *FieldOperationService) StartForAssignedUser(id int64, userID int64) (*d
 	if err := ensureMainOperator(existing, userID); err != nil {
 		return nil, err
 	}
-	if err := s.start(existing); err != nil {
+	if err := s.start(existing, &userID); err != nil {
 		return nil, err
 	}
 	return s.repo.GetByIDForAssignedUser(id, userID)
@@ -508,10 +516,8 @@ func typeAllowed(allowed []string, assetType string) bool {
 }
 
 func validateStartReadiness(operation *dto.FieldOperationResponse) error {
-	if operation.Status == string(domain.FieldOperationStatusInProgress) {
-		return nil
-	}
-	if operation.Status != string(domain.FieldOperationStatusPlanned) {
+	if operation.Status != string(domain.FieldOperationStatusPlanned) &&
+		operation.Status != string(domain.FieldOperationStatusInProgress) {
 		return ErrFieldOperationCannotStart
 	}
 	if operation.MachineID != nil && !isActiveAssetStatus(operation.MachineStatus) {

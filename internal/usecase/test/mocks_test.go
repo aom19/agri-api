@@ -497,7 +497,7 @@ func (m *fieldOperationRepoMock) UpdateStatus(id int64, s domain.FieldOperationS
 	}
 	return nil
 }
-func (m *fieldOperationRepoMock) MarkStarted(id int64, at time.Time) error {
+func (m *fieldOperationRepoMock) MarkStarted(id int64, at time.Time, _ *int64) error {
 	if m.markStarted != nil {
 		return m.markStarted(id, at)
 	}

@@ -1984,6 +1984,194 @@ const docTemplate = `{
                 }
             }
         },
+        "/field-operations/{id}/sessions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Zilele de lucru ale lucrării",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID lucrare",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.WorkSession"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-operations/{id}/sessions/{sessionId}": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Corectare zi de lucru",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID lucrare",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "ID zi de lucru",
+                        "name": "sessionId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Începutul și sfârșitul corecte",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.reviewSessionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.WorkSession"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-operations/{id}/stop": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Opresc pentru azi",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID lucrare",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Cât e gata din lucrare (0–99%)",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.stopWorkRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.FieldOperationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/fields": {
             "get": {
                 "security": [
@@ -7098,6 +7286,10 @@ const docTemplate = `{
                 },
                 "status": {
                     "$ref": "#/definitions/domain.OperatorStatus"
+                },
+                "work_hours_per_day": {
+                    "description": "WorkHoursPerDay: programul operatorului în ore pe zi (T60); lipsă = programul fermei.",
+                    "type": "number"
                 }
             }
         },
@@ -8787,6 +8979,42 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.WorkSession": {
+            "type": "object",
+            "properties": {
+                "auto_closed": {
+                    "description": "AutoClosed: închisă singură la sfârșitul programului; NeedsReview: orele sunt de verificat.",
+                    "type": "boolean"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "ended_by_name": {
+                    "type": "string"
+                },
+                "field_operation_id": {
+                    "type": "integer"
+                },
+                "hours": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "needs_review": {
+                    "type": "boolean"
+                },
+                "progress_percent": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "started_by_name": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.FieldOperationConflict": {
             "type": "object",
             "properties": {
@@ -8820,6 +9048,10 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "working": {
+                    "description": "Working: la cealaltă lucrare se lucrează acum (ziua de lucru deschisă); doar atunci\nblochează pornirea (T60).",
+                    "type": "boolean"
                 }
             }
         },
@@ -8936,7 +9168,13 @@ const docTemplate = `{
                 "machine_status": {
                     "type": "string"
                 },
+                "multi_day": {
+                    "type": "boolean"
+                },
                 "notes": {
+                    "type": "string"
+                },
+                "open_session_started_at": {
                     "type": "string"
                 },
                 "operation_template_id": {
@@ -8958,11 +9196,25 @@ const docTemplate = `{
                 "operator_name": {
                     "type": "string"
                 },
+                "overdue_hours": {
+                    "description": "OverdueHours: cu cât orele lucrate depășesc timpul estimat; 0 dacă nu e depășită. Se\nsocotește din orele lucrate, nu pe ceas: noaptea dintre zile nu face lucrarea depășită.",
+                    "type": "number"
+                },
                 "planned_end_at": {
                     "type": "string"
                 },
                 "planned_start_at": {
                     "type": "string"
+                },
+                "planned_work_days": {
+                    "type": "integer"
+                },
+                "planned_work_hours": {
+                    "type": "number"
+                },
+                "progress_percent": {
+                    "description": "Zile de lucru (T60). ProgressPercent: cât e gata, din „Opresc pentru azi”. WorkHoursPerDay:\nprogramul operatorului principal (al lui sau al fermei). PlannedWorkHours: timpul estimat din\nplanificare, fără nopți; PlannedWorkDays și MultiDay spun dacă lucrarea ține mai multe zile.",
+                    "type": "integer"
                 },
                 "refueled_today_l": {
                     "description": "RefueledTodayL: litrii alimentați azi utilajului principal (T59), informativ pentru\noperator; null fără utilaj, 0 = „Fără alimentare azi”.",
@@ -8970,6 +9222,9 @@ const docTemplate = `{
                 },
                 "season_name": {
                     "type": "string"
+                },
+                "sessions_to_review": {
+                    "type": "integer"
                 },
                 "status": {
                     "type": "string"
@@ -8983,6 +9238,13 @@ const docTemplate = `{
                 },
                 "updated_at": {
                     "type": "string"
+                },
+                "work_hours_per_day": {
+                    "type": "number"
+                },
+                "worked_hours": {
+                    "description": "WorkedHours: suma zilelor de lucru, inclusiv cea deschisă până acum. OpenSessionStartedAt:\nziua de lucru în curs (null = nimeni nu lucrează acum). SessionsToReview: zile închise singure.",
+                    "type": "number"
                 }
             }
         },
@@ -9124,6 +9386,10 @@ const docTemplate = `{
                 },
                 "phone": {
                     "type": "string"
+                },
+                "work_hours_per_day": {
+                    "description": "WorkHoursPerDay: programul în ore pe zi; lipsă = programul fermei.",
+                    "type": "number"
                 }
             }
         },
@@ -9243,6 +9509,10 @@ const docTemplate = `{
                 },
                 "phone": {
                     "type": "string"
+                },
+                "work_hours_per_day": {
+                    "description": "WorkHoursPerDay: programul în ore pe zi; lipsă = programul fermei.",
+                    "type": "number"
                 }
             }
         },
@@ -9537,6 +9807,17 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.reviewSessionRequest": {
+            "type": "object",
+            "properties": {
+                "ended_at": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.seasonRequest": {
             "type": "object",
             "required": [
@@ -9559,6 +9840,14 @@ const docTemplate = `{
                 },
                 "start_date": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.stopWorkRequest": {
+            "type": "object",
+            "properties": {
+                "progress_percent": {
+                    "type": "integer"
                 }
             }
         }

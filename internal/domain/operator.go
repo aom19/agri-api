@@ -30,6 +30,8 @@ type Operator struct {
 	Email  string         `json:"email"`
 	Notes  string         `json:"notes"`
 	Status OperatorStatus `json:"status"`
+	// WorkHoursPerDay: programul operatorului în ore pe zi (T60); lipsă = programul fermei.
+	WorkHoursPerDay *float64 `json:"work_hours_per_day,omitempty"`
 }
 
 // FullName este numele afișat: prenume + nume.

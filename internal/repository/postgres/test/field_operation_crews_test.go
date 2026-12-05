@@ -151,6 +151,9 @@ func TestFieldOperationCrews_ConflictsAcrossCrews(t *testing.T) {
 	if _, err := db.Exec(`UPDATE field_operations SET status = 'in_progress' WHERE id = $1`, harvest); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`INSERT INTO field_operation_sessions (field_operation_id, started_at) VALUES ($1, NOW() - INTERVAL '3 hours')`, harvest); err != nil {
+		t.Fatal(err)
+	}
 	busy, err := repo.InProgressConflicts(repository.FieldOperationConflictQuery{ExcludeID: plowing, MachineIDs: []int64{tractor}})
 	if err != nil || len(busy) != 1 || busy[0].OperationID != harvest {
 		t.Errorf("tractorul e pe recoltare: %v, %+v", err, busy)

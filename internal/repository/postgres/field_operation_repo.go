@@ -6,6 +6,7 @@ import (
 	"agri-api/internal/repository"
 	"database/sql"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -82,8 +83,23 @@ var fieldOperationBaseSelect = `
 		fo.completion_notes,
 		` + savedOperationConflictsExpr + `,
 		fo.created_at,
-		fo.updated_at
+		fo.updated_at,
+		fo.progress_percent,
+		` + workScheduleColumns + `,
+		` + workedSecondsExpr + `,
+		(SELECT ws.started_at FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id AND ws.ended_at IS NULL),
+		(SELECT COUNT(*) FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id AND ws.needs_review)
 	` + fieldOperationFrom
+
+// workScheduleColumns: ora de început a zilei (a fermei) și orele pe zi ale operatorului
+// principal (ale lui sau ale fermei). Cere farm_settings fs și profilul oup.
+const workScheduleColumns = `COALESCE(to_char(fs.work_day_start, 'HH24:MI'), '07:00'),
+		COALESCE(oup.work_hours_per_day, fs.work_hours_per_day, 8)::float8`
+
+// workedSecondsExpr: secundele lucrate pe lucrare (alias fo), din zilele de lucru; cea deschisă
+// se socotește până acum.
+const workedSecondsExpr = `(SELECT COALESCE(SUM(EXTRACT(EPOCH FROM COALESCE(ws.ended_at, NOW()) - ws.started_at)), 0)::float8
+		FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id)`
 
 // refueledTodayExpr: litrii alimentați azi (ziua fermei) utilajului principal, fără anulări;
 // NULL fără utilaj sau la un utilaj electric, care nu se alimentează.
@@ -105,6 +121,7 @@ const fieldOperationFrom = `
 	LEFT JOIN field_crops fc   ON fc.id = fo.field_crop_id
 	LEFT JOIN crops cr         ON cr.id = fc.crop_id
 	LEFT JOIN seasons se       ON se.id = fc.season_id
+	LEFT JOIN farm_settings fs ON fs.id = 1
 	WHERE fo.deleted_at IS NULL
 `
 
@@ -113,6 +130,8 @@ func scanFieldOperationRow(row interface {
 }) (*dto.FieldOperationResponse, error) {
 	var r dto.FieldOperationResponse
 	var fieldGeometry, conflicts, supportCrews []byte
+	var dayStart string
+	var workedSeconds float64
 	if err := row.Scan(
 		&r.ID,
 		&r.FieldID, &r.FieldName, &fieldGeometry,
@@ -138,9 +157,15 @@ func scanFieldOperationRow(row interface {
 		&conflicts,
 		&r.CreatedAt,
 		&r.UpdatedAt,
+		&r.ProgressPercent,
+		&dayStart, &r.WorkHoursPerDay,
+		&workedSeconds,
+		&r.OpenSessionStartedAt,
+		&r.SessionsToReview,
 	); err != nil {
 		return nil, err
 	}
+	applyWorkSchedule(&r, domain.NewWorkSchedule(dayStart, r.WorkHoursPerDay), workedSeconds)
 	r.FieldGeometry = fieldGeometry
 	decoded, err := decodeConflicts(conflicts)
 	if err != nil {
@@ -155,6 +180,21 @@ func scanFieldOperationRow(row interface {
 		r.ActualDurationMin = &minutes
 	}
 	return &r, nil
+}
+
+// applyWorkSchedule completează timpul estimat, zilele planificate, orele lucrate și depășirea.
+func applyWorkSchedule(r *dto.FieldOperationResponse, schedule domain.WorkSchedule, workedSeconds float64) {
+	r.WorkedHours = math.Round(workedSeconds/36) / 100
+	if r.PlannedStartAt == nil || r.PlannedEndAt == nil || !r.PlannedEndAt.After(*r.PlannedStartAt) {
+		return
+	}
+	hours := schedule.PlannedHours(*r.PlannedStartAt, *r.PlannedEndAt)
+	days := schedule.PlannedDays(*r.PlannedStartAt, *r.PlannedEndAt)
+	r.PlannedWorkHours, r.PlannedWorkDays = &hours, &days
+	r.MultiDay = schedule.IsMultiDay(*r.PlannedStartAt, *r.PlannedEndAt)
+	if r.Status == string(domain.FieldOperationStatusInProgress) && r.WorkedHours > hours {
+		r.OverdueHours = math.Round((r.WorkedHours-hours)*100) / 100
+	}
 }
 
 func (repo *FieldOperationRepo) GetAll(filter repository.FieldOperationFilter) ([]dto.FieldOperationResponse, error) {
@@ -405,8 +445,9 @@ func (repo *FieldOperationRepo) Delete(id int64) error {
 	return err
 }
 
-// GetOverdueInProgress returnează operațiunile în lucru care au depășit sfârșitul planificat
-// și nu au fost încă notificate. Operatorul este chiar utilizatorul care primește notificarea.
+// GetOverdueInProgress returnează lucrările în lucru ale căror ore lucrate (zilele de lucru, T60)
+// depășesc timpul estimat din planificare și care nu au fost încă notificate. Noaptea dintre
+// zile nu contează: depășirea vine din ore lucrate, nu de pe ceas.
 func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.OverdueFieldOperation, error) {
 	query := `
 		SELECT
@@ -422,14 +463,18 @@ func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.Overd
 				ORDER BY c.position, c.id
 			),
 			fo.planned_start_at,
-			fo.planned_end_at
+			fo.planned_end_at,
+			` + workScheduleColumns + `,
+			(SELECT COALESCE(SUM(EXTRACT(EPOCH FROM COALESCE(ws.ended_at, $2) - ws.started_at)), 0)::float8
+			 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id)
 		FROM field_operations fo
 		JOIN fields f           ON f.id  = fo.field_id
 		` + mainCrewJoin + operatorJoin + `
+		LEFT JOIN farm_settings fs ON fs.id = 1
 		WHERE fo.deleted_at IS NULL
 		  AND fo.status = $1
-		  AND fo.planned_end_at IS NOT NULL
-		  AND fo.planned_end_at < $2
+		  AND fo.planned_start_at IS NOT NULL
+		  AND fo.planned_end_at > fo.planned_start_at
 		  AND fo.overdue_notified_at IS NULL
 		ORDER BY fo.planned_end_at ASC, fo.id ASC
 	`
@@ -442,6 +487,8 @@ func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.Overd
 	result := make([]dto.OverdueFieldOperation, 0)
 	for rows.Next() {
 		var item dto.OverdueFieldOperation
+		var dayStart string
+		var hoursPerDay, workedSeconds float64
 		if err := rows.Scan(
 			&item.ID,
 			&item.FieldName,
@@ -451,10 +498,17 @@ func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.Overd
 			pq.Array(&item.OperatorUserIDs),
 			&item.PlannedStartAt,
 			&item.PlannedEndAt,
+			&dayStart, &hoursPerDay,
+			&workedSeconds,
 		); err != nil {
 			return nil, err
 		}
-		result = append(result, item)
+		schedule := domain.NewWorkSchedule(dayStart, hoursPerDay)
+		item.PlannedWorkHours = schedule.PlannedHours(*item.PlannedStartAt, item.PlannedEndAt)
+		item.WorkedHours = math.Round(workedSeconds/36) / 100
+		if item.WorkedHours > item.PlannedWorkHours {
+			result = append(result, item)
+		}
 	}
 	return result, rows.Err()
 }
@@ -469,17 +523,31 @@ func (repo *FieldOperationRepo) MarkOverdueNotified(id int64, at time.Time) erro
 	return err
 }
 
-// MarkStarted trece operațiunea în lucru și păstrează momentul primei porniri.
-func (repo *FieldOperationRepo) MarkStarted(id int64, at time.Time) error {
-	query := `
+// MarkStarted trece lucrarea în lucru, păstrează momentul primei porniri și deschide ziua de
+// lucru (T60); dacă una e deja deschisă, nu deschide alta.
+func (repo *FieldOperationRepo) MarkStarted(id int64, at time.Time, by *int64) error {
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
 		UPDATE field_operations SET
 			status          = $1,
 			actual_start_at = COALESCE(actual_start_at, $2),
 			updated_at      = NOW()
 		WHERE id = $3 AND deleted_at IS NULL
-	`
-	_, err := repo.db.Exec(query, domain.FieldOperationStatusInProgress, at, id)
-	return err
+	`, domain.FieldOperationStatusInProgress, at, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO field_operation_sessions (field_operation_id, started_at, started_by)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (field_operation_id) WHERE ended_at IS NULL DO NOTHING
+	`, id, at, by); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Complete înregistrează datele reale ale finalizării. Dacă operațiunea nu a fost pornită
@@ -493,17 +561,40 @@ func (repo *FieldOperationRepo) Complete(tx *sql.Tx, id int64, completion domain
 			area_completed_ha = COALESCE($3, area_completed_ha, area_planned_ha),
 			machine_hours     = COALESCE($4, machine_hours),
 			completion_notes  = $5,
+			progress_percent  = 100,
 			updated_at        = NOW()
 		WHERE id = $6 AND deleted_at IS NULL
 	`
-	_, err := tx.Exec(query,
+	if _, err := tx.Exec(query,
 		domain.FieldOperationStatusCompleted,
 		at,
 		completion.AreaCompletedHa,
 		completion.MachineHours,
 		completion.Notes,
 		id,
-	)
+	); err != nil {
+		return err
+	}
+	return closeSessionsOnCompletion(tx, id, at)
+}
+
+// closeSessionsOnCompletion închide ziua de lucru deschisă la 100%. O lucrare finalizată fără
+// nicio zi de lucru (n-a fost pornită) primește una, de la pornirea reală la finalizare.
+func closeSessionsOnCompletion(tx *sql.Tx, id int64, at time.Time) error {
+	if _, err := tx.Exec(`
+		UPDATE field_operation_sessions SET
+			ended_at = GREATEST($2, started_at), progress_percent = 100, updated_at = NOW()
+		WHERE field_operation_id = $1 AND ended_at IS NULL
+	`, id, at); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+		INSERT INTO field_operation_sessions (field_operation_id, started_at, ended_at, progress_percent)
+		SELECT fo.id, LEAST(fo.actual_start_at, $2), $2, 100
+		FROM field_operations fo
+		WHERE fo.id = $1 AND fo.actual_start_at IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id)
+	`, id, at)
 	return err
 }
 

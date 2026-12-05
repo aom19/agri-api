@@ -52,7 +52,7 @@ func TestDeletion_ArchivedStaysInHistoryButCannotBeChosen(t *testing.T) {
 	if err != nil || got.MachineName == nil || *got.MachineName != "Tractor vechi" || got.MachineStatus == nil || *got.MachineStatus != "inactive" {
 		t.Fatalf("lucrarea trebuie să păstreze mașina arhivată, ca inactivă: %v, %+v", err, got)
 	}
-	if _, err := service.Start(planned.ID); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
+	if _, err := service.Start(planned.ID, nil); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
 		t.Errorf("lucrarea nu poate porni cu o mașină arhivată: %v", err)
 	}
 

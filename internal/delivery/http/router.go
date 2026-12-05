@@ -68,6 +68,7 @@ type AppDeps struct {
 	AiAnalysisService               *usecase.AiAnalysisService
 	SettingsService                 *usecase.SettingsService
 	RefuelService                   *usecase.RefuelService
+	WorkSessionService              *usecase.WorkSessionService
 	NotificationService             *usecase.NotificationService
 	AuditRepo                       repository.AuditRepository
 	AuthService                     *usecase.AuthService
@@ -303,6 +304,10 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.PATCH("/field-operations/:id/start", perm(permFieldOperationsExecute), fieldOperationHandler.Start)
 	api.GET("/field-operations/:id/consumption-estimate", perm(permFieldOperationsExecute), fieldOperationHandler.ConsumptionEstimate)
 	api.PATCH("/field-operations/:id/complete", perm(permFieldOperationsExecute), fieldOperationHandler.Complete)
+	workSessionHandler := handlers.NewWorkSessionHandler(deps.WorkSessionService, deps.AuditService)
+	api.POST("/field-operations/:id/stop", perm(permFieldOperationsExecute), workSessionHandler.Stop)
+	api.GET("/field-operations/:id/sessions", perm(permFieldOperationsRead), workSessionHandler.List)
+	api.PATCH("/field-operations/:id/sessions/:sessionId", perm(permFieldOperationsWrite), workSessionHandler.Review)
 	api.DELETE("/field-operations/:id", perm(permFieldOperationsWrite), fieldOperationHandler.Delete)
 
 	// ─── Users — assign role ──────────────────────────────────────────────────

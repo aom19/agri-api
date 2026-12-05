@@ -84,8 +84,9 @@ type FieldOperationRepository interface {
 	Create(op *domain.FieldOperation) error
 	Update(id int64, op *domain.FieldOperation) error
 	UpdateStatus(id int64, status domain.FieldOperationStatus) error
-	// MarkStarted trece operațiunea în lucru și reține momentul real al pornirii (prima pornire).
-	MarkStarted(id int64, at time.Time) error
+	// MarkStarted trece operațiunea în lucru, reține momentul primei porniri și deschide ziua de
+	// lucru (T60), dacă nu e deja una deschisă.
+	MarkStarted(id int64, at time.Time, by *int64) error
 	// Complete finalizează operațiunea cu datele reale, în tranzacția dată.
 	Complete(tx *sql.Tx, id int64, completion domain.FieldOperationCompletion, at time.Time) error
 	// GetAssetCompatibility returnează tipurile de mașini și echipamente acceptate de template

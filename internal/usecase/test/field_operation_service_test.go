@@ -182,48 +182,57 @@ func TestFieldOperationService_Start(t *testing.T) {
 	}
 	svc := usecase.NewFieldOperationService(repo)
 
-	if _, err := svc.Start(9); !errors.Is(err, usecase.ErrFieldOperationNotFound) {
+	if _, err := svc.Start(9, nil); !errors.Is(err, usecase.ErrFieldOperationNotFound) {
 		t.Errorf("start pe operațiune inexistentă: %v", err)
 	}
 
-	if _, err := svc.Start(1); err != nil || !started {
+	if _, err := svc.Start(1, nil); err != nil || !started {
 		t.Fatalf("Start: %v (started=%v)", err, started)
 	}
 
-	// deja în lucru → nu se mai marchează pornirea
+	// în lucru, cu ziua de lucru deschisă → nu se mai marchează pornirea
 	started = false
 	current.Status = string(domain.FieldOperationStatusInProgress)
-	if op, err := svc.Start(1); err != nil || started || op != current {
+	now := time.Now()
+	current.OpenSessionStartedAt = &now
+	if op, err := svc.Start(1, nil); err != nil || started || op != current {
 		t.Errorf("start pe operațiune în lucru trebuie să fie idempotent: %v", err)
 	}
 
+	// T60: în lucru, oprită pentru azi → „Încep lucrul” deschide ziua următoare
+	current.OpenSessionStartedAt = nil
+	if _, err := svc.Start(1, nil); err != nil || !started {
+		t.Errorf("reluarea a doua zi trebuie să deschidă o zi de lucru: %v (started=%v)", err, started)
+	}
+	current.OpenSessionStartedAt = &now
+
 	current.Status = string(domain.FieldOperationStatusCompleted)
-	if _, err := svc.Start(1); !errors.Is(err, usecase.ErrFieldOperationCannotStart) {
+	if _, err := svc.Start(1, nil); !errors.Is(err, usecase.ErrFieldOperationCannotStart) {
 		t.Errorf("start pe operațiune finalizată: %v", err)
 	}
 
 	// fără mașină și echipament, pornirea nu cere nimic în plus
 	current = &dto.FieldOperationResponse{ID: 1, Status: string(domain.FieldOperationStatusPlanned)}
-	if _, err := svc.Start(1); err != nil {
+	if _, err := svc.Start(1, nil); err != nil {
 		t.Errorf("start fără mașină și echipament: %v", err)
 	}
 
 	current = readyOperation()
 	current.MachineStatus = ptr("maintenance")
-	if _, err := svc.Start(1); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
+	if _, err := svc.Start(1, nil); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
 		t.Errorf("mașină indisponibilă: %v", err)
 	}
 
 	current = readyOperation()
 	current.ImplementStatus = nil
-	if _, err := svc.Start(1); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
+	if _, err := svc.Start(1, nil); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
 		t.Errorf("echipament fără status: %v", err)
 	}
 
 	current = readyOperation()
 	boom := errors.New("db down")
 	repo.markStarted = func(int64, time.Time) error { return boom }
-	if _, err := svc.Start(1); !errors.Is(err, boom) {
+	if _, err := svc.Start(1, nil); !errors.Is(err, boom) {
 		t.Error("eroarea de pornire trebuie propagată")
 	}
 }
@@ -251,7 +260,7 @@ func TestFieldOperationService_StartBlockedByBusyResources(t *testing.T) {
 	}
 	svc := usecase.NewFieldOperationService(repo)
 
-	_, err := svc.Start(1)
+	_, err := svc.Start(1, nil)
 	if !errors.Is(err, usecase.ErrFieldOperationResourceBusy) || started {
 		t.Fatalf("pornirea cu resurse ocupate trebuie refuzată: %v (started=%v)", err, started)
 	}
@@ -279,7 +288,7 @@ func TestFieldOperationService_StartBlockedByBusyResources(t *testing.T) {
 
 	// după ce lucrarea suprapusă se termină, pornirea merge
 	busy = nil
-	if _, err := svc.Start(1); err != nil || !started {
+	if _, err := svc.Start(1, nil); err != nil || !started {
 		t.Errorf("pornire cu resurse libere: %v", err)
 	}
 }

@@ -276,6 +276,13 @@ func insertFieldOperation(t *testing.T, db *sql.DB, op fieldOperation) int64 {
 	if op.MachineID != nil || op.OperatorID != nil {
 		insertCrew(t, db, id, "main", op.MachineID, op.OperatorID)
 	}
+	// o lucrare în lucru are ziua de lucru deschisă de la începutul planificat (T60)
+	if op.Status == "in_progress" {
+		if _, err := db.Exec(`INSERT INTO field_operation_sessions (field_operation_id, started_at) VALUES ($1, $2)`,
+			id, op.PlannedStart); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if op.FuelUsedL != nil {
 		resourceID := fuelStock(t, db)
 		if _, err := db.Exec(`
