@@ -41,6 +41,7 @@ const (
 	permResourcesRead          = "resources:read"
 	permResourcesWrite         = "resources:write"
 	permRolesRead              = "roles:read"
+	permRefuelsWrite           = "refuels:write"
 	permSettingsWrite          = "settings:write"
 	permUsersRead              = "users:read"
 	permUsersWrite             = "users:write"
@@ -66,6 +67,7 @@ type AppDeps struct {
 	MapService                      *usecase.MapService
 	AiAnalysisService               *usecase.AiAnalysisService
 	SettingsService                 *usecase.SettingsService
+	RefuelService                   *usecase.RefuelService
 	NotificationService             *usecase.NotificationService
 	AuditRepo                       repository.AuditRepository
 	AuthService                     *usecase.AuthService
@@ -189,6 +191,13 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.DELETE("/machines/:id", perm(permMachinesWrite), machineHandler.Delete)
 
 	// ─── Resources ───────────────────────────────────────────────────────────
+	// T59: alimentările le vede cine vede utilajele; le înregistrează adminul și managerul.
+	refuelHandler := handlers.NewRefuelHandler(deps.RefuelService, deps.AuditService, deps.NotificationService)
+	api.GET("/refuels", perm(permMachinesRead), refuelHandler.List)
+	api.GET("/refuels/:id", perm(permMachinesRead), refuelHandler.GetByID)
+	api.POST("/refuels", perm(permRefuelsWrite), refuelHandler.Create)
+	api.POST("/refuels/:id/cancel", perm(permRefuelsWrite), refuelHandler.Cancel)
+
 	resourceHandler := handlers.NewResourceHandler(
 		deps.ResourceService,
 		handlers.WithResourceAudit(deps.AuditService),

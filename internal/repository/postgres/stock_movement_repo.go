@@ -55,8 +55,8 @@ func (repo *StockMovementRepo) ApplyMovement(tx *sql.Tx, movement *domain.StockM
 			resource_id, field_operation_id, movement_type, reason, operation_date,
 			quantity_delta, resulting_quantity, unit_cost, total_cost, resulting_average_price,
 			counterparty, document_number, document_unit_price, document_total,
-			notes, actor_id, field_crop_id, reversal_of_id
-		) VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, '')::date, CURRENT_DATE), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			notes, actor_id, field_crop_id, reversal_of_id, machine_id
+		) VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, '')::date, CURRENT_DATE), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		RETURNING id, operation_date, created_at`,
 		movement.ResourceID,
 		movement.FieldOperationID,
@@ -76,6 +76,7 @@ func (repo *StockMovementRepo) ApplyMovement(tx *sql.Tx, movement *domain.StockM
 		movement.ActorID,
 		movement.FieldCropID,
 		movement.ReversalOfID,
+		refuelMachineID(movement),
 	).Scan(&movement.ID, &operationDate, &movement.CreatedAt)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Code == "23503" {
@@ -128,7 +129,7 @@ var stockMovementSelect = `
 			-- numele din profil sau, fără profil completat, e-mailul contului
 			COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', up.first_name, up.last_name)), ''), au.email),
 			sm.created_at,
-			mc.operator_id, ` + operatorNameExpr + `, mc.machine_id, m.name,
+			mc.operator_id, ` + operatorNameExpr + `, COALESCE(sm.machine_id, mc.machine_id), m.name,
 			-- prețul mediu de dinainte: cel lăsat de mișcarea anterioară a resursei
 			(SELECT prev.resulting_average_price FROM stock_movements prev
 			 WHERE prev.resource_id = sm.resource_id AND (prev.created_at, prev.id) < (sm.created_at, sm.id)
@@ -137,7 +138,7 @@ var stockMovementSelect = `
 		JOIN resources r ON r.id = sm.resource_id
 		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id
 		LEFT JOIN fields f ON f.id = fo.field_id` + mainCrewJoin + operatorJoin + `
-		LEFT JOIN machines m ON m.id = mc.machine_id
+		LEFT JOIN machines m ON m.id = COALESCE(sm.machine_id, mc.machine_id)
 		LEFT JOIN users au ON au.id = sm.actor_id
 		LEFT JOIN user_profiles up ON up.user_id = sm.actor_id
 		LEFT JOIN field_crops hc ON hc.id = sm.field_crop_id
@@ -177,7 +178,8 @@ func stockMovementWhere(filter domain.StockMovementFilter) (string, []interface{
 		add(inAnyCrewExpr("operator_id", "$%d"), filter.OperatorID)
 	}
 	if filter.MachineID > 0 {
-		add(inAnyCrewExpr("machine_id", "$%d"), filter.MachineID)
+		// utilajul alimentat (T59) sau oricare utilaj din echipajele lucrării
+		add("(sm.machine_id = $%[1]d OR "+inAnyCrewExpr("machine_id", "$%[1]d")+")", filter.MachineID)
 	}
 	if filter.Counterparty != "" {
 		add("sm.counterparty = $%d", filter.Counterparty)
@@ -464,4 +466,13 @@ func (repo *StockMovementRepo) ListFuelStocks() ([]domain.FuelStock, error) {
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+// refuelMachineID: doar alimentările își salvează utilajul pe mișcare; la consumuri, utilajul
+// vine din echipajul lucrării, la citire.
+func refuelMachineID(movement *domain.StockMovement) *int64 {
+	if movement.Reason != domain.ReasonRefuel {
+		return nil
+	}
+	return movement.MachineID
 }

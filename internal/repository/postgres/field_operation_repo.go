@@ -77,12 +77,21 @@ var fieldOperationBaseSelect = `
 		fo.actual_end_at,
 		fo.area_completed_ha,
 		` + fuelUsedExpr + `,
+		` + refueledTodayExpr + `,
 		fo.machine_hours,
 		fo.completion_notes,
 		` + savedOperationConflictsExpr + `,
 		fo.created_at,
 		fo.updated_at
 	` + fieldOperationFrom
+
+// refueledTodayExpr: litrii alimentați azi (ziua fermei) utilajului principal, fără anulări;
+// NULL fără utilaj sau la un utilaj electric, care nu se alimentează.
+const refueledTodayExpr = `CASE WHEN mc.machine_id IS NULL OR m.fuel_type = 'electric' THEN NULL ELSE (
+		SELECT COALESCE(SUM(mr.liters), 0)::float8 FROM machine_refuels mr
+		WHERE mr.machine_id = mc.machine_id AND mr.cancelled_at IS NULL
+		  AND mr.refueled_at >= (date_trunc('day', NOW() AT TIME ZONE 'Europe/Chisinau') AT TIME ZONE 'Europe/Chisinau')
+	) END`
 
 // fieldOperationFrom sunt tabelele lucrării, comune listei și numărătorilor pe status. Utilajul,
 // echipamentul și operatorul sunt ai echipajului principal.
@@ -123,6 +132,7 @@ func scanFieldOperationRow(row interface {
 		&r.ActualEndAt,
 		&r.AreaCompletedHa,
 		&r.FuelUsedL,
+		&r.RefueledTodayL,
 		&r.MachineHours,
 		&r.CompletionNotes,
 		&conflicts,

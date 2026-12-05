@@ -915,6 +915,77 @@ definitions:
     x-enum-varnames:
     - OperatorStatusActive
     - OperatorStatusInactive
+  domain.Refuel:
+    properties:
+      cancel_movement_id:
+        type: integer
+      cancelled_at:
+        type: string
+      cancelled_by_name:
+        type: string
+      created_at:
+        type: string
+      created_by:
+        type: integer
+      created_by_name:
+        type: string
+      hour_meter:
+        type: number
+      id:
+        type: integer
+      liters:
+        type: number
+      machine_code:
+        type: string
+      machine_id:
+        type: integer
+      machine_name:
+        type: string
+      notes:
+        type: string
+      refueled_at:
+        type: string
+      resource_id:
+        type: integer
+      resource_name:
+        type: string
+      stock_movement_id:
+        type: integer
+      total_cost:
+        type: number
+      unit:
+        type: string
+      unit_cost:
+        description: 'UnitCost / TotalCost: prețul mediu cu care a ieșit combustibilul
+          din stoc.'
+        type: number
+    type: object
+  domain.RefuelPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/domain.Refuel'
+        type: array
+      page:
+        type: integer
+      page_size:
+        type: integer
+      summary:
+        $ref: '#/definitions/domain.RefuelSummary'
+      total:
+        type: integer
+    type: object
+  domain.RefuelSummary:
+    properties:
+      count:
+        type: integer
+      liters:
+        type: number
+      machines:
+        type: integer
+      total_cost:
+        type: number
+    type: object
   domain.ReportCompare:
     properties:
       a:
@@ -2080,6 +2151,11 @@ definitions:
         type: string
       planned_start_at:
         type: string
+      refueled_today_l:
+        description: |-
+          RefueledTodayL: litrii alimentați azi utilajului principal (T59), informativ pentru
+          operator; null fără utilaj, 0 = „Fără alimentare azi”.
+        type: number
       season_name:
         type: string
       status:
@@ -2316,6 +2392,21 @@ definitions:
           $ref: '#/definitions/domain.StockMovement'
         type: array
       operation: {}
+    type: object
+  handlers.createRefuelRequest:
+    properties:
+      hour_meter:
+        type: number
+      liters:
+        type: number
+      machine_id:
+        type: integer
+      notes:
+        type: string
+      refueled_at:
+        type: string
+      resource_id:
+        type: integer
     type: object
   handlers.createStockBatchLine:
     properties:
@@ -4624,6 +4715,153 @@ paths:
       summary: Upload profile photo
       tags:
       - profile
+  /refuels:
+    get:
+      parameters:
+      - description: Utilaj
+        in: query
+        name: machine_id
+        type: integer
+      - description: Combustibil
+        in: query
+        name: resource_id
+        type: integer
+      - description: De la (YYYY-MM-DD)
+        in: query
+        name: from
+        type: string
+      - description: Până la, inclusiv (YYYY-MM-DD)
+        in: query
+        name: to
+        type: string
+      - description: Include alimentările anulate
+        in: query
+        name: include_cancelled
+        type: boolean
+      - description: Pagina, de la 1
+        in: query
+        name: page
+        type: integer
+      - description: Rânduri pe pagină
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.RefuelPage'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Alimentări pe utilaj
+      tags:
+      - refuels
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Alimentarea
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.createRefuelRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.Refuel'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Alimentare nouă
+      tags:
+      - refuels
+  /refuels/{id}:
+    get:
+      parameters:
+      - description: ID alimentare
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.Refuel'
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Alimentare
+      tags:
+      - refuels
+  /refuels/{id}/cancel:
+    post:
+      parameters:
+      - description: ID alimentare
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.Refuel'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Anulare alimentare
+      tags:
+      - refuels
   /reports/compare:
     get:
       description: 'Operatori și mașini: indicatorii din perioada aleasă, cu serie
