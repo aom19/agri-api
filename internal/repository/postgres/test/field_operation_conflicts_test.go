@@ -61,7 +61,7 @@ func TestFieldOperationConflicts(t *testing.T) {
 	}
 
 	// formularul: Ion la 11:30 se suprapune cu A, dar nu și la editarea lui A
-	query := repository.FieldOperationConflictQuery{OperatorID: &ion, StartAt: at(11).Add(30 * time.Minute), EndAt: ptr(at(11).Add(45 * time.Minute))}
+	query := repository.FieldOperationConflictQuery{OperatorIDs: []int64{ion}, StartAt: at(11).Add(30 * time.Minute), EndAt: ptr(at(11).Add(45 * time.Minute))}
 	if got, err := repo.FindConflicts(query); err != nil || len(got) != 1 || got[0].OperationID != a {
 		t.Errorf("Ion la 11:30: %v, %+v", err, got)
 	}
@@ -70,19 +70,19 @@ func TestFieldOperationConflicts(t *testing.T) {
 		t.Errorf("editarea lui A nu e în conflict cu ea însăși: %v, %+v", err, got)
 	}
 	// fără sfârșit, intervalul e de o oră: 12:30 nu atinge A (8–12), dar atinge C (12–14)
-	if got, err := repo.FindConflicts(repository.FieldOperationConflictQuery{OperatorID: &ion, StartAt: at(12).Add(30 * time.Minute)}); err != nil || len(got) != 1 || got[0].OperationID != c {
+	if got, err := repo.FindConflicts(repository.FieldOperationConflictQuery{OperatorIDs: []int64{ion}, StartAt: at(12).Add(30 * time.Minute)}); err != nil || len(got) != 1 || got[0].OperationID != c {
 		t.Errorf("Ion la 12:30 fără sfârșit: %v, %+v", err, got)
 	}
 	// Ana e ocupată acum de lucrarea depășită
-	if got, err := repo.FindConflicts(repository.FieldOperationConflictQuery{OperatorID: &ana, StartAt: now.Add(-time.Minute), EndAt: ptr(now.Add(time.Hour))}); err != nil || len(got) != 1 || got[0].OperationID != late {
+	if got, err := repo.FindConflicts(repository.FieldOperationConflictQuery{OperatorIDs: []int64{ana}, StartAt: now.Add(-time.Minute), EndAt: ptr(now.Add(time.Hour))}); err != nil || len(got) != 1 || got[0].OperationID != late {
 		t.Errorf("Ana acum: %v, %+v", err, got)
 	}
 
 	// pornirea: contează doar lucrările în lucru, indiferent de interval
-	if got, err := repo.InProgressConflicts(repository.FieldOperationConflictQuery{ExcludeID: b, OperatorID: &ana, MachineID: &machine}); err != nil || len(got) != 1 || got[0].OperationID != late || got[0].Resources[0] != dto.ConflictResourceOperator {
+	if got, err := repo.InProgressConflicts(repository.FieldOperationConflictQuery{ExcludeID: b, OperatorIDs: []int64{ana}, MachineIDs: []int64{machine}}); err != nil || len(got) != 1 || got[0].OperationID != late || got[0].Resources[0] != dto.ConflictResourceOperator {
 		t.Errorf("B nu poate porni cât Ana e în lucru: %v, %+v", err, got)
 	}
-	if got, err := repo.InProgressConflicts(repository.FieldOperationConflictQuery{ExcludeID: a, OperatorID: &ion, MachineID: &machine}); err != nil || len(got) != 0 {
+	if got, err := repo.InProgressConflicts(repository.FieldOperationConflictQuery{ExcludeID: a, OperatorIDs: []int64{ion}, MachineIDs: []int64{machine}}); err != nil || len(got) != 0 {
 		t.Errorf("A poate porni: %v, %+v", err, got)
 	}
 }

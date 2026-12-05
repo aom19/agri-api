@@ -189,6 +189,14 @@ type FieldOperationCompletion struct {
 	// (sau completează) consumul calculat din normele șablonului.
 	Resources           []FieldOperationResourceUsage
 	ConsumeFromTemplate bool
+	// CrewHours corectează orele utilajelor din echipajele de sprijin (implicit, orele lucrării).
+	CrewHours []CrewHours
+}
+
+// CrewHours sunt orele de lucru ale utilajului unui echipaj de sprijin.
+type CrewHours struct {
+	CrewID       int64   `json:"crew_id"`
+	MachineHours float64 `json:"machine_hours"`
 }
 
 // TemplateResourceUsage este norma de consum a unei resurse dintr-un șablon de operațiune.

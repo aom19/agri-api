@@ -181,7 +181,8 @@ func (repo *AiAnalysisRepo) machines(seasonID int64) ([]domain.AiMachineRow, err
 		SELECT DISTINCT fo.field_crop_id, m.name, m.type, m.year, m.operating_hours
 		FROM field_operations fo
 		JOIN field_crops fc ON fc.id = fo.field_crop_id
-		JOIN machines m     ON m.id = fo.machine_id
+		JOIN field_operation_crews c ON c.field_operation_id = fo.id
+		JOIN machines m     ON m.id = c.machine_id
 		WHERE fc.season_id = $1 AND fo.deleted_at IS NULL AND fo.status = 'completed'
 		ORDER BY fo.field_crop_id, m.name`, seasonID)
 	if err != nil {
@@ -214,7 +215,8 @@ func (repo *AiAnalysisRepo) implements(seasonID int64) ([]domain.AiImplementRow,
 		SELECT DISTINCT fo.field_crop_id, imp.name, imp.type, imp.working_width
 		FROM field_operations fo
 		JOIN field_crops fc    ON fc.id = fo.field_crop_id
-		JOIN implements imp    ON imp.id = fo.implement_id
+		JOIN field_operation_crews c ON c.field_operation_id = fo.id
+		JOIN implements imp    ON imp.id = c.implement_id
 		WHERE fc.season_id = $1 AND fo.deleted_at IS NULL AND fo.status = 'completed'
 		ORDER BY fo.field_crop_id, imp.name`, seasonID)
 	if err != nil {

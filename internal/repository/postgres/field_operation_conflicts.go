@@ -7,12 +7,14 @@ import (
 
 	"agri-api/internal/dto"
 	"agri-api/internal/repository"
+
+	"github.com/lib/pq"
 )
 
 // Suprapunerile de resurse între lucrări. O lucrare planificată sau în lucru ține ocupați
-// operatorul, mașina și echipamentul ei pe intervalul de mai jos; două lucrări care împart o
-// resursă pe intervale suprapuse sunt în conflict. Regula e într-un singur loc, folosit de lista
-// de lucrări (chip-ul din tabel), de verificarea din formular și de pornire.
+// operatorii, mașinile și echipamentele din toate echipajele ei pe intervalul de mai jos; două
+// lucrări care împart o resursă pe intervale suprapuse sunt în conflict. Regula e într-un singur
+// loc, folosit de lista de lucrări (chip-ul din tabel), de verificarea din formular și de pornire.
 
 // busyStartExpr este începutul intervalului ocupat: pornirea reală sau, înainte de ea, cea planificată.
 func busyStartExpr(alias string) string {
@@ -26,14 +28,33 @@ func busyEndExpr(alias string) string {
 	return fmt.Sprintf("CASE WHEN %[1]s.status = 'in_progress' THEN GREATEST(%[2]s, NOW()) ELSE %[2]s END", alias, planned)
 }
 
-// conflictTarget sunt expresiile SQL ale lucrării pentru care se caută conflicte: coloane ale unei
-// lucrări salvate sau parametri din formular.
+// conflictTarget sunt expresiile SQL ale lucrării pentru care se caută conflicte: tablourile de
+// operatori, mașini și echipamente din toate echipajele ei și intervalul, fie ale unei lucrări
+// salvate, fie parametri din formular.
 type conflictTarget struct {
-	id, operatorID, machineID, implementID, start, end string
+	id, operatorIDs, machineIDs, implementIDs, start, end string
 }
 
 // otherOperationTypeNameExpr este numele tipului pentru cealaltă lucrare (alias o2).
 var otherOperationTypeNameExpr = operationTypeNameExpr(strings.ReplaceAll(fieldOperationTypeExpr, "fo.", "o2."))
+
+// sharedResourcesExpr sunt resursele lucrării o2 care se află și în țintă: tipul și numele lor.
+func sharedResourcesExpr(t conflictTarget) string {
+	return `
+			SELECT 'operator' AS kind, 1 AS ord, ` + userNameExpr("su", "sup") + ` AS name
+			FROM field_operation_crews s2
+			JOIN users su ON su.id = s2.operator_id
+			LEFT JOIN user_profiles sup ON sup.user_id = su.id
+			WHERE s2.field_operation_id = o2.id AND s2.operator_id = ANY(` + t.operatorIDs + `)
+			UNION ALL
+			SELECT 'machine', 2, sm.name
+			FROM field_operation_crews s2 JOIN machines sm ON sm.id = s2.machine_id
+			WHERE s2.field_operation_id = o2.id AND s2.machine_id = ANY(` + t.machineIDs + `)
+			UNION ALL
+			SELECT 'implement', 3, si.name
+			FROM field_operation_crews s2 JOIN implements si ON si.id = s2.implement_id
+			WHERE s2.field_operation_id = o2.id AND s2.implement_id = ANY(` + t.implementIDs + `)`
+}
 
 // conflictsJSONExpr întoarce, ca tablou JSON, celelalte lucrări care împart o resursă cu ținta.
 // Cu onlyInProgress, doar cele în lucru, indiferent de interval (ele blochează pornirea).
@@ -52,17 +73,25 @@ func conflictsJSONExpr(t conflictTarget, onlyInProgress bool) string {
 			'status', o2.status,
 			'start_at', ` + busyStartExpr("o2") + `,
 			'end_at', ` + busyEndExpr("o2") + `,
-			'resources', to_json(array_remove(ARRAY[
-				CASE WHEN o2.operator_id = ` + t.operatorID + ` THEN 'operator' END,
-				CASE WHEN o2.machine_id = ` + t.machineID + ` THEN 'machine' END,
-				CASE WHEN o2.implement_id = ` + t.implementID + ` THEN 'implement' END
-			], NULL))
+			'resources', shared.kinds,
+			'shared', shared.items
 		) ORDER BY ` + busyStartExpr("o2") + `, o2.id)
 		FROM field_operations o2
 		JOIN fields f2 ON f2.id = o2.field_id
+		CROSS JOIN LATERAL (
+			SELECT
+				json_agg(json_build_object('kind', r.kind, 'name', r.name) ORDER BY r.ord, r.name) AS items,
+				to_json(array_remove(ARRAY[
+					CASE WHEN bool_or(r.kind = 'operator') THEN 'operator' END,
+					CASE WHEN bool_or(r.kind = 'machine') THEN 'machine' END,
+					CASE WHEN bool_or(r.kind = 'implement') THEN 'implement' END
+				], NULL)) AS kinds
+			FROM (` + sharedResourcesExpr(t) + `
+			) r
+		) shared
 		WHERE o2.id <> ` + t.id + `
 		  AND o2.deleted_at IS NULL
-		  AND (o2.operator_id = ` + t.operatorID + ` OR o2.machine_id = ` + t.machineID + ` OR o2.implement_id = ` + t.implementID + `)
+		  AND shared.items IS NOT NULL
 		  AND ` + scope + `
 	), '[]'::json)`
 }
@@ -71,22 +100,31 @@ func conflictsJSONExpr(t conflictTarget, onlyInProgress bool) string {
 // finalizate, anulate sau fără dată nu au.
 var savedOperationConflictsExpr = `CASE WHEN fo.status IN ('planned', 'in_progress') AND ` + busyStartExpr("fo") + ` IS NOT NULL THEN ` +
 	conflictsJSONExpr(conflictTarget{
-		id:          "fo.id",
-		operatorID:  "fo.operator_id",
-		machineID:   "fo.machine_id",
-		implementID: "fo.implement_id",
-		start:       busyStartExpr("fo"),
-		end:         busyEndExpr("fo"),
+		id:           "fo.id",
+		operatorIDs:  crewMembersExpr("operator_id", "fo.id"),
+		machineIDs:   crewMembersExpr("machine_id", "fo.id"),
+		implementIDs: crewMembersExpr("implement_id", "fo.id"),
+		start:        busyStartExpr("fo"),
+		end:          busyEndExpr("fo"),
 	}, false) + ` ELSE '[]'::json END`
 
-// queryConflictTarget: lucrarea vine din parametri ($1 id exclus, $2–$4 resursele, $5–$6 intervalul).
+// queryConflictTarget: lucrarea vine din parametri ($1 id exclus, $2–$4 tablourile de resurse,
+// $5–$6 intervalul).
 var queryConflictTarget = conflictTarget{
-	id:          "$1::bigint",
-	operatorID:  "$2::bigint",
-	machineID:   "$3::bigint",
-	implementID: "$4::bigint",
-	start:       "$5::timestamptz",
-	end:         "COALESCE($6::timestamptz, $5::timestamptz + INTERVAL '1 hour')",
+	id:           "$1::bigint",
+	operatorIDs:  "$2::bigint[]",
+	machineIDs:   "$3::bigint[]",
+	implementIDs: "$4::bigint[]",
+	start:        "$5::timestamptz",
+	end:          "COALESCE($6::timestamptz, $5::timestamptz + INTERVAL '1 hour')",
+}
+
+// nonNil: un tablou gol în loc de nil, ca ANY să primească '{}' și nu NULL.
+func nonNil(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
 }
 
 func decodeConflicts(raw []byte) ([]dto.FieldOperationConflict, error) {
@@ -101,7 +139,7 @@ func decodeConflicts(raw []byte) ([]dto.FieldOperationConflict, error) {
 }
 
 func (repo *FieldOperationRepo) queryConflicts(onlyInProgress bool, q repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
-	args := []interface{}{q.ExcludeID, q.OperatorID, q.MachineID, q.ImplementID}
+	args := []interface{}{q.ExcludeID, pq.Array(nonNil(q.OperatorIDs)), pq.Array(nonNil(q.MachineIDs)), pq.Array(nonNil(q.ImplementIDs))}
 	if !onlyInProgress {
 		// intervalul ($5, $6) contează doar pentru suprapunere; la pornire nu apare în interogare
 		args = append(args, q.StartAt, q.EndAt)

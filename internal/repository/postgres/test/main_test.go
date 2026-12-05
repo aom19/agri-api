@@ -264,15 +264,18 @@ func insertFieldOperation(t *testing.T, db *sql.DB, op fieldOperation) int64 {
 	}
 	id := insertID(t, db, `
 		INSERT INTO field_operations (
-			field_id, operation_type, operation_template_id, machine_id, operator_id, status,
+			field_id, operation_type, operation_template_id, status,
 			planned_start_at, planned_end_at, actual_end_at, area_planned_ha,
 			machine_hours, deleted_at
-		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING id`,
-		op.FieldID, op.OperationType, op.TemplateID, op.MachineID, op.OperatorID, op.Status,
+		op.FieldID, op.OperationType, op.TemplateID, op.Status,
 		op.PlannedStart, op.PlannedEnd, op.ActualEnd, op.AreaPlannedHa,
 		op.MachineHours, deletedAt,
 	)
+	if op.MachineID != nil || op.OperatorID != nil {
+		insertCrew(t, db, id, "main", op.MachineID, op.OperatorID)
+	}
 	if op.FuelUsedL != nil {
 		resourceID := fuelStock(t, db)
 		if _, err := db.Exec(`
@@ -286,6 +289,15 @@ func insertFieldOperation(t *testing.T, db *sql.DB, op fieldOperation) int64 {
 		}
 	}
 	return id
+}
+
+// insertCrew adaugă un echipaj lucrării (rol main, transport sau supply) și întoarce id-ul lui.
+func insertCrew(t *testing.T, db *sql.DB, operationID int64, role string, machineID, operatorID *int64) int64 {
+	t.Helper()
+	return insertID(t, db, `
+		INSERT INTO field_operation_crews (field_operation_id, role, machine_id, operator_id, position)
+		VALUES ($1, $2, $3, $4, (SELECT COUNT(*) FROM field_operation_crews WHERE field_operation_id = $1))
+		RETURNING id`, operationID, role, machineID, operatorID)
 }
 
 // fuelStock întoarce resursa de motorină a testului, creând-o la prima folosire.

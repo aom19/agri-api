@@ -20,13 +20,20 @@ var (
 	ErrFieldOperationTemplateNotFound      = errors.New("template-ul operațiunii nu a fost găsit")
 	ErrFieldOperationTypeMismatch          = errors.New("tipul operațiunii nu corespunde template-ului")
 	ErrFieldOperationBadDates              = errors.New("sfârșitul planificat nu poate fi înaintea începutului planificat")
-	ErrFieldOperationResourcesUnavailable  = errors.New("mașina și echipamentul trebuie să fie active înainte de pornire")
+	ErrFieldOperationResourcesUnavailable  = errors.New("utilajele și echipamentele tuturor echipajelor trebuie să fie active înainte de pornire")
 	ErrFieldOperationCannotStart           = errors.New("lucrarea nu poate fi pornită din statusul curent")
 	ErrFieldOperationMachineIncompatible   = errors.New("tipul mașinii nu este acceptat de template-ul operațiunii")
 	ErrFieldOperationImplementIncompatible = errors.New("tipul echipamentului nu este acceptat de template-ul operațiunii")
 	ErrFieldOperationArchivedReference     = errors.New("nu poți alege elemente șterse")
 	// ErrFieldOperationResourceBusy: operatorul, mașina sau echipamentul sunt deja pe o lucrare în lucru.
 	ErrFieldOperationResourceBusy = errors.New("resursele lucrării sunt deja pe o lucrare în lucru")
+	// ErrFieldOperationCrewInvalid: un echipaj de sprijin are rol greșit sau e gol.
+	ErrFieldOperationCrewInvalid = errors.New("echipajul de sprijin nu este valid")
+	// ErrFieldOperationCrewDuplicate: aceeași resursă în două echipaje ale aceleiași lucrări.
+	ErrFieldOperationCrewDuplicate = repository.ErrCrewDuplicate
+	// ErrFieldOperationNotMainCrew: operatorul e doar în echipajele de sprijin, deci vede lucrarea,
+	// dar n-o poate porni sau finaliza.
+	ErrFieldOperationNotMainCrew = errors.New("doar operatorul echipajului principal poate porni sau finaliza lucrarea")
 )
 
 type FieldOperationService struct {
@@ -90,6 +97,12 @@ func (s *FieldOperationService) Create(input *domain.FieldOperation) (*dto.Field
 	if err := s.validate(input); err != nil {
 		return nil, err
 	}
+	if input.SupportCrews == nil {
+		input.SupportCrews = &[]domain.FieldOperationCrew{}
+	}
+	if err := validateCrews(input, nil); err != nil {
+		return nil, err
+	}
 	if err := s.validateActiveReferences(input, nil); err != nil {
 		return nil, err
 	}
@@ -97,7 +110,7 @@ func (s *FieldOperationService) Create(input *domain.FieldOperation) (*dto.Field
 		input.Status = domain.FieldOperationStatusPlanned
 	}
 	if input.Status == domain.FieldOperationStatusInProgress {
-		if err := s.ensureResourcesFree(0, input, nil); err != nil {
+		if err := s.ensureResourcesFree(0, crewResources(input, nil)); err != nil {
 			return nil, err
 		}
 	}
@@ -120,6 +133,9 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 	if err := s.validate(input); err != nil {
 		return nil, err
 	}
+	if err := validateCrews(input, existing); err != nil {
+		return nil, err
+	}
 	if err := s.validateActiveReferences(input, existing); err != nil {
 		return nil, err
 	}
@@ -128,7 +144,7 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 	}
 	// trecerea în lucru din formular are aceeași regulă ca pornirea
 	if input.Status == domain.FieldOperationStatusInProgress && existing.Status != string(domain.FieldOperationStatusInProgress) {
-		if err := s.ensureResourcesFree(id, input, nil); err != nil {
+		if err := s.ensureResourcesFree(id, crewResources(input, existing)); err != nil {
 			return nil, err
 		}
 	}
@@ -148,19 +164,24 @@ func (s *FieldOperationService) Start(id int64) (*dto.FieldOperationResponse, er
 	if existing == nil {
 		return nil, ErrFieldOperationNotFound
 	}
-	if err := validateStartReadiness(existing); err != nil {
-		return nil, err
-	}
-	if existing.Status == string(domain.FieldOperationStatusInProgress) {
-		return existing, nil
-	}
-	if err := s.ensureResourcesFree(id, operationResources(existing), existing); err != nil {
-		return nil, err
-	}
-	if err := s.repo.MarkStarted(id, time.Now()); err != nil {
+	if err := s.start(existing); err != nil {
 		return nil, err
 	}
 	return s.repo.GetByID(id)
+}
+
+// start trece lucrarea în lucru după verificări: utilajele active și resursele libere.
+func (s *FieldOperationService) start(existing *dto.FieldOperationResponse) error {
+	if err := validateStartReadiness(existing); err != nil {
+		return err
+	}
+	if existing.Status == string(domain.FieldOperationStatusInProgress) {
+		return nil
+	}
+	if err := s.ensureResourcesFree(existing.ID, savedCrewResources(existing)); err != nil {
+		return err
+	}
+	return s.repo.MarkStarted(existing.ID, time.Now())
 }
 
 func (s *FieldOperationService) StartForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error) {
@@ -171,26 +192,29 @@ func (s *FieldOperationService) StartForAssignedUser(id int64, userID int64) (*d
 	if existing == nil {
 		return nil, ErrFieldOperationNotFound
 	}
-	if err := validateStartReadiness(existing); err != nil {
+	if err := ensureMainOperator(existing, userID); err != nil {
 		return nil, err
 	}
-	if existing.Status == string(domain.FieldOperationStatusInProgress) {
-		return existing, nil
-	}
-	if err := s.ensureResourcesFree(id, operationResources(existing), existing); err != nil {
-		return nil, err
-	}
-	if err := s.repo.MarkStarted(id, time.Now()); err != nil {
+	if err := s.start(existing); err != nil {
 		return nil, err
 	}
 	return s.repo.GetByIDForAssignedUser(id, userID)
 }
 
-// FindConflicts întoarce lucrările planificate sau în lucru care folosesc operatorul, mașina sau
-// echipamentul dat într-un interval suprapus. E doar un avertisment pentru formular: salvarea nu
-// e blocată. Fără dată de început sau fără nicio resursă, nu există conflicte.
+// ensureMainOperator: operatorul dat e cel al echipajului principal. Ceilalți operatori ai
+// lucrării o văd, dar n-o pornesc și n-o finalizează.
+func ensureMainOperator(op *dto.FieldOperationResponse, userID int64) error {
+	if op.OperatorID == nil || *op.OperatorID != userID {
+		return ErrFieldOperationNotMainCrew
+	}
+	return nil
+}
+
+// FindConflicts întoarce lucrările planificate sau în lucru care folosesc unul din operatorii,
+// utilajele sau echipamentele date într-un interval suprapus. E doar un avertisment pentru
+// formular: salvarea nu e blocată. Fără dată de început sau fără nicio resursă, nu există conflicte.
 func (s *FieldOperationService) FindConflicts(query repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
-	if query.StartAt.IsZero() || (query.OperatorID == nil && query.MachineID == nil && query.ImplementID == nil) {
+	if query.StartAt.IsZero() || query.IsEmpty() {
 		return []dto.FieldOperationConflict{}, nil
 	}
 	if query.EndAt != nil && query.EndAt.Before(query.StartAt) {
@@ -199,31 +223,105 @@ func (s *FieldOperationService) FindConflicts(query repository.FieldOperationCon
 	return s.repo.FindConflicts(query)
 }
 
-// ensureResourcesFree refuză trecerea în lucru cât timp operatorul, mașina sau echipamentul sunt
-// pe altă lucrare în lucru: nimeni nu poate fi în două locuri deodată. names dă numele resurselor
-// în mesaj (nil = fără nume).
-func (s *FieldOperationService) ensureResourcesFree(id int64, op *domain.FieldOperation, names *dto.FieldOperationResponse) error {
-	if op.OperatorID == nil && op.MachineID == nil && op.ImplementID == nil {
+// ensureResourcesFree refuză trecerea în lucru cât timp un operator, o mașină sau un echipament din
+// echipajele lucrării sunt pe altă lucrare în lucru: nimeni nu poate fi în două locuri deodată.
+func (s *FieldOperationService) ensureResourcesFree(id int64, resources repository.FieldOperationConflictQuery) error {
+	if resources.IsEmpty() {
 		return nil
 	}
-	busy, err := s.repo.InProgressConflicts(repository.FieldOperationConflictQuery{
-		ExcludeID:   id,
-		OperatorID:  op.OperatorID,
-		MachineID:   op.MachineID,
-		ImplementID: op.ImplementID,
-	})
+	resources.ExcludeID = id
+	busy, err := s.repo.InProgressConflicts(resources)
 	if err != nil {
 		return err
 	}
 	if len(busy) == 0 {
 		return nil
 	}
-	return &resourceBusyError{message: busyMessage(busy[0], names)}
+	return &resourceBusyError{message: busyMessage(busy[0])}
 }
 
-// operationResources sunt resursele unei lucrări salvate.
-func operationResources(op *dto.FieldOperationResponse) *domain.FieldOperation {
-	return &domain.FieldOperation{OperatorID: op.OperatorID, MachineID: op.MachineID, ImplementID: op.ImplementID}
+// crewResources sunt resursele tuturor echipajelor lucrării din formular. Fără echipaje de sprijin
+// trimise (nil), la editare rămân cele salvate.
+func crewResources(input *domain.FieldOperation, existing *dto.FieldOperationResponse) repository.FieldOperationConflictQuery {
+	return resourcesOf(allCrews(input, existing))
+}
+
+// savedCrewResources sunt resursele tuturor echipajelor unei lucrări salvate.
+func savedCrewResources(op *dto.FieldOperationResponse) repository.FieldOperationConflictQuery {
+	main := domain.FieldOperationCrew{Role: domain.CrewRoleMain, MachineID: op.MachineID, ImplementID: op.ImplementID, OperatorID: op.OperatorID}
+	return resourcesOf(append([]domain.FieldOperationCrew{main}, savedSupportCrews(op)...))
+}
+
+// allCrews: echipajul principal și cele de sprijin ale lucrării din formular.
+func allCrews(input *domain.FieldOperation, existing *dto.FieldOperationResponse) []domain.FieldOperationCrew {
+	crews := []domain.FieldOperationCrew{{Role: domain.CrewRoleMain, MachineID: input.MachineID, ImplementID: input.ImplementID, OperatorID: input.OperatorID}}
+	switch {
+	case input.SupportCrews != nil:
+		crews = append(crews, *input.SupportCrews...)
+	case existing != nil:
+		crews = append(crews, savedSupportCrews(existing)...)
+	}
+	return crews
+}
+
+// savedSupportCrews sunt echipajele de sprijin ale unei lucrări salvate.
+func savedSupportCrews(op *dto.FieldOperationResponse) []domain.FieldOperationCrew {
+	crews := make([]domain.FieldOperationCrew, 0, len(op.SupportCrews))
+	for _, crew := range op.SupportCrews {
+		crews = append(crews, domain.FieldOperationCrew{
+			ID: crew.ID, Role: domain.CrewRole(crew.Role),
+			MachineID: crew.MachineID, ImplementID: crew.ImplementID, OperatorID: crew.OperatorID,
+		})
+	}
+	return crews
+}
+
+// resourcesOf adună operatorii, mașinile și echipamentele echipajelor, fiecare o singură dată.
+func resourcesOf(crews []domain.FieldOperationCrew) repository.FieldOperationConflictQuery {
+	var q repository.FieldOperationConflictQuery
+	add := func(list *[]int64, id *int64) {
+		if id != nil && !slices.Contains(*list, *id) {
+			*list = append(*list, *id)
+		}
+	}
+	for _, crew := range crews {
+		add(&q.OperatorIDs, crew.OperatorID)
+		add(&q.MachineIDs, crew.MachineID)
+		add(&q.ImplementIDs, crew.ImplementID)
+	}
+	return q
+}
+
+// validateCrews verifică echipajele de sprijin: rol de transport sau aprovizionare, cel puțin un
+// utilaj sau un operator, cel mult MaxSupportCrews; nicio resursă nu apare în două echipaje.
+func validateCrews(input *domain.FieldOperation, existing *dto.FieldOperationResponse) error {
+	if input.SupportCrews != nil {
+		if len(*input.SupportCrews) > domain.MaxSupportCrews {
+			return fmt.Errorf("%w: cel mult %d echipaje de sprijin", ErrFieldOperationCrewInvalid, domain.MaxSupportCrews)
+		}
+		for index, crew := range *input.SupportCrews {
+			if !crew.Role.IsSupport() {
+				return fmt.Errorf("%w: echipajul %d trebuie să fie de transport sau de aprovizionare", ErrFieldOperationCrewInvalid, index+1)
+			}
+			if crew.IsEmpty() {
+				return fmt.Errorf("%w: echipajul %d nu are nici utilaj, nici operator", ErrFieldOperationCrewInvalid, index+1)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, crew := range allCrews(input, existing) {
+		for kind, id := range map[string]*int64{"operator": crew.OperatorID, "machine": crew.MachineID, "implement": crew.ImplementID} {
+			if id == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s:%d", kind, *id)
+			if seen[key] {
+				return ErrFieldOperationCrewDuplicate
+			}
+			seen[key] = true
+		}
+	}
+	return nil
 }
 
 type resourceBusyError struct{ message string }
@@ -233,10 +331,15 @@ func (e *resourceBusyError) Is(target error) bool { return target == ErrFieldOpe
 
 // busyMessage: „Operatorul Ion Pop și mașina JD 6R sunt deja pe lucrarea #12 (Arat - Tarla Mare),
 // aflată în lucru. Finalizeaz-o întâi.”
-func busyMessage(conflict dto.FieldOperationConflict, names *dto.FieldOperationResponse) string {
-	labels := make([]string, 0, len(conflict.Resources))
-	for _, resource := range conflict.Resources {
-		labels = append(labels, resourceLabel(resource, names))
+func busyMessage(conflict dto.FieldOperationConflict) string {
+	labels := make([]string, 0, len(conflict.Shared))
+	for _, shared := range conflict.Shared {
+		labels = append(labels, resourceLabel(shared.Kind, shared.Name))
+	}
+	if len(labels) == 0 {
+		for _, resource := range conflict.Resources {
+			labels = append(labels, resourceLabel(resource, ""))
+		}
 	}
 	who := strings.Join(labels, " și ")
 	verb := "este"
@@ -252,30 +355,20 @@ func busyMessage(conflict dto.FieldOperationConflict, names *dto.FieldOperationR
 		who, verb, conflict.OperationID, conflict.OperationTypeName, conflict.FieldName)
 }
 
-func resourceLabel(resource string, names *dto.FieldOperationResponse) string {
+func resourceLabel(resource, name string) string {
 	var label string
-	var name *string
 	switch resource {
 	case dto.ConflictResourceOperator:
 		label = "operatorul"
-		if names != nil {
-			name = names.OperatorName
-		}
 	case dto.ConflictResourceMachine:
 		label = "mașina"
-		if names != nil {
-			name = names.MachineName
-		}
 	case dto.ConflictResourceImplement:
 		label = "echipamentul"
-		if names != nil {
-			name = names.ImplementName
-		}
 	default:
 		return resource
 	}
-	if name != nil && strings.TrimSpace(*name) != "" {
-		return label + " " + strings.TrimSpace(*name)
+	if name = strings.TrimSpace(name); name != "" {
+		return label + " " + name
 	}
 	return label
 }
@@ -360,26 +453,28 @@ func (s *FieldOperationService) validateAssetCompatibility(input *domain.FieldOp
 }
 
 // validateActiveReferences refuză un teren, template, mașină, echipament sau operator șters
-// (arhivat). La editare se verifică doar ce se schimbă: o lucrare veche rămâne editabilă și după
-// ce mașina ei a fost scoasă din flotă.
+// (arhivat), din oricare echipaj. La editare se verifică doar ce se adaugă: o lucrare veche rămâne
+// editabilă și după ce mașina ei a fost scoasă din flotă.
 func (s *FieldOperationService) validateActiveReferences(input *domain.FieldOperation, existing *dto.FieldOperationResponse) error {
-	refs := domain.FieldOperation{
-		FieldID:             input.FieldID,
-		OperationTemplateID: input.OperationTemplateID,
-		MachineID:           input.MachineID,
-		ImplementID:         input.ImplementID,
-		OperatorID:          input.OperatorID,
+	chosen := crewResources(input, existing)
+	refs := repository.FieldOperationReferences{
+		FieldID:      input.FieldID,
+		TemplateID:   input.OperationTemplateID,
+		MachineIDs:   chosen.MachineIDs,
+		ImplementIDs: chosen.ImplementIDs,
+		OperatorIDs:  chosen.OperatorIDs,
 	}
 	if existing != nil {
 		if refs.FieldID == existing.FieldID {
 			refs.FieldID = ""
 		}
-		refs.OperationTemplateID = changedID(refs.OperationTemplateID, existing.OperationTemplateID)
-		refs.MachineID = changedID(refs.MachineID, existing.MachineID)
-		refs.ImplementID = changedID(refs.ImplementID, existing.ImplementID)
-		refs.OperatorID = changedID(refs.OperatorID, existing.OperatorID)
+		refs.TemplateID = changedID(refs.TemplateID, existing.OperationTemplateID)
+		saved := savedCrewResources(existing)
+		refs.MachineIDs = addedIDs(refs.MachineIDs, saved.MachineIDs)
+		refs.ImplementIDs = addedIDs(refs.ImplementIDs, saved.ImplementIDs)
+		refs.OperatorIDs = addedIDs(refs.OperatorIDs, saved.OperatorIDs)
 	}
-	archived, err := s.repo.ArchivedReferences(&refs)
+	archived, err := s.repo.ArchivedReferences(refs)
 	if err != nil {
 		return err
 	}
@@ -395,6 +490,17 @@ func changedID(next, current *int64) *int64 {
 		return nil
 	}
 	return next
+}
+
+// addedIDs sunt id-urile din next care nu erau deja în current.
+func addedIDs(next, current []int64) []int64 {
+	added := make([]int64, 0, len(next))
+	for _, id := range next {
+		if !slices.Contains(current, id) {
+			added = append(added, id)
+		}
+	}
+	return added
 }
 
 func typeAllowed(allowed []string, assetType string) bool {
@@ -413,6 +519,15 @@ func validateStartReadiness(operation *dto.FieldOperationResponse) error {
 	}
 	if operation.ImplementID != nil && !isActiveAssetStatus(operation.ImplementStatus) {
 		return ErrFieldOperationResourcesUnavailable
+	}
+	// toate utilajele pornesc odată cu lucrarea, deci și cele de sprijin trebuie să fie active
+	for _, crew := range operation.SupportCrews {
+		if crew.MachineID != nil && !isActiveAssetStatus(crew.MachineStatus) {
+			return ErrFieldOperationResourcesUnavailable
+		}
+		if crew.ImplementID != nil && !isActiveAssetStatus(crew.ImplementStatus) {
+			return ErrFieldOperationResourcesUnavailable
+		}
 	}
 	return nil
 }

@@ -43,24 +43,48 @@ func WithFieldOpNotif(n *usecase.NotificationService) func(*FieldOperationHandle
 type createFieldOperationRequest struct {
 	FieldID string `json:"field_id" binding:"required"`
 	// Tipul propriu, obligatoriu doar fără template; cu template, tipul vine din el.
-	OperationType       domain.OperationType        `json:"operation_type"`
-	OperationTemplateID *int64                      `json:"operation_template_id"`
-	MachineID           *int64                      `json:"machine_id"`
-	ImplementID         *int64                      `json:"implement_id"`
-	OperatorID          *int64                      `json:"operator_id"`
-	PlannedStartAt      *time.Time                  `json:"planned_start_at"`
-	PlannedEndAt        *time.Time                  `json:"planned_end_at"`
-	AreaPlannedHa       *float64                    `json:"area_planned_ha"`
-	Notes               string                      `json:"notes"`
-	Status              domain.FieldOperationStatus `json:"status"`
+	OperationType       domain.OperationType `json:"operation_type"`
+	OperationTemplateID *int64               `json:"operation_template_id"`
+	// Echipajul principal: utilajul, echipamentul și operatorul care fac lucrarea.
+	MachineID   *int64 `json:"machine_id"`
+	ImplementID *int64 `json:"implement_id"`
+	OperatorID  *int64 `json:"operator_id"`
+	// Echipajele de sprijin (transport, aprovizionare). Lipsă: neschimbate; [] le șterge.
+	SupportCrews   *[]crewRequest              `json:"support_crews"`
+	PlannedStartAt *time.Time                  `json:"planned_start_at"`
+	PlannedEndAt   *time.Time                  `json:"planned_end_at"`
+	AreaPlannedHa  *float64                    `json:"area_planned_ha"`
+	Notes          string                      `json:"notes"`
+	Status         domain.FieldOperationStatus `json:"status"`
 	// Cultura pe teren. Lipsă: cultura deschisă a terenului. 0: explicit fără cultură.
 	FieldCropID *int64 `json:"field_crop_id"`
 }
 
 type updateFieldOperationRequest = createFieldOperationRequest
 
+// crewRequest este un echipaj de sprijin. Cu id-ul unui echipaj existent, își păstrează orele.
+type crewRequest struct {
+	ID          int64           `json:"id"`
+	Role        domain.CrewRole `json:"role" enums:"transport,supply"`
+	MachineID   *int64          `json:"machine_id"`
+	ImplementID *int64          `json:"implement_id"`
+	OperatorID  *int64          `json:"operator_id"`
+}
+
 func toDomainFieldOperation(req createFieldOperationRequest) *domain.FieldOperation {
+	var supportCrews *[]domain.FieldOperationCrew
+	if req.SupportCrews != nil {
+		crews := make([]domain.FieldOperationCrew, 0, len(*req.SupportCrews))
+		for _, crew := range *req.SupportCrews {
+			crews = append(crews, domain.FieldOperationCrew{
+				ID: crew.ID, Role: crew.Role,
+				MachineID: crew.MachineID, ImplementID: crew.ImplementID, OperatorID: crew.OperatorID,
+			})
+		}
+		supportCrews = &crews
+	}
 	return &domain.FieldOperation{
+		SupportCrews:        supportCrews,
 		FieldID:             req.FieldID,
 		OperationType:       req.OperationType,
 		OperationTemplateID: req.OperationTemplateID,
@@ -281,6 +305,8 @@ func fieldOperationErrorStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, usecase.ErrFieldOperationResourceBusy):
 		return http.StatusConflict
+	case errors.Is(err, usecase.ErrFieldOperationNotMainCrew):
+		return http.StatusForbidden
 	default:
 		return http.StatusBadRequest
 	}
@@ -299,16 +325,35 @@ func optionalIDQuery(c *gin.Context, name string) (*int64, error) {
 	return &id, nil
 }
 
+// idListQuery citește o listă de id-uri din query: parametrul repetat sau separat prin virgulă.
+func idListQuery(c *gin.Context, name string) ([]int64, error) {
+	var ids []int64
+	for _, raw := range c.QueryArray(name) {
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := strconv.ParseInt(part, 10, 64)
+			if err != nil || id <= 0 {
+				return nil, fmt.Errorf("%s invalid", name)
+			}
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 // Conflicts godoc
 // @Summary      Suprapuneri de resurse pentru o lucrare
-// @Description  Lucrările planificate sau în lucru care folosesc același operator, aceeași mașină sau același echipament într-un interval suprapus. Avertisment pentru formular; salvarea nu e blocată.
+// @Description  Lucrările planificate sau în lucru care folosesc unul din operatorii, utilajele sau echipamentele date (din toate echipajele lucrării) într-un interval suprapus. Avertisment pentru formular; salvarea nu e blocată.
 // @Tags         field-operations
 // @Produce      json
 // @Security     BearerAuth
 // @Param        exclude_id query int false "Lucrarea editată (nu intră în rezultat)"
-// @Param        operator_id query int false "Operator"
-// @Param        machine_id query int false "Mașină"
-// @Param        implement_id query int false "Echipament"
+// @Param        operator_id query []int false "Operatori (repetat sau separați prin virgulă)" collectionFormat(multi)
+// @Param        machine_id query []int false "Utilaje (repetat sau separate prin virgulă)" collectionFormat(multi)
+// @Param        implement_id query []int false "Echipamente (repetat sau separate prin virgulă)" collectionFormat(multi)
 // @Param        planned_start_at query string true "Începutul planificat (RFC3339)"
 // @Param        planned_end_at query string false "Sfârșitul planificat (RFC3339; lipsă = o oră)"
 // @Success      200 {array} dto.FieldOperationConflict
@@ -324,8 +369,8 @@ func (h *FieldOperationHandler) Conflicts(c *gin.Context) {
 	} else if excluded != nil {
 		query.ExcludeID = *excluded
 	}
-	for name, target := range map[string]**int64{"operator_id": &query.OperatorID, "machine_id": &query.MachineID, "implement_id": &query.ImplementID} {
-		if *target, err = optionalIDQuery(c, name); err != nil {
+	for name, target := range map[string]*[]int64{"operator_id": &query.OperatorIDs, "machine_id": &query.MachineIDs, "implement_id": &query.ImplementIDs} {
+		if *target, err = idListQuery(c, name); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
@@ -436,37 +481,73 @@ func (h *FieldOperationHandler) Update(c *gin.Context) {
 	}
 }
 
-// notifyAssignment îi anunță pe operatori când lucrarea ajunge la ei: la creare, operatorul ales;
-// la o realocare, și noul operator, și cel de dinainte (dacă lucrarea nu era deja încheiată).
-// Fără schimbare de operator nu trimite nimic.
+// notifyAssignment îi anunță pe operatori când lucrarea ajunge la ei, în oricare echipaj: la
+// creare, toți operatorii aleși; la editare, cei adăugați sau mutați în alt rol, și cei scoși
+// (dacă lucrarea nu era deja încheiată). Fără schimbare în echipaje nu trimite nimic.
 func (h *FieldOperationHandler) notifyAssignment(before, after *dto.FieldOperationResponse) {
 	if h.notif == nil || after == nil {
 		return
 	}
-	previous, current := assignedOperator(before), assignedOperator(after)
-	if previous == current {
-		return
-	}
+	previous, current := crewOperators(before), crewOperators(after)
 	entityID := strconv.FormatInt(after.ID, 10)
 	label := fieldOperationLabel(after)
-	if current > 0 {
+	for _, userID := range orderedOperators(after) {
+		role := current[userID]
+		if oldRole, ok := previous[userID]; ok && oldRole == role {
+			continue
+		}
 		message := label
+		if role.IsSupport() {
+			message += ", în echipajul de " + role.Label()
+		}
 		if after.PlannedStartAt != nil {
 			message += ", planificată pe " + formatLocalDateTime(*after.PlannedStartAt)
 		}
-		h.notif.EmitToUser(current, domain.NotifOperationAssigned, "Lucrare nouă alocată", message+".", "field_operation", entityID)
+		h.notif.EmitToUser(userID, domain.NotifOperationAssigned, "Lucrare nouă alocată", message+".", "field_operation", entityID)
 	}
-	if previous > 0 && after.Status != string(domain.FieldOperationStatusCompleted) {
-		h.notif.EmitToUser(previous, domain.NotifOperationUnassigned, "Lucrare realocată",
-			label+" nu îți mai este alocată.", "field_operation", entityID)
+	if after.Status == string(domain.FieldOperationStatusCompleted) {
+		return
+	}
+	for _, userID := range orderedOperators(before) {
+		if _, stays := current[userID]; !stays {
+			h.notif.EmitToUser(userID, domain.NotifOperationUnassigned, "Lucrare realocată",
+				label+" nu îți mai este alocată.", "field_operation", entityID)
+		}
 	}
 }
 
-func assignedOperator(op *dto.FieldOperationResponse) int64 {
-	if op == nil || op.OperatorID == nil {
-		return 0
+// crewOperators sunt operatorii lucrării, din toate echipajele, cu rolul lor.
+func crewOperators(op *dto.FieldOperationResponse) map[int64]domain.CrewRole {
+	operators := map[int64]domain.CrewRole{}
+	if op == nil {
+		return operators
 	}
-	return *op.OperatorID
+	if op.OperatorID != nil {
+		operators[*op.OperatorID] = domain.CrewRoleMain
+	}
+	for _, crew := range op.SupportCrews {
+		if crew.OperatorID != nil {
+			operators[*crew.OperatorID] = domain.CrewRole(crew.Role)
+		}
+	}
+	return operators
+}
+
+// orderedOperators sunt operatorii lucrării în ordinea echipajelor (principalul primul).
+func orderedOperators(op *dto.FieldOperationResponse) []int64 {
+	if op == nil {
+		return nil
+	}
+	var ids []int64
+	if op.OperatorID != nil {
+		ids = append(ids, *op.OperatorID)
+	}
+	for _, crew := range op.SupportCrews {
+		if crew.OperatorID != nil {
+			ids = append(ids, *crew.OperatorID)
+		}
+	}
+	return ids
 }
 
 // fieldOperationLabel dă numele lucrării pentru mesaje: „Semănat - Lot 1” sau „Lucrarea #9”.
@@ -497,7 +578,7 @@ func (h *FieldOperationHandler) Start(c *gin.Context) {
 		return
 	}
 	oldItem, oldErr := h.service.GetByID(id)
-	var item interface{}
+	var item *dto.FieldOperationResponse
 	if isOperatorRequest(c) {
 		userID, ok := currentUserID(c)
 		if !ok {
@@ -528,6 +609,22 @@ func (h *FieldOperationHandler) Start(c *gin.Context) {
 			fmt.Sprintf("Lucrarea #%d a fost pornită", id),
 			"field_operation", strconv.FormatInt(id, 10),
 		)
+		// echipajele lucrării află că pot pleca pe teren (în afară de cine a pornit-o)
+		if oldErr == nil && oldItem != nil && oldItem.Status != string(domain.FieldOperationStatusInProgress) {
+			actor := currentActorID(c)
+			roles := crewOperators(item)
+			for _, userID := range orderedOperators(item) {
+				if actor != nil && *actor == userID {
+					continue
+				}
+				message := fieldOperationLabel(item) + " a pornit"
+				if role := roles[userID]; role.IsSupport() {
+					message += "; ești în echipajul de " + role.Label()
+				}
+				h.notif.EmitToUser(userID, domain.NotifOperationStarted, "Lucrare pornită", message+".",
+					"field_operation", strconv.FormatInt(id, 10))
+			}
+		}
 	}
 }
 
@@ -562,6 +659,8 @@ type completeFieldOperationRequest struct {
 	Notes               string                               `json:"notes"`
 	Resources           []domain.FieldOperationResourceUsage `json:"resources"`
 	ConsumeFromTemplate bool                                 `json:"consume_from_template"`
+	// Orele utilajelor din echipajele de sprijin, dacă diferă de ale lucrării.
+	CrewHours []domain.CrewHours `json:"crew_hours"`
 }
 
 type completeFieldOperationResponse struct {
@@ -617,6 +716,8 @@ func (h *FieldOperationHandler) ConsumptionEstimate(c *gin.Context) {
 		switch {
 		case errors.Is(err, usecase.ErrFieldOperationNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		case errors.Is(err, usecase.ErrFieldOperationNotMainCrew):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		case errors.Is(err, usecase.ErrFieldOperationNotCompletable):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:
@@ -664,6 +765,7 @@ func (h *FieldOperationHandler) Complete(c *gin.Context) {
 		Notes:               req.Notes,
 		Resources:           req.Resources,
 		ConsumeFromTemplate: req.ConsumeFromTemplate,
+		CrewHours:           req.CrewHours,
 	}
 
 	oldItem, oldErr := h.service.GetByID(id)
@@ -683,6 +785,8 @@ func (h *FieldOperationHandler) Complete(c *gin.Context) {
 		switch {
 		case errors.Is(err, usecase.ErrFieldOperationNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		case errors.Is(err, usecase.ErrFieldOperationNotMainCrew):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		case errors.Is(err, usecase.ErrFieldOperationNotCompletable), errors.Is(err, usecase.ErrInvalidStockMovement):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:

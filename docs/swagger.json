@@ -1681,7 +1681,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lucrările planificate sau în lucru care folosesc același operator, aceeași mașină sau același echipament într-un interval suprapus. Avertisment pentru formular; salvarea nu e blocată.",
+                "description": "Lucrările planificate sau în lucru care folosesc unul din operatorii, utilajele sau echipamentele date (din toate echipajele lucrării) într-un interval suprapus. Avertisment pentru formular; salvarea nu e blocată.",
                 "produces": [
                     "application/json"
                 ],
@@ -1697,20 +1697,32 @@
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Operator",
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Operatori (repetat sau separați prin virgulă)",
                         "name": "operator_id",
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Mașină",
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Utilaje (repetat sau separate prin virgulă)",
                         "name": "machine_id",
                         "in": "query"
                     },
                     {
-                        "type": "integer",
-                        "description": "Echipament",
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Echipamente (repetat sau separate prin virgulă)",
                         "name": "implement_id",
                         "in": "query"
                     },
@@ -5643,6 +5655,17 @@
                 }
             }
         },
+        "domain.CrewHours": {
+            "type": "object",
+            "properties": {
+                "crew_id": {
+                    "type": "integer"
+                },
+                "machine_hours": {
+                    "type": "number"
+                }
+            }
+        },
         "domain.Crop": {
             "type": "object",
             "properties": {
@@ -8134,10 +8157,56 @@
                         "type": "string"
                     }
                 },
+                "shared": {
+                    "description": "Shared sunt resursele comune, cu nume: operatorul Ion Pop, mașina JD 6R etc.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.SharedResource"
+                    }
+                },
                 "start_at": {
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.FieldOperationCrewResponse": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "implement_id": {
+                    "type": "integer"
+                },
+                "implement_name": {
+                    "type": "string"
+                },
+                "implement_status": {
+                    "type": "string"
+                },
+                "machine_hours": {
+                    "description": "MachineHours sunt orele utilajului corectate de manager; lipsă = orele lucrării.",
+                    "type": "number"
+                },
+                "machine_id": {
+                    "type": "integer"
+                },
+                "machine_name": {
+                    "type": "string"
+                },
+                "machine_status": {
+                    "type": "string"
+                },
+                "operator_id": {
+                    "type": "integer"
+                },
+                "operator_name": {
+                    "type": "string"
+                },
+                "role": {
                     "type": "string"
                 }
             }
@@ -8207,6 +8276,7 @@
                     "type": "number"
                 },
                 "machine_id": {
+                    "description": "Machine*, Implement* și Operator* sunt echipajul principal.",
                     "type": "integer"
                 },
                 "machine_name": {
@@ -8249,7 +8319,25 @@
                 "status": {
                     "type": "string"
                 },
+                "support_crews": {
+                    "description": "SupportCrews sunt echipajele de sprijin (transport, aprovizionare), în ordinea lor.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.FieldOperationCrewResponse"
+                    }
+                },
                 "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SharedResource": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
                     "type": "string"
                 }
             }
@@ -8539,6 +8627,13 @@
                 },
                 "consume_from_template": {
                     "type": "boolean"
+                },
+                "crew_hours": {
+                    "description": "Orele utilajelor din echipajele de sprijin, dacă diferă de ale lucrării.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.CrewHours"
+                    }
                 },
                 "fuel_resource_id": {
                     "type": "integer"

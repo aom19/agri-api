@@ -142,6 +142,7 @@ MACHINES = {  # mașini active din seed.sql, pe tip (rotite pe terenuri)
 IMPLEMENTS = {"plow": "PL-LEMKEN-JUWEL8-01", "seeder": "SE-HORSCH-PRONTO6DC-01", "fertilizer_spreader": "FS-AMAZONE-ZA-TS4200-01",
               "header": "HD-CLAAS-VARIO1080-01", "disc_harrow": "DH-KVERNELAND-QUALIDISC-01", "trailer": "TR-KRAMPE-HALFPIPE-01"}
 OPERATORS = 13  # conturi active cu rolul operator, luate prin OFFSET după id
+TRANSPORT_TRACTOR = "TR-FENDT-724VARIO-02"  # tractorul de transport al recoltei (cu remorca)
 
 # ─── Planul agronomic pe cultură: (șablon, lună, zi, an relativ: 0 = anul de început) ─────
 EXPECTED = {"Grâu": 5.8, "Orz": 5.2, "Rapiță": 3.2, "Porumb": 9.0, "Floarea-soarelui": 2.6, "Soia": 2.8, "Sfeclă de zahăr": 60.0, "Lucernă": 9.5}
@@ -256,17 +257,19 @@ class Season:
         if no_crop:
             notes = f"{self.tag} {note}".strip()
         # tipul lucrării vine din șablon (T14): operation_type rămâne NULL când există șablon
-        self.emit(f"  INSERT INTO field_operations (field_id, operation_type, operation_template_id, machine_id, implement_id, operator_id,")
+        self.emit(f"  INSERT INTO field_operations (field_id, operation_type, operation_template_id,")
         self.emit(f"      planned_start_at, planned_end_at, area_planned_ha, notes, status, field_crop_id,")
         self.emit(f"      actual_start_at, actual_end_at, area_completed_ha, machine_hours, completion_notes,")
         self.emit(f"      overdue_notified_at, created_at, updated_at)")
         self.emit(f"  VALUES (v_field, NULL, (SELECT id FROM operation_templates WHERE name = {q(template)} AND deleted_at IS NULL),")
-        self.emit(f"      {('(SELECT id FROM machines WHERE name = ' + q(machine) + ')') if machine else 'NULL'}, {('(SELECT id FROM implements WHERE name = ' + q(implement) + ')') if implement else 'NULL'},")
-        self.emit(f"      (SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.code = 'operator' AND u.deleted_at IS NULL ORDER BY u.id OFFSET {operator_offset} LIMIT 1),")
         self.emit(f"      {ts(start)}, {ts(planned_end)}, {r2(area)}, {q(notes)}, {q(status)}, {fc_expr},")
         self.emit(f"      {ts(actual_start) if actual_start else 'NULL'}, {ts(actual_end) if actual_end else 'NULL'}, {area_done if area_done is not None else 'NULL'}, {machine_hours if machine_hours is not None else 'NULL'}, {q(completion_notes)},")
         self.emit(f"      {ts(planned_end + timedelta(minutes=1)) if overdue else 'NULL'}, {ts(start - timedelta(days=7))}, {ts(actual_end or start)})")
         self.emit(f"  RETURNING id INTO v_op;")
+        # echipajele (T55): principalul face lucrarea; la recoltare, un tractor cu remorcă duce boabele
+        self.crew(0, "main", machine, implement, operator_offset)
+        if tcode == "harvesting" and mtype == "combine" and status == "completed":
+            self.crew(1, "transport", TRANSPORT_TRACTOR, IMPLEMENTS["trailer"], (operator_offset + 1) % OPERATORS)
         self.ops += 1
         # consumul din stoc, la finalizare
         if status == "completed":
@@ -280,6 +283,16 @@ class Season:
                 self.emit(f"  PERFORM pg_temp.seed_move({q(resource)}, 'consumption', {qty}, {ts(when)}, v_op, NULL, {q(label)});")
                 self.need(resource, qty, when)
         return actual_end or planned_end, area_done or area
+
+    def crew(self, position, role, machine, implement, operator_offset):
+        """Un echipaj al lucrării v_op: utilaj, echipament și operator (după OFFSET)."""
+        machine_sql = f"(SELECT id FROM machines WHERE name = {q(machine)})" if machine else "NULL::bigint"
+        implement_sql = f"(SELECT id FROM implements WHERE name = {q(implement)})" if implement else "NULL::bigint"
+        operator_sql = f"(SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.code = 'operator' AND u.deleted_at IS NULL ORDER BY u.id OFFSET {operator_offset} LIMIT 1)"
+        self.emit(f"  INSERT INTO field_operation_crews (field_operation_id, role, machine_id, implement_id, operator_id, position)")
+        self.emit(f"  SELECT v_op, {q(role)}, x.m, x.i, x.o, {position} FROM (SELECT {machine_sql} AS m, {implement_sql} AS i,")
+        self.emit(f"      {operator_sql} AS o) x")
+        self.emit(f"  WHERE x.m IS NOT NULL OR x.i IS NOT NULL OR x.o IS NOT NULL;")
 
     def sell(self, resource, qty, when, label):
         """Vânzarea unei părți din recoltă: ieșire din stoc, fără lucrare, etichetată pentru curățenie."""

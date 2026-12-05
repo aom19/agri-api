@@ -128,7 +128,7 @@ var stockMovementSelect = `
 			-- numele din profil sau, fără profil completat, e-mailul contului
 			COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', up.first_name, up.last_name)), ''), au.email),
 			sm.created_at,
-			fo.operator_id, ` + operatorNameExpr + `, fo.machine_id, m.name,
+			mc.operator_id, ` + operatorNameExpr + `, mc.machine_id, m.name,
 			-- prețul mediu de dinainte: cel lăsat de mișcarea anterioară a resursei
 			(SELECT prev.resulting_average_price FROM stock_movements prev
 			 WHERE prev.resource_id = sm.resource_id AND (prev.created_at, prev.id) < (sm.created_at, sm.id)
@@ -136,8 +136,8 @@ var stockMovementSelect = `
 		FROM stock_movements sm
 		JOIN resources r ON r.id = sm.resource_id
 		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id
-		LEFT JOIN fields f ON f.id = fo.field_id` + operatorJoin + `
-		LEFT JOIN machines m ON m.id = fo.machine_id
+		LEFT JOIN fields f ON f.id = fo.field_id` + mainCrewJoin + operatorJoin + `
+		LEFT JOIN machines m ON m.id = mc.machine_id
 		LEFT JOIN users au ON au.id = sm.actor_id
 		LEFT JOIN user_profiles up ON up.user_id = sm.actor_id
 		LEFT JOIN field_crops hc ON hc.id = sm.field_crop_id
@@ -172,11 +172,12 @@ func stockMovementWhere(filter domain.StockMovementFilter) (string, []interface{
 	if filter.Category != "" {
 		add("r.category = $%d", filter.Category)
 	}
+	// operatorul și utilajul se caută în toate echipajele lucrării
 	if filter.OperatorID > 0 {
-		add("fo.operator_id = $%d", filter.OperatorID)
+		add(inAnyCrewExpr("operator_id", "$%d"), filter.OperatorID)
 	}
 	if filter.MachineID > 0 {
-		add("fo.machine_id = $%d", filter.MachineID)
+		add(inAnyCrewExpr("machine_id", "$%d"), filter.MachineID)
 	}
 	if filter.Counterparty != "" {
 		add("sm.counterparty = $%d", filter.Counterparty)

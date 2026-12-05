@@ -91,12 +91,12 @@ func operationsWhere(filter domain.ReportFilter, start int) (string, []interface
 		fmt.Fprintf(&sb, " AND %s IN (%s)", fieldOperationTypeExpr, operationTypesSQLList(filter.OperationGroup.Types()))
 	}
 	if filter.MachineID > 0 {
-		fmt.Fprintf(&sb, " AND fo.machine_id = $%d", idx)
+		fmt.Fprintf(&sb, " AND "+inAnyCrewExpr("machine_id", "$%d"), idx)
 		args = append(args, filter.MachineID)
 		idx++
 	}
 	if filter.OperatorID > 0 {
-		fmt.Fprintf(&sb, " AND fo.operator_id = $%d", idx)
+		fmt.Fprintf(&sb, " AND "+inAnyCrewExpr("operator_id", "$%d"), idx)
 		args = append(args, filter.OperatorID)
 	}
 
@@ -118,8 +118,8 @@ func (repo *ReportRepo) GetOperationsMetrics(filter domain.ReportFilter) (*domai
 			COALESCE(SUM(fo.area_planned_ha) FILTER (WHERE fo.status = 'completed'), 0),
 			COALESCE(SUM(%s), 0),
 			COUNT(DISTINCT fo.field_id),
-			COUNT(DISTINCT fo.machine_id),
-			COUNT(DISTINCT fo.operator_id),
+			(SELECT COUNT(DISTINCT c.machine_id) FROM field_operation_crews c WHERE c.field_operation_id = ANY(ARRAY_AGG(fo.id))),
+			(SELECT COUNT(DISTINCT c.operator_id) FROM field_operation_crews c WHERE c.field_operation_id = ANY(ARRAY_AGG(fo.id))),
 			COUNT(*) FILTER (WHERE fo.status = 'completed' AND fo.actual_start_at IS NOT NULL AND fo.actual_end_at IS NOT NULL),
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(fo.area_completed_ha) FILTER (WHERE fo.status = 'completed'), 0),
@@ -313,8 +313,9 @@ func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) 
 		FROM field_operations fo
 		JOIN fields f ON f.id = fo.field_id
 		LEFT JOIN operation_templates tpl ON tpl.id = fo.operation_template_id
-		LEFT JOIN machines m ON m.id = fo.machine_id
-		LEFT JOIN implements i ON i.id = fo.implement_id
+		`+mainCrewJoin+`
+		LEFT JOIN machines m ON m.id = mc.machine_id
+		LEFT JOIN implements i ON i.id = mc.implement_id
 		`+operatorJoin+`
 		WHERE %s
 		ORDER BY %s DESC, fo.id DESC
@@ -520,11 +521,17 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 			NULLIF(m.fuel_type, ''),
 			m.year,
 			m.operating_hours,
-			(SELECT COUNT(*) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
-			(SELECT COALESCE(SUM(fo.area_planned_ha), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
-			(SELECT COUNT(*) FROM field_operations fa WHERE fa.machine_id = m.id AND %[3]s),
-			(SELECT COALESCE(SUM(%[4]s), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
-			(SELECT COALESCE(SUM(fo.machine_hours), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s)
+			-- lucrările și orele: în oricare echipaj; suprafața și combustibilul: doar ca utilaj principal
+			(SELECT COUNT(*) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.machine_id = m.id AND %[1]s),
+			(SELECT COALESCE(SUM(fo.area_planned_ha), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.machine_id = m.id AND c.role = 'main' AND %[1]s),
+			(SELECT COUNT(*) FROM field_operations fa JOIN field_operation_crews c ON c.field_operation_id = fa.id
+				WHERE c.machine_id = m.id AND %[3]s),
+			(SELECT COALESCE(SUM(%[4]s), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.machine_id = m.id AND c.role = 'main' AND %[1]s),
+			(SELECT COALESCE(SUM(COALESCE(c.machine_hours, fo.machine_hours)), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.machine_id = m.id AND %[1]s)
 		FROM machines m
 		WHERE m.deleted_at IS NULL%[2]s
 		ORDER BY 9 DESC, m.name`, where, machineClause, reportActiveAllocationExpr, fuelUsedExpr)
@@ -573,7 +580,8 @@ func (repo *ReportRepo) GetImplementRows(filter domain.ReportFilter) ([]domain.R
 			i.type,
 			i.status,
 			i.working_width,
-			(SELECT COUNT(*) FROM field_operations fo WHERE fo.implement_id = i.id AND %s)
+			(SELECT COUNT(*) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.implement_id = i.id AND %s)
 		FROM implements i
 		WHERE i.deleted_at IS NULL
 		ORDER BY 7 DESC, i.name`, where)
@@ -621,12 +629,16 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 			COUNT(fo.id) FILTER (WHERE fo.status = 'planned'),
 			COUNT(fo.id) FILTER (WHERE %s),
 			COUNT(fo.id) FILTER (WHERE %s),
-			COALESCE(SUM(fo.area_planned_ha), 0),
-			(SELECT COUNT(*) FROM field_operations fa WHERE fa.operator_id = ou.id AND %s)
+			-- suprafața doar pentru lucrările în care e operatorul principal
+			COALESCE(SUM(fo.area_planned_ha) FILTER (WHERE oc.role = 'main'), 0),
+			(SELECT COUNT(*) FROM field_operations fa JOIN field_operation_crews c ON c.field_operation_id = fa.id
+				WHERE c.operator_id = ou.id AND %s)
 		FROM users ou
 		JOIN roles our ON our.id = ou.role_id AND our.code = 'operator'
 		LEFT JOIN user_profiles oup ON oup.user_id = ou.id
-		LEFT JOIN field_operations fo ON fo.operator_id = ou.id AND %s
+		-- lucrările operatorului, din oricare echipaj (un operator e cel mult o dată într-o lucrare)
+		LEFT JOIN (field_operation_crews oc JOIN field_operations fo ON fo.id = oc.field_operation_id AND %s)
+			ON oc.operator_id = ou.id
 		WHERE TRUE%s
 		GROUP BY ou.id, ou.email, ou.deleted_at, oup.first_name, oup.last_name
 		ORDER BY COUNT(fo.id) DESC, 2`, reportOnTimeExpr, reportOverdueExpr, reportActiveAllocationExpr, where, operatorClause)
