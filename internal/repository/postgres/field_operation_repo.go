@@ -21,15 +21,6 @@ func NewFieldOperationRepo(db *sql.DB) *FieldOperationRepo {
 	return &FieldOperationRepo{db: db}
 }
 
-// fuelUsedExpr este combustibilul consumat de o operațiune (alias `fo`): ieșirile din stoc pe
-// resurse de combustibil legate de ea. Este singura sursă pentru combustibil, folosită și de
-// rapoarte, deci cifrele raportate sunt aceleași cu cele scăzute din stoc. NULL când nu există.
-const fuelUsedExpr = `(
-		SELECT SUM(-fsm.quantity_delta)
-		FROM stock_movements fsm
-		JOIN resources fr ON fr.id = fsm.resource_id
-		WHERE fsm.field_operation_id = fo.id AND fsm.movement_type = 'out' AND fr.category = 'fuel'
-	)`
 
 // fieldOperationTypeExpr este tipul efectiv al unei operațiuni (alias `fo`): al template-ului
 // când are unul, altfel tipul propriu. Este singura sursă pentru tip, folosită și de rapoarte.
@@ -78,6 +69,8 @@ var fieldOperationBaseSelect = `
 		fo.actual_end_at,
 		fo.area_completed_ha,
 		` + fuelUsedExpr + `,
+		` + fuelProvisionalExpr + `,
+		` + fuelNormExpr + `,
 		` + refueledTodayExpr + `,
 		fo.machine_hours,
 		fo.completion_notes,
@@ -146,6 +139,8 @@ func scanFieldOperationRow(row interface {
 		&r.ActualEndAt,
 		&r.AreaCompletedHa,
 		&r.FuelUsedL,
+		&r.FuelProvisionalL,
+		&r.FuelNormLPerHa,
 		&r.RefueledTodayL,
 		&r.MachineHours,
 		&r.CompletionNotes,
@@ -169,6 +164,10 @@ func scanFieldOperationRow(row interface {
 	r.Conflicts = decoded
 	if r.SupportCrews, err = decodeSupportCrews(supportCrews); err != nil {
 		return nil, err
+	}
+	if r.FuelUsedL != nil && r.AreaCompletedHa != nil && *r.AreaCompletedHa > 0 {
+		perHa := math.Round(*r.FuelUsedL / *r.AreaCompletedHa * 100) / 100
+		r.FuelLPerHa = &perHa
 	}
 	if r.ActualStartAt != nil && r.ActualEndAt != nil && r.ActualEndAt.After(*r.ActualStartAt) {
 		minutes := int64(r.ActualEndAt.Sub(*r.ActualStartAt).Minutes())

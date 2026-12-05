@@ -26,6 +26,10 @@ type Refuel struct {
 	CreatedBy        *int64     `json:"created_by,omitempty"`
 	CreatedByName    *string    `json:"created_by_name,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
+	// T62: Provisional = ultima alimentare a utilajului, împărțită pe lucrări doar provizoriu;
+	// Unallocated = utilajul n-a lucrat până la alimentarea următoare, litrii nu sunt pe nicio lucrare.
+	Provisional bool `json:"provisional"`
+	Unallocated bool `json:"unallocated"`
 }
 
 // RefuelInput este cererea de înregistrare; fără RefueledAt, alimentarea e „acum”.

@@ -446,28 +446,6 @@ func scanStockMovement(rows *sql.Rows) (domain.StockMovement, error) {
 	return item, nil
 }
 
-func (repo *StockMovementRepo) ListFuelStocks() ([]domain.FuelStock, error) {
-	rows, err := repo.db.Query(`
-		SELECT r.id, r.name, r.unit, r.quantity
-		FROM resources r
-		WHERE r.category = 'fuel'
-		ORDER BY r.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	items := []domain.FuelStock{}
-	for rows.Next() {
-		var item domain.FuelStock
-		if err := rows.Scan(&item.ResourceID, &item.ResourceName, &item.Unit, &item.Quantity); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
-}
-
 // refuelMachineID: doar alimentările își salvează utilajul pe mișcare; la consumuri, utilajul
 // vine din echipajul lucrării, la citire.
 func refuelMachineID(movement *domain.StockMovement) *int64 {

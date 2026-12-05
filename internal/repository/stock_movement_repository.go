@@ -34,6 +34,4 @@ type StockMovementRepository interface {
 	FilterOptions(reasons []domain.StockMovementReason) (*domain.StockMovementFilterOptions, error)
 	// History întoarce evoluția stocului și a prețului mediu al resursei în perioadă.
 	History(resourceID int64, from, to *time.Time, limit int) (*domain.StockHistory, error)
-	// ListFuelStocks returnează resursele de combustibil, cu stocul lor.
-	ListFuelStocks() ([]domain.FuelStock, error)
 }

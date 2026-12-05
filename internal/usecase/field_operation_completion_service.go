@@ -98,7 +98,6 @@ func (service *FieldOperationCompletionService) complete(
 	if err != nil {
 		return nil, err
 	}
-	fuel := fuelUsage(completion)
 
 	tx, err := service.db.Begin()
 	if err != nil {
@@ -151,7 +150,7 @@ func (service *FieldOperationCompletionService) complete(
 	}
 
 	result := &CompletionResult{Movements: []domain.StockMovement{}, LowStocks: []repository.StockLock{}}
-	consume := func(usage domain.FieldOperationResourceUsage, notes string, fuelOnly bool) error {
+	consume := func(usage domain.FieldOperationResourceUsage, notes string) error {
 		if usage.Quantity <= 0 {
 			return nil
 		}
@@ -162,8 +161,8 @@ func (service *FieldOperationCompletionService) complete(
 		if lock == nil {
 			return fmt.Errorf("%w: resursa #%d nu există", ErrFieldOperationNotCompletable, usage.ResourceID)
 		}
-		if fuelOnly && lock.Category != fuelCategory {
-			return fmt.Errorf("%w: resursa #%d nu este combustibil", ErrFieldOperationNotCompletable, usage.ResourceID)
+		if lock.Category == fuelCategory {
+			return fmt.Errorf("%w: „%s” nu se scade la finalizare: combustibilul vine din alimentări", ErrFieldOperationNotCompletable, lock.ResourceName)
 		}
 		operationID := existing.ID
 		movement, err := buildMovement(lock, systemMovement(domain.ReasonConsumption, domain.StockMovementOut, usage.Quantity, &operationID, notes, actorID))
@@ -181,12 +180,7 @@ func (service *FieldOperationCompletionService) complete(
 		return nil
 	}
 	for _, usage := range usages {
-		if err := consume(usage, "Consum la finalizarea operațiunii", false); err != nil {
-			return nil, err
-		}
-	}
-	if fuel != nil {
-		if err := consume(*fuel, "Combustibil raportat la finalizare", true); err != nil {
+		if err := consume(usage, "Consum la finalizarea operațiunii"); err != nil {
 			return nil, err
 		}
 	}
@@ -209,11 +203,9 @@ func validateCompletion(completion domain.FieldOperationCompletion) error {
 	if completion.AreaCompletedHa != nil && *completion.AreaCompletedHa < 0 {
 		return fmt.Errorf("%w: suprafața realizată nu poate fi negativă", ErrFieldOperationNotCompletable)
 	}
-	if completion.FuelUsedL != nil && *completion.FuelUsedL < 0 {
-		return fmt.Errorf("%w: combustibilul consumat nu poate fi negativ", ErrFieldOperationNotCompletable)
-	}
-	if completion.FuelUsedL != nil && *completion.FuelUsedL > 0 && (completion.FuelResourceID == nil || *completion.FuelResourceID <= 0) {
-		return fmt.Errorf("%w: alege resursa de combustibil din care se scade consumul", ErrFieldOperationNotCompletable)
+	// T62: combustibilul vine din alimentări; scăzut și la finalizare, ar ieși de două ori din stoc
+	if completion.FuelUsedL != nil && *completion.FuelUsedL != 0 {
+		return fmt.Errorf("%w: combustibilul nu se mai introduce la finalizare, vine din alimentări", ErrFieldOperationNotCompletable)
 	}
 	if completion.MachineHours != nil && *completion.MachineHours < 0 {
 		return fmt.Errorf("%w: orele de mașină nu pot fi negative", ErrFieldOperationNotCompletable)
@@ -260,20 +252,12 @@ func supportCrewHours(existing *dto.FieldOperationResponse, completion domain.Fi
 	return result, nil
 }
 
-// fuelUsage este ieșirea de combustibil generată de câmpul „combustibil consumat”, sau nil.
-func fuelUsage(completion domain.FieldOperationCompletion) *domain.FieldOperationResourceUsage {
-	if completion.FuelUsedL == nil || completion.FuelResourceID == nil {
-		return nil
-	}
-	return &domain.FieldOperationResourceUsage{ResourceID: *completion.FuelResourceID, Quantity: *completion.FuelUsedL}
-}
-
 // resolveResourceUsage stabilește consumul de resurse, fără combustibilul raportat:
 //   - cu consume_from_template, pornește de la normele șablonului (normă × suprafață), iar
 //     resursele trimise explicit înlocuiesc norma aceleiași resurse sau se adaugă;
 //   - altfel, doar resursele trimise explicit.
 //
-// Resursa de combustibil aleasă e scoasă din listă: consumul ei vine doar din fuel_used_l.
+// Combustibilul nu e aici: vine din alimentări (T62).
 func (service *FieldOperationCompletionService) resolveResourceUsage(existing *dto.FieldOperationResponse, completion domain.FieldOperationCompletion) ([]domain.FieldOperationResourceUsage, error) {
 	usages := []domain.FieldOperationResourceUsage{}
 	if completion.ConsumeFromTemplate {
@@ -287,9 +271,6 @@ func (service *FieldOperationCompletionService) resolveResourceUsage(existing *d
 	}
 	for _, explicit := range completion.Resources {
 		usages = overrideUsage(usages, explicit)
-	}
-	if fuel := fuelUsage(completion); fuel != nil {
-		usages = withoutResource(usages, fuel.ResourceID)
 	}
 	return usages, nil
 }
@@ -309,16 +290,6 @@ func overrideUsage(usages []domain.FieldOperationResourceUsage, explicit domain.
 	return usages
 }
 
-func withoutResource(usages []domain.FieldOperationResourceUsage, resourceID int64) []domain.FieldOperationResourceUsage {
-	filtered := usages[:0]
-	for _, usage := range usages {
-		if usage.ResourceID != resourceID {
-			filtered = append(filtered, usage)
-		}
-	}
-	return filtered
-}
-
 // operationArea este suprafața pe care se aplică normele: cea realizată sau, în lipsă, cea planificată.
 func operationArea(existing *dto.FieldOperationResponse, areaCompleted *float64) float64 {
 	if areaCompleted != nil {
@@ -330,8 +301,9 @@ func operationArea(existing *dto.FieldOperationResponse, areaCompleted *float64)
 	return 0
 }
 
-// estimateUsage calculează consumul din normele șablonului: normă pe hectar × suprafață.
-// Este singurul loc din aplicație unde se face acest calcul pentru o operațiune.
+// estimateUsage calculează consumul din normele șablonului: normă pe hectar × suprafață, fără
+// combustibil, care vine din alimentări (T62); norma lui rămâne pentru comparație. Este singurul
+// loc din aplicație unde se face acest calcul pentru o operațiune.
 func (service *FieldOperationCompletionService) estimateUsage(existing *dto.FieldOperationResponse, areaCompleted *float64) ([]domain.ConsumptionEstimateItem, error) {
 	items := []domain.ConsumptionEstimateItem{}
 	if existing.OperationTemplateID == nil {
@@ -346,6 +318,9 @@ func (service *FieldOperationCompletionService) estimateUsage(existing *dto.Fiel
 		area = 0
 	}
 	for _, norm := range norms {
+		if norm.Category == fuelCategory {
+			continue
+		}
 		items = append(items, domain.ConsumptionEstimateItem{
 			ResourceID:      norm.ResourceID,
 			ResourceName:    norm.ResourceName,
@@ -359,7 +334,7 @@ func (service *FieldOperationCompletionService) estimateUsage(existing *dto.Fiel
 }
 
 // Estimate întoarce previzualizarea consumului la finalizare, pentru suprafața dată
-// (sau cea planificată), plus resursele de combustibil din care se poate scădea motorina.
+// (sau cea planificată).
 func (service *FieldOperationCompletionService) Estimate(id int64, areaCompleted *float64) (*domain.ConsumptionEstimate, error) {
 	existing, err := service.ops.GetByID(id)
 	if err != nil {
@@ -392,13 +367,8 @@ func (service *FieldOperationCompletionService) estimate(existing *dto.FieldOper
 	if err != nil {
 		return nil, err
 	}
-	fuel, err := service.movements.ListFuelStocks()
-	if err != nil {
-		return nil, err
-	}
 	return &domain.ConsumptionEstimate{
-		AreaHa:        operationArea(existing, areaCompleted),
-		Items:         items,
-		FuelResources: fuel,
+		AreaHa: operationArea(existing, areaCompleted),
+		Items:  items,
 	}, nil
 }

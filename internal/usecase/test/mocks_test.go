@@ -864,11 +864,10 @@ func (m *permissionRepoMock) HasPermission(roleID int64, name string) (bool, err
 // ─── Stock movements ─────────────────────────────────────────────────────────
 
 type stockMovementRepoMock struct {
-	lockStock      func(*sql.Tx, int64) (*repository.StockLock, error)
-	lockMovement   func(*sql.Tx, int64) (*domain.StockMovement, error)
-	applyMovement  func(*sql.Tx, *domain.StockMovement) error
-	list           func(domain.StockMovementFilter) ([]domain.StockMovement, error)
-	listFuelStocks func() ([]domain.FuelStock, error)
+	lockStock     func(*sql.Tx, int64) (*repository.StockLock, error)
+	lockMovement  func(*sql.Tx, int64) (*domain.StockMovement, error)
+	applyMovement func(*sql.Tx, *domain.StockMovement) error
+	list          func(domain.StockMovementFilter) ([]domain.StockMovement, error)
 }
 
 func (m *stockMovementRepoMock) LockStock(tx *sql.Tx, id int64) (*repository.StockLock, error) {
@@ -907,12 +906,6 @@ func (m *stockMovementRepoMock) FilterOptions([]domain.StockMovementReason) (*do
 }
 func (m *stockMovementRepoMock) History(int64, *time.Time, *time.Time, int) (*domain.StockHistory, error) {
 	return &domain.StockHistory{}, nil
-}
-func (m *stockMovementRepoMock) ListFuelStocks() ([]domain.FuelStock, error) {
-	if m.listFuelStocks != nil {
-		return m.listFuelStocks()
-	}
-	return []domain.FuelStock{}, nil
 }
 
 // ─── Crops ───────────────────────────────────────────────────────────────────
