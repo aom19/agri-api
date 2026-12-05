@@ -73,13 +73,13 @@ HARVEST_PRICES = {  # lei/t, pentru valoarea stocului de recoltă
 # ─── Șabloane (nume → tip, norme pe hectar). Cele din seed.sql sunt refolosite. ──
 TEMPLATES = {
     # existente în seed.sql (normele de aici trebuie să fie egale cu cele din bază)
-    "Arat adanc standard":        ("soil_preparation", {"Motorina flota utilaje": 18}, None),
-    "Pregatire pat germinativ":   ("soil_preparation", {"Motorina flota utilaje": 10, "NPK pentru pregatire teren": 180}, None),
+    "Arat adanc standard":        ("plowing", {"Motorina flota utilaje": 18}, None),
+    "Pregatire pat germinativ":   ("seedbed_preparation", {"Motorina flota utilaje": 10, "NPK pentru pregatire teren": 180}, None),
     "Semanat grau standard":      ("seeding",  {"Motorina flota utilaje": 9, "Samanta grau lot A": 220}, "Grâu"),
     "Semanat porumb standard":    ("seeding",  {"Motorina flota utilaje": 8.5, "Samanta porumb lot B": 0.85}, "Porumb"),
     "Fertilizare faziala grau":   ("fertilization", {"Motorina flota utilaje": 6, "Uree pentru fertilizare faziala": 160}, "Grâu"),
-    "Tratament fungicid rapita":  ("spraying", {"Motorina flota utilaje": 4.8, "Fungicid lot rapita": 1, "Apa sistem pivot 1": 0.22}, "Rapiță"),
-    "Erbicidare camp est":        ("spraying", {"Motorina flota utilaje": 4.5, "Erbicid camp est": 2.2, "Apa sistem pivot 1": 0.25}, None),
+    "Tratament fungicid rapita":  ("crop_treatment", {"Motorina flota utilaje": 4.8, "Fungicid lot rapita": 1, "Apa sistem pivot 1": 0.22}, "Rapiță"),
+    "Erbicidare camp est":        ("herbicide_application", {"Motorina flota utilaje": 4.5, "Erbicid camp est": 2.2, "Apa sistem pivot 1": 0.25}, None),
     "Recoltare grau":             ("harvesting", {"Motorina flota utilaje": 14}, "Grâu"),
     "Irigare pivot":              ("irrigation", {"Apa sistem pivot 1": 350}, None),
     # noi (create idempotent de fiecare seed)
@@ -90,21 +90,25 @@ TEMPLATES = {
     "Semanat sfecla standard":    ("seeding",  {"Motorina flota utilaje": 9, "Samanta sfecla de zahar": 2.5}, "Sfeclă de zahăr"),
     "Semanat lucerna standard":   ("seeding",  {"Motorina flota utilaje": 8, "Samanta lucerna": 22}, "Lucernă"),
     "Fertilizare lucerna":        ("fertilization", {"Motorina flota utilaje": 6, "NPK pentru pregatire teren": 150}, "Lucernă"),
-    "Tratament fungicid grau":    ("spraying", {"Motorina flota utilaje": 4.8, "Fungicid lot rapita": 0.8, "Apa sistem pivot 1": 0.22}, "Grâu"),
+    "Tratament fungicid grau":    ("crop_treatment", {"Motorina flota utilaje": 4.8, "Fungicid lot rapita": 0.8, "Apa sistem pivot 1": 0.22}, "Grâu"),
     "Recoltare porumb":           ("harvesting", {"Motorina flota utilaje": 16}, "Porumb"),
     "Recoltare rapita":           ("harvesting", {"Motorina flota utilaje": 13}, "Rapiță"),
     "Recoltare floarea-soarelui": ("harvesting", {"Motorina flota utilaje": 12}, "Floarea-soarelui"),
     "Recoltare orz":              ("harvesting", {"Motorina flota utilaje": 13}, "Orz"),
     "Recoltare soia":             ("harvesting", {"Motorina flota utilaje": 12}, "Soia"),
     "Recoltare sfecla":           ("harvesting", {"Motorina flota utilaje": 22}, "Sfeclă de zahăr"),
-    "Cosit si balotat lucerna":   ("harvesting", {"Motorina flota utilaje": 8}, "Lucernă"),
-    "Balotat paie":               ("harvesting", {"Motorina flota utilaje": 3}, None),
+    "Cosit si balotat lucerna":   ("mowing", {"Motorina flota utilaje": 8}, "Lucernă"),
+    "Balotat paie":               ("baling", {"Motorina flota utilaje": 3}, None),
 }
 EXISTING_TEMPLATES = {"Arat adanc standard", "Pregatire pat germinativ", "Semanat grau standard", "Semanat porumb standard",
                       "Fertilizare faziala grau", "Tratament fungicid rapita", "Erbicidare camp est", "Recoltare grau", "Irigare pivot"}
 
 # ha/oră pe tip de lucrare → durata planificată; irigarea e pe oră fixă
 RATES = {"soil_preparation": 1.6, "seeding": 3.2, "fertilization": 7.0, "spraying": 9.0, "harvesting": 2.4}
+# lucrările (T54) folosesc ritmul și echipajul grupei lor
+GROUP_OF = {"plowing": "soil_preparation", "seedbed_preparation": "soil_preparation",
+            "herbicide_application": "spraying", "crop_treatment": "spraying",
+            "mowing": "harvesting", "baling": "harvesting"}
 # echipajul: (tip mașină, tip echipament) pe tip de lucrare; șabloanele speciale suprascriu
 CREW = {
     "soil_preparation": ("tractor", "plow"), "seeding": ("tractor", "seeder"), "fertilization": ("tractor", "fertilizer_spreader"),
@@ -199,6 +203,7 @@ class Season:
     def op(self, field, crop_var, template, start: datetime, area, status="completed", note="", crew_offset=0,
            late=None, irrigate_hours=20, cancel_reason=None, in_progress=False, overdue=False, no_crop=False, crew=None):
         tcode, norms, _ = TEMPLATES[template]
+        tcode = GROUP_OF.get(tcode, tcode)
         mtype, itype = CREW_OVERRIDE.get(template, CREW[tcode])
         machine = MACHINES[mtype][(crew_offset + self.op_counter) % len(MACHINES[mtype])] if mtype else None
         implement = IMPLEMENTS[itype] if itype else None

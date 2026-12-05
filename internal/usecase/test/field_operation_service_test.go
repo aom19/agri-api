@@ -80,7 +80,7 @@ func TestFieldOperationService_OperationTypeFromTemplate(t *testing.T) {
 	}{
 		"tip diferit de template": {&domain.FieldOperation{FieldID: "f", OperationTemplateID: ptr(int64(3)), OperationType: domain.OperationTypeSeeding}, usecase.ErrFieldOperationTypeMismatch},
 		"template inexistent":     {&domain.FieldOperation{FieldID: "f", OperationTemplateID: ptr(int64(9))}, usecase.ErrFieldOperationTemplateNotFound},
-		"tip în afara enum-ului":  {&domain.FieldOperation{FieldID: "f", OperationType: "plowing"}, usecase.ErrFieldOperationTypeInvalid},
+		"tip în afara enum-ului":  {&domain.FieldOperation{FieldID: "f", OperationType: "mulching"}, usecase.ErrFieldOperationTypeInvalid},
 	}
 	for name, c := range cases {
 		if _, err := svc.Create(c.in); !errors.Is(err, c.err) {

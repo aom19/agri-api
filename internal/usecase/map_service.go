@@ -21,14 +21,37 @@ const (
 	mapFieldWorksMaxLimit     = 50
 )
 
-// MapStageColors sunt culorile etapelor (tipurilor de operațiune) de pe harta lucrărilor.
+// MapStageColors sunt culorile lucrărilor pe harta lucrărilor: fiecare grupă are o nuanță
+// (maro pentru sol, verde pentru semănat, turcoaz pentru stropiri...), iar lucrările ei variații
+// apropiate ale acesteia. Codurile vechi (soil_preparation, spraying...) își păstrează culoarea.
 var MapStageColors = map[domain.OperationType]string{
-	domain.OperationTypeSoilPreparation: "#8D6E63", // maro: pământ lucrat
-	domain.OperationTypeSeeding:         "#7CB342", // verde deschis: semănat
-	domain.OperationTypeFertilization:   "#AB47BC", // mov
-	domain.OperationTypeSpraying:        "#26C6DA", // turcoaz
-	domain.OperationTypeHarvesting:      "#FFB300", // auriu: recoltă
-	domain.OperationTypeIrrigation:      "#1E88E5", // albastru: apă
+	// Pregătire sol: maro, pământ lucrat
+	domain.OperationTypePlowing:            "#5D4037",
+	domain.OperationTypeDisking:            "#A1887F",
+	domain.OperationTypeSubsoiling:         "#3E2723",
+	domain.OperationTypeSeedbedPreparation: "#BCAAA4",
+	domain.OperationTypeResidueChopping:    "#6D4C41",
+	domain.OperationTypeSoilPreparation:    "#8D6E63",
+	// Semănat: verde deschis
+	domain.OperationTypeSeeding: "#7CB342",
+	// Fertilizare: mov
+	domain.OperationTypeFertilization: "#AB47BC",
+	// Protecția plantelor: turcoaz
+	domain.OperationTypeHerbicideApplication: "#00838F",
+	domain.OperationTypeCropTreatment:        "#4DD0E1",
+	domain.OperationTypeSpraying:             "#26C6DA",
+	// Întreținere: albastru
+	domain.OperationTypeHoeing:     "#5C6BC0",
+	domain.OperationTypeIrrigation: "#1E88E5",
+	// Recoltare: auriu și portocaliu
+	domain.OperationTypeHarvesting: "#FFB300",
+	domain.OperationTypeMowing:     "#FDD835",
+	domain.OperationTypeRaking:     "#F57F17",
+	domain.OperationTypeBaling:     "#E65100",
+	// Transport: gri-albăstrui
+	domain.OperationTypeHarvestTransport: "#546E7A",
+	domain.OperationTypeBaleTransport:    "#78909C",
+	domain.OperationTypeSupplyTransport:  "#90A4AE",
 }
 
 // mapUnknownStageColor colorează un tip de operațiune necunoscut.
@@ -299,7 +322,7 @@ func (s *MapService) GetWorks() (*domain.MapWorksResponse, error) {
 			}
 		} else {
 			entry := summary[*props.Stage]
-			if entry == nil { // tip necunoscut, în afara celor 6
+			if entry == nil { // cod necunoscut, în afara listei de lucrări
 				response.Summary = append(response.Summary, domain.MapStageSummary{Stage: *props.Stage, Label: *props.StageLabel, Color: *props.StageColor})
 				summary = indexStageSummary(response.Summary)
 				entry = summary[*props.Stage]

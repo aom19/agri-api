@@ -192,13 +192,13 @@ INSERT INTO operation_templates (operation_type, name, description, unit)
 SELECT t.operation_type, t.name, t.description, t.unit
 FROM (
     VALUES
-        ('soil_preparation', 'Arat adanc standard', 'Arat cu tractor si plug reversibil pentru pregatirea solului', 'ha'),
-        ('soil_preparation', 'Pregatire pat germinativ', 'Lucrare cu grapa cu discuri si fertilizare de baza NPK', 'ha'),
+        ('plowing', 'Arat adanc standard', 'Arat cu tractor si plug reversibil pentru pregatirea solului', 'ha'),
+        ('seedbed_preparation', 'Pregatire pat germinativ', 'Lucrare cu grapa cu discuri si fertilizare de baza NPK', 'ha'),
         ('seeding', 'Semanat grau standard', 'Semanat grau cu doza medie pentru teren arabil', 'ha'),
         ('seeding', 'Semanat porumb standard', 'Semanat porumb in randuri cu densitate controlata', 'ha'),
         ('fertilization', 'Fertilizare faziala grau', 'Aplicare uree pe cultura de grau in vegetatie', 'ha'),
-        ('spraying', 'Erbicidare camp est', 'Aplicare erbicid cu pulverizator tractat sau autopropulsat', 'ha'),
-        ('spraying', 'Tratament fungicid rapita', 'Aplicare fungicid pentru boli foliare la rapita', 'ha'),
+        ('herbicide_application', 'Erbicidare camp est', 'Aplicare erbicid cu pulverizator tractat sau autopropulsat', 'ha'),
+        ('crop_treatment', 'Tratament fungicid rapita', 'Aplicare fungicid pentru boli foliare la rapita', 'ha'),
         ('harvesting', 'Recoltare grau', 'Recoltare cereale paioase cu combina si header', 'ha'),
         ('irrigation', 'Irigare pivot', 'Irigare prin sistem pivot cu norma operationala medie', 'ha')
 ) AS t(operation_type, name, description, unit)

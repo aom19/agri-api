@@ -134,6 +134,7 @@ func TestReportHandler_Endpoints(t *testing.T) {
 	for path, want := range map[string]int{
 		"/summary?from=ieri":                       http.StatusBadRequest,
 		"/operations?operation_type=x":             http.StatusBadRequest,
+		"/operations?operation_group=x":            http.StatusBadRequest,
 		"/fields?machine_id=x":                     http.StatusBadRequest,
 		"/fleet?operator_id=x":                     http.StatusBadRequest,
 		"/operators?from=2026-02-01&to=2026-01-01": http.StatusBadRequest,

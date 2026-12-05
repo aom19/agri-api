@@ -43,7 +43,7 @@ func TestOperationService_Templates(t *testing.T) {
 		"nume lipsă":             {&domain.OperationTemplate{Unit: "ha", OperationType: soil}, usecase.ErrTemplateNameRequired},
 		"unitate lipsă":          {&domain.OperationTemplate{Name: "x", OperationType: soil}, usecase.ErrTemplateUnitRequired},
 		"tip lipsă":              {&domain.OperationTemplate{Name: "x", Unit: "ha"}, usecase.ErrInvalidOperationType},
-		"tip în afara enum-ului": {&domain.OperationTemplate{Name: "x", Unit: "ha", OperationType: "plowing"}, usecase.ErrInvalidOperationType},
+		"tip în afara enum-ului": {&domain.OperationTemplate{Name: "x", Unit: "ha", OperationType: "mulching"}, usecase.ErrInvalidOperationType},
 	}
 	for name, c := range invalid {
 		if _, err := svc.CreateTemplate(c.in); !errors.Is(err, c.err) {

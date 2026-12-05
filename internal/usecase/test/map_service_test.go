@@ -47,7 +47,7 @@ func TestMapService_GetCrops(t *testing.T) {
 	if a.DaysSinceSeeding == nil || *a.DaysSinceSeeding != 40 {
 		t.Errorf("zile de la semănat: %v, vreau 40", a.DaysSinceSeeding)
 	}
-	if a.LastWorkLabel == nil || *a.LastWorkLabel != "Fertilizare" {
+	if a.LastWorkLabel == nil || *a.LastWorkLabel != "Fertilizat" {
 		t.Errorf("ultima lucrare: %v", a.LastWorkLabel)
 	}
 	if c.CropName != nil || c.Color != nil || res.FieldsWithoutCrop != 1 || res.FieldsWithoutCropAreaHa != 2 {
@@ -154,15 +154,19 @@ func TestDeriveFieldStage_NextPlannedWork(t *testing.T) {
 		stageOp(domain.FieldOperationStatusPlanned, domain.OperationTypeFertilization, -1),
 	}, mapNow)
 	if props.NextWorkType == nil || *props.NextWorkType != domain.OperationTypeFertilization ||
-		props.NextWorkLabel == nil || *props.NextWorkLabel != "Fertilizare" || !props.NextWorkDate.Equal(mapAt(-1)) {
+		props.NextWorkLabel == nil || *props.NextWorkLabel != "Fertilizat" || !props.NextWorkDate.Equal(mapAt(-1)) {
 		t.Errorf("următoarea lucrare: %v %v %v", props.NextWorkType, props.NextWorkLabel, props.NextWorkDate)
 	}
 }
 
 func TestStageColor(t *testing.T) {
 	seen := map[string]domain.OperationType{}
+	unknown := usecase.StageColor("necunoscut")
 	for _, stage := range domain.OperationTypes {
 		color := usecase.StageColor(stage)
+		if color == unknown {
+			t.Errorf("lucrarea %s nu are culoare proprie", stage)
+		}
 		if other, ok := seen[color]; ok {
 			t.Errorf("%s și %s au aceeași culoare %s", stage, other, color)
 		}
@@ -192,7 +196,7 @@ func TestMapService_GetWorks(t *testing.T) {
 	if res.Type != "FeatureCollection" || len(res.Features) != 4 || res.Features[0].Type != "Feature" {
 		t.Fatalf("FeatureCollection invalid: %+v", res)
 	}
-	// legenda: toate cele 6 etape, în ordinea lucrărilor, și cele fără terenuri
+	// legenda: toate lucrările, în ordinea lucrărilor, și cele fără terenuri
 	if len(res.Summary) != len(domain.OperationTypes) {
 		t.Fatalf("legenda trebuie să aibă toate etapele: %+v", res.Summary)
 	}
@@ -204,7 +208,7 @@ func TestMapService_GetWorks(t *testing.T) {
 		counts[row.Stage] = row
 	}
 	harvest := counts[domain.OperationTypeHarvesting]
-	if harvest.FieldsCount != 2 || harvest.InProgressCount != 1 || harvest.TotalAreaHa != 15 || harvest.Label != "Recoltare" {
+	if harvest.FieldsCount != 2 || harvest.InProgressCount != 1 || harvest.TotalAreaHa != 15 || harvest.Label != "Recoltat" {
 		t.Errorf("recoltare: %+v", harvest)
 	}
 	if counts[domain.OperationTypeSeeding].FieldsCount != 1 || counts[domain.OperationTypeSpraying].FieldsCount != 0 {

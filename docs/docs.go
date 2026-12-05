@@ -1588,6 +1588,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Grupa lucrării (de ex. harvesting = recoltat, cosit, greblat, balotat)",
+                        "name": "operation_group",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Mașină",
                         "name": "machine_id",
@@ -3608,8 +3614,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "description": "Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)",
                         "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru grupă de lucrări (soil_preparation, seeding, fertilization, crop_protection, maintenance, harvesting, transport)",
+                        "name": "operation_group",
                         "in": "query"
                     },
                     {
@@ -3692,8 +3704,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "description": "Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)",
                         "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru grupă de lucrări (soil_preparation, seeding, fertilization, crop_protection, maintenance, harvesting, transport)",
+                        "name": "operation_group",
                         "in": "query"
                     },
                     {
@@ -3866,8 +3884,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "description": "Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)",
                         "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru grupă de lucrări (soil_preparation, seeding, fertilization, crop_protection, maintenance, harvesting, transport)",
+                        "name": "operation_group",
                         "in": "query"
                     },
                     {
@@ -3950,8 +3974,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "description": "Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)",
                         "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru grupă de lucrări (soil_preparation, seeding, fertilization, crop_protection, maintenance, harvesting, transport)",
+                        "name": "operation_group",
                         "in": "query"
                     },
                     {
@@ -4034,8 +4064,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "description": "Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)",
                         "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru grupă de lucrări (soil_preparation, seeding, fertilization, crop_protection, maintenance, harvesting, transport)",
+                        "name": "operation_group",
                         "in": "query"
                     },
                     {
@@ -4118,8 +4154,14 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Filtru tip operațiune (soil_preparation, seeding, fertilization, spraying, harvesting, irrigation)",
+                        "description": "Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)",
                         "name": "operation_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Filtru grupă de lucrări (soil_preparation, seeding, fertilization, crop_protection, maintenance, harvesting, transport)",
+                        "name": "operation_group",
                         "in": "query"
                     },
                     {
@@ -5952,6 +5994,27 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.OperationGroup": {
+            "type": "string",
+            "enum": [
+                "soil_preparation",
+                "seeding",
+                "fertilization",
+                "crop_protection",
+                "maintenance",
+                "harvesting",
+                "transport"
+            ],
+            "x-enum-varnames": [
+                "OperationGroupSoilPreparation",
+                "OperationGroupSeeding",
+                "OperationGroupFertilization",
+                "OperationGroupCropProtection",
+                "OperationGroupMaintenance",
+                "OperationGroupHarvesting",
+                "OperationGroupTransport"
+            ]
+        },
         "domain.OperationTemplate": {
             "type": "object",
             "properties": {
@@ -6005,20 +6068,48 @@ const docTemplate = `{
         "domain.OperationType": {
             "type": "string",
             "enum": [
+                "plowing",
+                "disking",
+                "subsoiling",
+                "seedbed_preparation",
+                "residue_chopping",
                 "soil_preparation",
                 "seeding",
                 "fertilization",
+                "herbicide_application",
+                "crop_treatment",
                 "spraying",
+                "hoeing",
+                "irrigation",
                 "harvesting",
-                "irrigation"
+                "mowing",
+                "raking",
+                "baling",
+                "harvest_transport",
+                "bale_transport",
+                "supply_transport"
             ],
             "x-enum-varnames": [
+                "OperationTypePlowing",
+                "OperationTypeDisking",
+                "OperationTypeSubsoiling",
+                "OperationTypeSeedbedPreparation",
+                "OperationTypeResidueChopping",
                 "OperationTypeSoilPreparation",
                 "OperationTypeSeeding",
                 "OperationTypeFertilization",
+                "OperationTypeHerbicideApplication",
+                "OperationTypeCropTreatment",
                 "OperationTypeSpraying",
+                "OperationTypeHoeing",
+                "OperationTypeIrrigation",
                 "OperationTypeHarvesting",
-                "OperationTypeIrrigation"
+                "OperationTypeMowing",
+                "OperationTypeRaking",
+                "OperationTypeBaling",
+                "OperationTypeHarvestTransport",
+                "OperationTypeBaleTransport",
+                "OperationTypeSupplyTransport"
             ]
         },
         "domain.Operator": {
@@ -6663,6 +6754,12 @@ const docTemplate = `{
                 },
                 "estimated_cost": {
                     "type": "number"
+                },
+                "operation_group": {
+                    "$ref": "#/definitions/domain.OperationGroup"
+                },
+                "operation_group_name": {
+                    "type": "string"
                 },
                 "operation_type": {
                     "$ref": "#/definitions/domain.OperationType"

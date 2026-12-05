@@ -31,11 +31,11 @@ func TestFieldOperations_TypeComesFromTemplate(t *testing.T) {
 
 	ops := postgres.NewFieldOperationRepo(db)
 	got, err := ops.GetByID(withTemplate)
-	if err != nil || got.OperationType != "spraying" || got.OperationTypeName != "Stropire" {
+	if err != nil || got.OperationType != "spraying" || got.OperationTypeName != "Altă stropire" {
 		t.Fatalf("tipul din template: %v, %+v", err, got)
 	}
 	overdue, err := ops.GetOverdueInProgress(now)
-	if err != nil || len(overdue) != 1 || overdue[0].OperationTypeName != "Stropire" {
+	if err != nil || len(overdue) != 1 || overdue[0].OperationTypeName != "Altă stropire" {
 		t.Errorf("notificarea de depășire folosește tipul din template: %v, %+v", err, overdue)
 	}
 	sprayed, err := ops.GetAll(repository.FieldOperationFilter{OperationType: "spraying"})

@@ -693,6 +693,24 @@ definitions:
       type:
         type: string
     type: object
+  domain.OperationGroup:
+    enum:
+    - soil_preparation
+    - seeding
+    - fertilization
+    - crop_protection
+    - maintenance
+    - harvesting
+    - transport
+    type: string
+    x-enum-varnames:
+    - OperationGroupSoilPreparation
+    - OperationGroupSeeding
+    - OperationGroupFertilization
+    - OperationGroupCropProtection
+    - OperationGroupMaintenance
+    - OperationGroupHarvesting
+    - OperationGroupTransport
   domain.OperationTemplate:
     properties:
       created_at:
@@ -728,20 +746,48 @@ definitions:
     type: object
   domain.OperationType:
     enum:
+    - plowing
+    - disking
+    - subsoiling
+    - seedbed_preparation
+    - residue_chopping
     - soil_preparation
     - seeding
     - fertilization
+    - herbicide_application
+    - crop_treatment
     - spraying
-    - harvesting
+    - hoeing
     - irrigation
+    - harvesting
+    - mowing
+    - raking
+    - baling
+    - harvest_transport
+    - bale_transport
+    - supply_transport
     type: string
     x-enum-varnames:
+    - OperationTypePlowing
+    - OperationTypeDisking
+    - OperationTypeSubsoiling
+    - OperationTypeSeedbedPreparation
+    - OperationTypeResidueChopping
     - OperationTypeSoilPreparation
     - OperationTypeSeeding
     - OperationTypeFertilization
+    - OperationTypeHerbicideApplication
+    - OperationTypeCropTreatment
     - OperationTypeSpraying
-    - OperationTypeHarvesting
+    - OperationTypeHoeing
     - OperationTypeIrrigation
+    - OperationTypeHarvesting
+    - OperationTypeMowing
+    - OperationTypeRaking
+    - OperationTypeBaling
+    - OperationTypeHarvestTransport
+    - OperationTypeBaleTransport
+    - OperationTypeSupplyTransport
   domain.Operator:
     properties:
       email:
@@ -1166,6 +1212,10 @@ definitions:
         type: integer
       estimated_cost:
         type: number
+      operation_group:
+        $ref: '#/definitions/domain.OperationGroup'
+      operation_group_name:
+        type: string
       operation_type:
         $ref: '#/definitions/domain.OperationType'
       operation_type_name:
@@ -3061,6 +3111,11 @@ paths:
         in: query
         name: operation_type
         type: string
+      - description: Grupa lucrării (de ex. harvesting = recoltat, cosit, greblat,
+          balotat)
+        in: query
+        name: operation_group
+        type: string
       - description: Mașină
         in: query
         name: machine_id
@@ -4334,10 +4389,14 @@ paths:
         in: query
         name: field_id
         type: string
-      - description: Filtru tip operațiune (soil_preparation, seeding, fertilization,
-          spraying, harvesting, irrigation)
+      - description: Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)
         in: query
         name: operation_type
+        type: string
+      - description: Filtru grupă de lucrări (soil_preparation, seeding, fertilization,
+          crop_protection, maintenance, harvesting, transport)
+        in: query
+        name: operation_group
         type: string
       - description: Filtru mașină
         in: query
@@ -4388,10 +4447,14 @@ paths:
         in: query
         name: field_id
         type: string
-      - description: Filtru tip operațiune (soil_preparation, seeding, fertilization,
-          spraying, harvesting, irrigation)
+      - description: Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)
         in: query
         name: operation_type
+        type: string
+      - description: Filtru grupă de lucrări (soil_preparation, seeding, fertilization,
+          crop_protection, maintenance, harvesting, transport)
+        in: query
+        name: operation_group
         type: string
       - description: Filtru mașină
         in: query
@@ -4500,10 +4563,14 @@ paths:
         in: query
         name: field_id
         type: string
-      - description: Filtru tip operațiune (soil_preparation, seeding, fertilization,
-          spraying, harvesting, irrigation)
+      - description: Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)
         in: query
         name: operation_type
+        type: string
+      - description: Filtru grupă de lucrări (soil_preparation, seeding, fertilization,
+          crop_protection, maintenance, harvesting, transport)
+        in: query
+        name: operation_group
         type: string
       - description: Filtru mașină
         in: query
@@ -4554,10 +4621,14 @@ paths:
         in: query
         name: field_id
         type: string
-      - description: Filtru tip operațiune (soil_preparation, seeding, fertilization,
-          spraying, harvesting, irrigation)
+      - description: Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)
         in: query
         name: operation_type
+        type: string
+      - description: Filtru grupă de lucrări (soil_preparation, seeding, fertilization,
+          crop_protection, maintenance, harvesting, transport)
+        in: query
+        name: operation_group
         type: string
       - description: Filtru mașină
         in: query
@@ -4608,10 +4679,14 @@ paths:
         in: query
         name: field_id
         type: string
-      - description: Filtru tip operațiune (soil_preparation, seeding, fertilization,
-          spraying, harvesting, irrigation)
+      - description: Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)
         in: query
         name: operation_type
+        type: string
+      - description: Filtru grupă de lucrări (soil_preparation, seeding, fertilization,
+          crop_protection, maintenance, harvesting, transport)
+        in: query
+        name: operation_group
         type: string
       - description: Filtru mașină
         in: query
@@ -4662,10 +4737,14 @@ paths:
         in: query
         name: field_id
         type: string
-      - description: Filtru tip operațiune (soil_preparation, seeding, fertilization,
-          spraying, harvesting, irrigation)
+      - description: Filtru lucrare (de ex. plowing, seeding, baling; lista în domain.OperationTypes)
         in: query
         name: operation_type
+        type: string
+      - description: Filtru grupă de lucrări (soil_preparation, seeding, fertilization,
+          crop_protection, maintenance, harvesting, transport)
+        in: query
+        name: operation_group
         type: string
       - description: Filtru mașină
         in: query

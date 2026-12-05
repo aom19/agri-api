@@ -128,7 +128,7 @@ func TestBuildAiAnalysisData(t *testing.T) {
 	if seed := consumptionOf(t, nord, domain.AiCategorySeed); seed.PotentialSavings != 0 {
 		t.Errorf("sămânța în normă nu are economie: %+v", seed)
 	}
-	if len(nord.Works) != 2 || nord.Works[0].WorkType != "Pregătire sol" || len(nord.Machines) != 1 || len(nord.Implements) != 1 {
+	if len(nord.Works) != 2 || nord.Works[0].WorkType != "Altă lucrare a solului" || len(nord.Machines) != 1 || len(nord.Implements) != 1 {
 		t.Errorf("Nord, lucrări și utilaje: %+v / %+v / %+v", nord.Works, nord.Machines, nord.Implements)
 	}
 

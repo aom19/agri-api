@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"agri-api/internal/domain"
@@ -85,6 +86,9 @@ func operationsWhere(filter domain.ReportFilter, start int) (string, []interface
 		fmt.Fprintf(&sb, " AND %s = $%d", fieldOperationTypeExpr, idx)
 		args = append(args, filter.OperationType)
 		idx++
+	}
+	if filter.OperationGroup != "" {
+		fmt.Fprintf(&sb, " AND %s IN (%s)", fieldOperationTypeExpr, operationTypesSQLList(filter.OperationGroup.Types()))
 	}
 	if filter.MachineID > 0 {
 		fmt.Fprintf(&sb, " AND fo.machine_id = $%d", idx)
@@ -248,9 +252,36 @@ func (repo *ReportRepo) GetOperationsByType(filter domain.ReportFilter) ([]domai
 		if err := rows.Scan(&stat.OperationType, &stat.OperationTypeName, &stat.Total, &stat.Completed, &stat.AreaHa, &stat.EstimatedCost); err != nil {
 			return nil, err
 		}
+		stat.OperationGroup = stat.OperationType.Group()
+		stat.OperationGroupName = stat.OperationGroup.Label()
 		stats = append(stats, stat)
 	}
-	return stats, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sortByOperationGroup(stats)
+	return stats, nil
+}
+
+// operationTypesSQLList scrie codurile date ca listă SQL ('a', 'b'). Codurile vin din lista fixă
+// din domain, nu din cerere; o grupă fără lucrări dă o listă care nu potrivește nimic.
+func operationTypesSQLList(types []domain.OperationType) string {
+	if len(types) == 0 {
+		return "NULL"
+	}
+	quoted := make([]string, len(types))
+	for i, t := range types {
+		quoted[i] = "'" + strings.ReplaceAll(string(t), "'", "''") + "'"
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// sortByOperationGroup ordonează rândurile pe grupe, în ordinea lucrărilor dintr-un sezon; în
+// grupă, rămâne ordinea din interogare (cele mai multe operațiuni întâi).
+func sortByOperationGroup(stats []domain.ReportOperationTypeStat) {
+	sort.SliceStable(stats, func(i, j int) bool {
+		return stats[i].OperationGroup.Order() < stats[j].OperationGroup.Order()
+	})
 }
 
 func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) ([]domain.ReportOperationRow, error) {
@@ -710,7 +741,7 @@ func nullStringPtr(value sql.NullString) *string {
 func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain.ReportResourceConsumption, error) {
 	args := []interface{}{filter.From, filter.To}
 	entityClause := ""
-	if filter.FieldID != "" || filter.OperationType != "" || filter.MachineID > 0 || filter.OperatorID > 0 {
+	if filter.FieldID != "" || filter.OperationType != "" || filter.OperationGroup != "" || filter.MachineID > 0 || filter.OperatorID > 0 {
 		where, whereArgs := operationsWhere(filter, 3)
 		args = append(args, whereArgs...)
 		entityClause = fmt.Sprintf(" AND sm.field_operation_id IN (SELECT fo.id FROM field_operations fo WHERE %s)", where)

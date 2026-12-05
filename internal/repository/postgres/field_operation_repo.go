@@ -181,6 +181,14 @@ func fieldOperationWhere(filter repository.FieldOperationFilter, withStatus bool
 	if filter.OperationType != "" {
 		add(" AND "+fieldOperationTypeExpr+" = $%d", filter.OperationType)
 	}
+	if filter.OperationGroup != "" {
+		types := domain.OperationGroup(filter.OperationGroup).Types()
+		codes := make([]string, len(types))
+		for i, t := range types {
+			codes[i] = string(t)
+		}
+		add(" AND "+fieldOperationTypeExpr+" = ANY($%d)", pq.Array(codes))
+	}
 	if filter.MachineID != "" {
 		add(" AND fo.machine_id = $%d", filter.MachineID)
 	}
