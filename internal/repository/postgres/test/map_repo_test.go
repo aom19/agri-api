@@ -146,8 +146,8 @@ func TestMapRepo_StageOperationsAndFieldWorks(t *testing.T) {
 	// consumul fertilizării: îngrășământ și motorină (l), cu cost
 	fertilizer := insertStock(t, db, "Azotat", 1000, 0, 2)
 	if _, err := db.Exec(`
-		INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, quantity_delta, resulting_quantity, unit_cost, total_cost)
-		VALUES ($1, $2, 'out', -50, 950, 2, 100), ($3, $2, 'out', -20, 980, 7, 140)`,
+		INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, reason, quantity_delta, resulting_quantity, unit_cost, total_cost)
+		VALUES ($1, $2, 'out', 'consumption', -50, 950, 2, 100), ($3, $2, 'out', 'consumption', -20, 980, 7, 140)`,
 		fertilizer, fertilization, insertStock(t, db, "Motorină", 1000, 0, 7)); err != nil {
 		t.Fatal(err)
 	}

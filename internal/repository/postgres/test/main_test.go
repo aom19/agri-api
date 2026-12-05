@@ -172,8 +172,8 @@ func insertStock(t *testing.T, db *sql.DB, name string, quantity, minimum, price
 	// cantitatea inițială intră ca mișcare, ca istoricul să explice stocul (vezi assertMovementsExplainStocks)
 	if quantity != 0 {
 		if _, err := db.Exec(`
-			INSERT INTO stock_movements (resource_id, movement_type, quantity_delta, resulting_quantity, notes)
-			VALUES ($1, 'adjustment', $2, $2, 'Stoc inițial')`, resourceID, quantity); err != nil {
+			INSERT INTO stock_movements (resource_id, movement_type, reason, quantity_delta, resulting_quantity, notes)
+			VALUES ($1, 'adjustment', 'inventory', $2, $2, 'Stoc inițial')`, resourceID, quantity); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -279,8 +279,8 @@ func insertFieldOperation(t *testing.T, db *sql.DB, op fieldOperation) int64 {
 			WITH updated AS (
 				UPDATE resources SET quantity = quantity - $2 WHERE id = $1 RETURNING quantity
 			)
-			INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, quantity_delta, resulting_quantity)
-			SELECT $1, $3, 'out', -$2::numeric, quantity FROM updated`,
+			INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, reason, quantity_delta, resulting_quantity)
+			SELECT $1, $3, 'out', 'consumption', -$2::numeric, quantity FROM updated`,
 			resourceID, *op.FuelUsedL, id); err != nil {
 			t.Fatal(err)
 		}

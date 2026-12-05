@@ -41,8 +41,8 @@ func TestAiAnalysisRepo_SeasonRows(t *testing.T) {
 			VALUES ($1, $2, $3, CASE WHEN $3::bigint IS NULL THEN 'soil_preparation' END, $4, $5, '2026-04-01', 10, 10, $6)
 			RETURNING id`, north, fieldCrop, templateID, tractor, status, deletedAt)
 		if _, err := db.Exec(`
-			INSERT INTO stock_movements (resource_id, field_operation_id, field_crop_id, movement_type, quantity_delta, resulting_quantity, total_cost)
-			VALUES ($1, $2, $3, 'out', $4, 0, $5)`, fuel, id, fieldCrop, -liters, cost); err != nil {
+			INSERT INTO stock_movements (resource_id, field_operation_id, field_crop_id, movement_type, reason, quantity_delta, resulting_quantity, total_cost)
+			VALUES ($1, $2, $3, 'out', 'consumption', $4, 0, $5)`, fuel, id, fieldCrop, -liters, cost); err != nil {
 			t.Fatal(err)
 		}
 		return id

@@ -194,11 +194,11 @@ func TestFieldCrop_SecondaryProductLinkedToCrop(t *testing.T) {
 	}
 	strawResource := insertStock(t, db, "Paie grâu baloți", 0, 0, 180)
 	movements := usecase.NewStockMovementService(db, postgres.NewStockMovementRepo(db))
-	if _, err := movements.Create(domain.StockMovementInput{ResourceID: strawResource, MovementType: domain.StockMovementIn, Quantity: 18, FieldCropID: &fieldCropID, Notes: "balotat 18.07"}); err != nil {
+	if _, err := movements.Create(domain.StockMovementInput{ResourceID: strawResource, Reason: domain.ReasonHarvest, Quantity: 18, FieldCropID: &fieldCropID, Notes: "balotat 18.07"}); err != nil {
 		t.Fatal(err)
 	}
 	missing := int64(999999)
-	if _, err := movements.Create(domain.StockMovementInput{ResourceID: strawResource, MovementType: domain.StockMovementIn, Quantity: 1, FieldCropID: &missing}); !errors.Is(err, usecase.ErrInvalidStockMovement) {
+	if _, err := movements.Create(domain.StockMovementInput{ResourceID: strawResource, Reason: domain.ReasonHarvest, Quantity: 1, FieldCropID: &missing}); !errors.Is(err, usecase.ErrInvalidStockMovement) {
 		t.Errorf("cultura inexistentă trebuie să dea 400, nu %v", err)
 	}
 

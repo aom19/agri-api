@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lib/pq"
 	"strings"
+	"time"
+
+	"github.com/lib/pq"
 
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
@@ -38,34 +40,60 @@ func (repo *StockMovementRepo) LockStock(tx *sql.Tx, resourceID int64) (*reposit
 
 func (repo *StockMovementRepo) ApplyMovement(tx *sql.Tx, movement *domain.StockMovement) error {
 	if _, err := tx.Exec(`
-		UPDATE resources SET quantity = $1, updated_at = NOW() WHERE id = $2`,
-		movement.ResultingQuantity, movement.ResourceID,
+		UPDATE resources
+		SET quantity = $1, price_per_unit = COALESCE($2, price_per_unit), updated_at = NOW()
+		WHERE id = $3`,
+		movement.ResultingQuantity, movement.ResultingAveragePrice, movement.ResourceID,
 	); err != nil {
 		return err
 	}
 
+	var operationDate time.Time
 	err := tx.QueryRow(`
 		INSERT INTO stock_movements (
-			resource_id, field_operation_id, movement_type,
-			quantity_delta, resulting_quantity, unit_cost, total_cost, notes, actor_id, field_crop_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-		RETURNING id, created_at`,
+			resource_id, field_operation_id, movement_type, reason, operation_date,
+			quantity_delta, resulting_quantity, unit_cost, total_cost, resulting_average_price,
+			counterparty, document_number, document_unit_price, document_total,
+			notes, actor_id, field_crop_id, reversal_of_id
+		) VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, '')::date, CURRENT_DATE), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		RETURNING id, operation_date, created_at`,
 		movement.ResourceID,
 		movement.FieldOperationID,
 		movement.MovementType,
+		movement.Reason,
+		movement.OperationDate,
 		movement.QuantityDelta,
 		movement.ResultingQuantity,
 		movement.UnitCost,
 		movement.TotalCost,
+		movement.ResultingAveragePrice,
+		movement.Counterparty,
+		movement.DocumentNumber,
+		movement.DocumentUnitPrice,
+		movement.DocumentTotal,
 		movement.Notes,
 		movement.ActorID,
 		movement.FieldCropID,
-	).Scan(&movement.ID, &movement.CreatedAt)
+		movement.ReversalOfID,
+	).Scan(&movement.ID, &operationDate, &movement.CreatedAt)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Code == "23503" {
 		return repository.ErrForeignKeyViolation
 	}
+	if err == nil {
+		movement.OperationDate = operationDate.Format("2006-01-02")
+	}
 	return err
+}
+
+func (repo *StockMovementRepo) LockMovement(tx *sql.Tx, movementID int64) (*domain.StockMovement, error) {
+	items, err := scanStockMovements(tx.Query(stockMovementSelect+`
+		WHERE sm.id = $1
+		FOR UPDATE OF sm`, movementID))
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	return &items[0], nil
 }
 
 func (repo *StockMovementRepo) List(filter domain.StockMovementFilter) ([]domain.StockMovement, error) {
@@ -76,6 +104,38 @@ func (repo *StockMovementRepo) List(filter domain.StockMovementFilter) ([]domain
 	items, _, err := repo.ListPage(filter, &domain.PageRequest{Page: 1, PageSize: limit})
 	return items, err
 }
+
+// stockMovementSelect citește mișcarea cu numele resursei, eticheta lucrării sau a culturii,
+// autorul și anularea ei, dacă există.
+var stockMovementSelect = `
+		SELECT
+			sm.id, sm.resource_id, r.name, r.category, r.unit,
+			sm.field_operation_id,
+			CASE
+				WHEN fo.id IS NOT NULL THEN CONCAT_WS(' - ', ` + fieldOperationTypeNameExpr + `, f.name)
+				-- recolta pe resursa culturii; orice altă intrare legată de cultură e un produs secundar
+				WHEN hc.id IS NOT NULL AND hcr.harvest_resource_id = sm.resource_id THEN CONCAT_WS(' - ', 'Recoltă ' || hcr.name, hf.name)
+				WHEN hc.id IS NOT NULL THEN CONCAT_WS(' - ', hcr.name, hf.name)
+				ELSE NULL
+			END,
+			sm.field_crop_id,
+			sm.movement_type, sm.reason, sm.operation_date,
+			sm.quantity_delta, sm.resulting_quantity, sm.unit_cost, sm.total_cost, sm.resulting_average_price,
+			sm.counterparty, sm.document_number, sm.document_unit_price, sm.document_total,
+			sm.reversal_of_id, (SELECT rev.id FROM stock_movements rev WHERE rev.reversal_of_id = sm.id),
+			sm.notes, sm.actor_id,
+			-- numele din profil sau, fără profil completat, e-mailul contului
+			COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', up.first_name, up.last_name)), ''), au.email),
+			sm.created_at
+		FROM stock_movements sm
+		JOIN resources r ON r.id = sm.resource_id
+		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id
+		LEFT JOIN fields f ON f.id = fo.field_id
+		LEFT JOIN users au ON au.id = sm.actor_id
+		LEFT JOIN user_profiles up ON up.user_id = sm.actor_id
+		LEFT JOIN field_crops hc ON hc.id = sm.field_crop_id
+		LEFT JOIN crops hcr ON hcr.id = hc.crop_id
+		LEFT JOIN fields hf ON hf.id = hc.field_id`
 
 // ListPage întoarce mișcările filtrate, cele mai noi primele; cu page, doar pagina cerută și totalul.
 func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error) {
@@ -92,67 +152,73 @@ func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page 
 	if filter.FieldOperationID > 0 {
 		add("sm.field_operation_id = $%d", filter.FieldOperationID)
 	}
+	if len(filter.Reasons) > 0 {
+		reasons := make([]string, len(filter.Reasons))
+		for i, reason := range filter.Reasons {
+			reasons[i] = string(reason)
+		}
+		add("sm.reason = ANY($%d)", pq.Array(reasons))
+	}
 	if filter.From != nil {
-		add("sm.created_at >= $%d", *filter.From)
+		add("sm.operation_date >= $%d::date", filter.From.Format("2006-01-02"))
 	}
 	if filter.To != nil {
-		add("sm.created_at < $%d", *filter.To)
+		add("sm.operation_date < $%d::date", filter.To.Format("2006-01-02"))
 	}
-	query := `
-		SELECT
-			sm.id, sm.resource_id, r.name, r.category, r.unit,
-			sm.field_operation_id,
-			CASE
-				WHEN fo.id IS NOT NULL THEN CONCAT_WS(' - ', ` + fieldOperationTypeNameExpr + `, f.name)
-				-- recolta pe resursa culturii; orice altă intrare legată de cultură e un produs secundar
-				WHEN hc.id IS NOT NULL AND hcr.harvest_resource_id = sm.resource_id THEN CONCAT_WS(' - ', 'Recoltă ' || hcr.name, hf.name)
-				WHEN hc.id IS NOT NULL THEN CONCAT_WS(' - ', hcr.name, hf.name)
-				ELSE NULL
-			END,
-			sm.field_crop_id,
-			sm.movement_type, sm.quantity_delta, sm.resulting_quantity, sm.unit_cost, sm.total_cost,
-			sm.notes, sm.actor_id,
-			-- numele din profil sau, fără profil completat, e-mailul contului
-			COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', up.first_name, up.last_name)), ''), au.email),
-			sm.created_at
-		FROM stock_movements sm
-		JOIN resources r ON r.id = sm.resource_id
-		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id
-		LEFT JOIN fields f ON f.id = fo.field_id
-		LEFT JOIN users au ON au.id = sm.actor_id
-		LEFT JOIN user_profiles up ON up.user_id = sm.actor_id
-		LEFT JOIN field_crops hc ON hc.id = sm.field_crop_id
-		LEFT JOIN crops hcr ON hcr.id = hc.crop_id
-		LEFT JOIN fields hf ON hf.id = hc.field_id
+	query := stockMovementSelect + `
 		WHERE ` + where.String()
-	return listPage(repo.db, query, args, "sm.created_at DESC, sm.id DESC", page, func(rows *sql.Rows) (domain.StockMovement, error) {
-		var (
-			item      domain.StockMovement
-			opLabel   sql.NullString
-			unitCost  sql.NullFloat64
-			totalCost sql.NullFloat64
-			actorName sql.NullString
-		)
-		if err := rows.Scan(
-			&item.ID, &item.ResourceID, &item.ResourceName, &item.Category, &item.Unit,
-			&item.FieldOperationID, &opLabel, &item.FieldCropID,
-			&item.MovementType, &item.QuantityDelta, &item.ResultingQuantity, &unitCost, &totalCost,
-			&item.Notes, &item.ActorID, &actorName, &item.CreatedAt,
-		); err != nil {
-			return item, err
+	return listPage(repo.db, query, args, "sm.created_at DESC, sm.id DESC", page, scanStockMovement)
+}
+
+func scanStockMovements(rows *sql.Rows, err error) ([]domain.StockMovement, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.StockMovement{}
+	for rows.Next() {
+		item, err := scanStockMovement(rows)
+		if err != nil {
+			return nil, err
 		}
-		item.FieldOperationLabel = nullStringPtr(opLabel)
-		item.ActorName = nullStringPtr(actorName)
-		if unitCost.Valid {
-			value := unitCost.Float64
-			item.UnitCost = &value
-		}
-		if totalCost.Valid {
-			value := totalCost.Float64
-			item.TotalCost = &value
-		}
-		return item, nil
-	})
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func scanStockMovement(rows *sql.Rows) (domain.StockMovement, error) {
+	var (
+		item          domain.StockMovement
+		opLabel       sql.NullString
+		operationDate time.Time
+		unitCost      sql.NullFloat64
+		totalCost     sql.NullFloat64
+		average       sql.NullFloat64
+		documentPrice sql.NullFloat64
+		documentTotal sql.NullFloat64
+		actorName     sql.NullString
+	)
+	if err := rows.Scan(
+		&item.ID, &item.ResourceID, &item.ResourceName, &item.Category, &item.Unit,
+		&item.FieldOperationID, &opLabel, &item.FieldCropID,
+		&item.MovementType, &item.Reason, &operationDate,
+		&item.QuantityDelta, &item.ResultingQuantity, &unitCost, &totalCost, &average,
+		&item.Counterparty, &item.DocumentNumber, &documentPrice, &documentTotal,
+		&item.ReversalOfID, &item.ReversedByID,
+		&item.Notes, &item.ActorID, &actorName, &item.CreatedAt,
+	); err != nil {
+		return item, err
+	}
+	item.ReasonLabel = item.Reason.Label()
+	item.OperationDate = operationDate.Format("2006-01-02")
+	item.FieldOperationLabel = nullStringPtr(opLabel)
+	item.ActorName = nullStringPtr(actorName)
+	item.UnitCost = nullFloatPtr(unitCost)
+	item.TotalCost = nullFloatPtr(totalCost)
+	item.ResultingAveragePrice = nullFloatPtr(average)
+	item.DocumentUnitPrice = nullFloatPtr(documentPrice)
+	item.DocumentTotal = nullFloatPtr(documentTotal)
+	return item, nil
 }
 
 func (repo *StockMovementRepo) ListFuelStocks() ([]domain.FuelStock, error) {

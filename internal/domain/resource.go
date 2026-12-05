@@ -95,14 +95,15 @@ type CategoryCounts struct {
 // Resource — resursa agricolă, cu stocul ei. Quantity se modifică doar prin mișcări de stoc,
 // astfel încât suma mișcărilor unei resurse să fie egală cu stocul ei curent.
 type Resource struct {
-	ID              int64            `json:"id"`
-	Name            string           `json:"name"`
-	Category        ResourceCategory `json:"category"`
-	Unit            string           `json:"unit"`
-	PricePerUnit    float64          `json:"price_per_unit"`
-	Quantity        float64          `json:"quantity"`
-	MinimumQuantity float64          `json:"minimum_quantity"`
-	Notes           string           `json:"notes,omitempty"`
-	CreatedAt       time.Time        `json:"created_at"`
-	UpdatedAt       time.Time        `json:"updated_at"`
+	ID       int64            `json:"id"`
+	Name     string           `json:"name"`
+	Category ResourceCategory `json:"category"`
+	Unit     string           `json:"unit"`
+	// PricePerUnit e prețul mediu ponderat, calculat din achiziții (T50); nu se editează.
+	PricePerUnit    float64   `json:"price_per_unit"`
+	Quantity        float64   `json:"quantity"`
+	MinimumQuantity float64   `json:"minimum_quantity"`
+	Notes           string    `json:"notes,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }

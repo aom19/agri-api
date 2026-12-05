@@ -147,7 +147,7 @@ ON CONFLICT (user_id) DO UPDATE SET
 
 DROP TABLE seed_operators;
 
--- Seed: resurse (consumabile), cu categoria, unitatea, stocul și pragul minim
+-- Seed: resurse (consumabile), cu categoria, unitatea, stocul, prețul mediu de pornire și pragul minim
 INSERT INTO resources (name, category, unit, price_per_unit, quantity, minimum_quantity, notes)
 VALUES
     ('Motorina flota utilaje', 'fuel', 'L', 28.95, 12450.0000, 3000.0000, 'Rezervor principal pentru tractoare si combine'),
@@ -164,10 +164,11 @@ ON CONFLICT DO NOTHING;
 
 -- Seed: cantitatea inițială a fiecărei resurse, ca mișcare (stocul se modifică doar prin mișcări)
 INSERT INTO stock_movements (
-    resource_id, movement_type, quantity_delta, resulting_quantity, unit_cost, total_cost, notes, created_at
+    resource_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity,
+    unit_cost, total_cost, resulting_average_price, notes, created_at
 )
-SELECT r.id, 'adjustment', r.quantity, r.quantity, r.price_per_unit,
-       r.quantity * r.price_per_unit, 'Stoc inițial', NOW() - INTERVAL '60 days'
+SELECT r.id, 'adjustment', 'inventory', (NOW() - INTERVAL '60 days')::date, r.quantity, r.quantity,
+       r.price_per_unit, r.quantity * r.price_per_unit, r.price_per_unit, 'Stoc inițial', NOW() - INTERVAL '60 days'
 FROM resources r
 WHERE r.quantity <> 0;
 

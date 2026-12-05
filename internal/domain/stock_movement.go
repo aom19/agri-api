@@ -2,6 +2,7 @@ package domain
 
 import "time"
 
+// StockMovementType este direcția mișcării: intrare, ieșire sau fixarea nivelului (inventar).
 type StockMovementType string
 
 const (
@@ -10,49 +11,128 @@ const (
 	StockMovementAdjustment StockMovementType = "adjustment"
 )
 
-// StockMovement este o intrare din istoricul stocului: recepție, consum (eventual legat
-// de o operațiune pe teren) sau ajustare de inventar.
-type StockMovement struct {
-	ID                  int64             `json:"id"`
-	ResourceID          int64             `json:"resource_id"`
-	ResourceName        string            `json:"resource_name"`
-	Category            string            `json:"category"`
-	Unit                string            `json:"unit"`
-	FieldOperationID    *int64            `json:"field_operation_id,omitempty"`
-	FieldOperationLabel *string           `json:"field_operation_label,omitempty"`
-	FieldCropID         *int64            `json:"field_crop_id,omitempty"`
-	MovementType        StockMovementType `json:"movement_type"`
-	QuantityDelta       float64           `json:"quantity_delta"`
-	ResultingQuantity   float64           `json:"resulting_quantity"`
-	UnitCost            *float64          `json:"unit_cost,omitempty"`
-	TotalCost           *float64          `json:"total_cost,omitempty"`
-	Notes               string            `json:"notes"`
-	ActorID             *int64            `json:"actor_id,omitempty"`
-	ActorName           *string           `json:"actor_name,omitempty"`
-	CreatedAt           time.Time         `json:"created_at"`
+// StockMovementReason spune de ce s-a mișcat stocul. Direcția decurge din motiv, cu excepția
+// anulărilor (o achiziție anulată e o ieșire) și a corecțiilor de recoltă.
+type StockMovementReason string
+
+const (
+	ReasonPurchase    StockMovementReason = "purchase"
+	ReasonSale        StockMovementReason = "sale"
+	ReasonConsumption StockMovementReason = "consumption"
+	// ReasonReturn (retur de la lucrare, T63) și ReasonRefuel (alimentare, T62) sunt rezervate:
+	// baza le acceptă, dar nu se înregistrează încă din API.
+	ReasonReturn    StockMovementReason = "return"
+	ReasonRefuel    StockMovementReason = "refuel"
+	ReasonHarvest   StockMovementReason = "harvest"
+	ReasonInventory StockMovementReason = "inventory"
+)
+
+var stockMovementReasonLabels = map[StockMovementReason]string{
+	ReasonPurchase:    "Achiziție",
+	ReasonSale:        "Vânzare",
+	ReasonConsumption: "Consum",
+	ReasonReturn:      "Retur de la lucrare",
+	ReasonRefuel:      "Alimentare",
+	ReasonHarvest:     "Recoltă",
+	ReasonInventory:   "Inventar",
 }
 
-// StockMovementInput este cererea de înregistrare a unei mișcări.
-// Pentru `in`/`out`, Quantity este cantitatea mutată (pozitivă); pentru `adjustment`,
-// Quantity este noul nivel al stocului.
+// StockMovementReasons sunt toate motivele, în ordinea din interfață.
+var StockMovementReasons = []StockMovementReason{
+	ReasonPurchase, ReasonSale, ReasonConsumption, ReasonReturn, ReasonRefuel, ReasonHarvest, ReasonInventory,
+}
+
+func (r StockMovementReason) IsValid() bool {
+	_, ok := stockMovementReasonLabels[r]
+	return ok
+}
+
+func (r StockMovementReason) Label() string {
+	if label, ok := stockMovementReasonLabels[r]; ok {
+		return label
+	}
+	return string(r)
+}
+
+// Direction este direcția obișnuită a motivului (fără anulări).
+func (r StockMovementReason) Direction() StockMovementType {
+	switch r {
+	case ReasonPurchase, ReasonReturn, ReasonHarvest:
+		return StockMovementIn
+	case ReasonInventory:
+		return StockMovementAdjustment
+	default:
+		return StockMovementOut
+	}
+}
+
+// HasDocumentPrice: achiziția și vânzarea își păstrează prețul din document.
+func (r StockMovementReason) HasDocumentPrice() bool {
+	return r == ReasonPurchase || r == ReasonSale
+}
+
+// StockMovement este o intrare din istoricul stocului. UnitCost / TotalCost sunt costul mișcării
+// în stoc (la achiziție prețul de cumpărare, la ieșiri prețul mediu din acel moment);
+// DocumentUnitPrice / DocumentTotal sunt prețul din document (cumpărare sau vânzare).
+type StockMovement struct {
+	ID                  int64               `json:"id"`
+	ResourceID          int64               `json:"resource_id"`
+	ResourceName        string              `json:"resource_name"`
+	Category            string              `json:"category"`
+	Unit                string              `json:"unit"`
+	FieldOperationID    *int64              `json:"field_operation_id,omitempty"`
+	FieldOperationLabel *string             `json:"field_operation_label,omitempty"`
+	FieldCropID         *int64              `json:"field_crop_id,omitempty"`
+	MovementType        StockMovementType   `json:"movement_type"`
+	Reason              StockMovementReason `json:"reason"`
+	ReasonLabel         string              `json:"reason_label"`
+	OperationDate       string              `json:"operation_date"`
+	QuantityDelta       float64             `json:"quantity_delta"`
+	ResultingQuantity   float64             `json:"resulting_quantity"`
+	UnitCost            *float64            `json:"unit_cost,omitempty"`
+	TotalCost           *float64            `json:"total_cost,omitempty"`
+	// ResultingAveragePrice e prețul mediu după mișcare; lipsește la mișcările de dinainte de T50.
+	ResultingAveragePrice *float64 `json:"resulting_average_price,omitempty"`
+	Counterparty          string   `json:"counterparty"`
+	DocumentNumber        string   `json:"document_number"`
+	DocumentUnitPrice     *float64 `json:"document_unit_price,omitempty"`
+	DocumentTotal         *float64 `json:"document_total,omitempty"`
+	// ReversalOfID: mișcarea pe care o anulează; ReversedByID: anularea ei, dacă există.
+	ReversalOfID *int64    `json:"reversal_of_id,omitempty"`
+	ReversedByID *int64    `json:"reversed_by_id,omitempty"`
+	Notes        string    `json:"notes"`
+	ActorID      *int64    `json:"actor_id,omitempty"`
+	ActorName    *string   `json:"actor_name,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// StockMovementInput este cererea de înregistrare a unei mișcări manuale.
+// Quantity e cantitatea mutată (pozitivă); la inventar, noul nivel al stocului.
 type StockMovementInput struct {
 	ResourceID       int64
+	Reason           StockMovementReason
 	FieldOperationID *int64
-	// FieldCropID leagă o intrare manuală (ex. paie) de cultura pe teren care a produs-o.
-	FieldCropID  *int64
-	MovementType StockMovementType
-	Quantity     float64
-	UnitCost     *float64
-	Notes        string
-	ActorID      *int64
+	// FieldCropID leagă o intrare manuală de recoltă (ex. paie) de cultura pe teren care a produs-o.
+	FieldCropID *int64
+	Quantity    float64
+	// UnitPrice e prețul din document: obligatoriu la achiziție și vânzare.
+	UnitPrice *float64
+	// OperationDate e data din document (YYYY-MM-DD); fără ea, ziua de azi.
+	OperationDate  string
+	Counterparty   string
+	DocumentNumber string
+	Notes          string
+	ActorID        *int64
 }
 
 type StockMovementFilter struct {
 	ResourceID       int64
 	FieldOperationID int64
-	From             *time.Time
-	To               *time.Time
-	Limit            int
+	Reasons          []StockMovementReason
+	// From / To filtrează după data operațiunii (To exclusiv).
+	From  *time.Time
+	To    *time.Time
+	Limit int
 }
 
 // FieldOperationResourceUsage este consumul efectiv al unei resurse la finalizarea unei operațiuni.

@@ -254,7 +254,7 @@ func (m *resourceRepoMock) GetByID(id int64) (*domain.Resource, error) {
 	}
 	return nil, nil
 }
-func (m *resourceRepoMock) Create(_ *sql.Tx, x *domain.Resource) error {
+func (m *resourceRepoMock) Create(x *domain.Resource) error {
 	if m.create != nil {
 		return m.create(x)
 	}
@@ -836,6 +836,7 @@ func (m *permissionRepoMock) HasPermission(roleID int64, name string) (bool, err
 
 type stockMovementRepoMock struct {
 	lockStock      func(*sql.Tx, int64) (*repository.StockLock, error)
+	lockMovement   func(*sql.Tx, int64) (*domain.StockMovement, error)
 	applyMovement  func(*sql.Tx, *domain.StockMovement) error
 	list           func(domain.StockMovementFilter) ([]domain.StockMovement, error)
 	listFuelStocks func() ([]domain.FuelStock, error)
@@ -844,6 +845,12 @@ type stockMovementRepoMock struct {
 func (m *stockMovementRepoMock) LockStock(tx *sql.Tx, id int64) (*repository.StockLock, error) {
 	if m.lockStock != nil {
 		return m.lockStock(tx, id)
+	}
+	return nil, nil
+}
+func (m *stockMovementRepoMock) LockMovement(tx *sql.Tx, id int64) (*domain.StockMovement, error) {
+	if m.lockMovement != nil {
+		return m.lockMovement(tx, id)
 	}
 	return nil, nil
 }

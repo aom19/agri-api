@@ -122,7 +122,7 @@ func (service *FieldOperationCompletionService) complete(
 			return fmt.Errorf("%w: resursa #%d nu este combustibil", ErrFieldOperationNotCompletable, usage.ResourceID)
 		}
 		operationID := existing.ID
-		movement, err := buildMovement(lock, domain.StockMovementOut, usage.Quantity, nil, &operationID, notes, actorID)
+		movement, err := buildMovement(lock, systemMovement(domain.ReasonConsumption, domain.StockMovementOut, usage.Quantity, &operationID, notes, actorID))
 		if err != nil {
 			return fmt.Errorf("resursa #%d: %w", usage.ResourceID, err)
 		}

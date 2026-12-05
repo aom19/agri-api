@@ -450,11 +450,13 @@ func (service *CropService) RecordHarvest(fieldCropID int64, actorID *int64) (*H
 	if delta < 0 {
 		notes = fmt.Sprintf("Corecție recoltă %s - %s (%s)", crop.Name, item.FieldName, item.SeasonName)
 	}
-	movement, err := buildMovement(lock, movementType, quantity, nil, nil, notes, actorID)
+	// recolta intră (sau, la corecție, iese) la prețul mediu și nu îl schimbă
+	spec := systemMovement(domain.ReasonHarvest, movementType, quantity, nil, notes, actorID)
+	spec.FieldCropID = &item.ID
+	movement, err := buildMovement(lock, spec)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrHarvestNotRecordable, err)
 	}
-	movement.FieldCropID = &item.ID
 	if err := service.movements.ApplyMovement(tx, movement); err != nil {
 		return nil, err
 	}

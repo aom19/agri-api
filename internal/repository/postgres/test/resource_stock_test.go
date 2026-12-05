@@ -16,40 +16,43 @@ import (
 )
 
 func newResourceService(db *sql.DB) *usecase.ResourceService {
-	return usecase.NewResourceService(db, postgres.NewResourceRepo(db), postgres.NewStockMovementRepo(db))
+	return usecase.NewResourceService(postgres.NewResourceRepo(db))
 }
 
-// T12: resursa se creează cu stocul ei într-un singur pas. Cantitatea inițială intră în istoric,
-// iar editarea schimbă doar minimul.
+// T50: resursa se creează fără stoc și fără preț; stocul vine din mișcări, iar editarea nu
+// schimbă nici cantitatea, nici prețul mediu.
 func TestStocks_QuantityChangesOnlyThroughMovements(t *testing.T) {
 	db := requireDB(t)
 	svc := newResourceService(db)
 
-	resource, err := svc.CreateResource(&domain.Resource{Name: "NPK", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 2.5, Quantity: 40.1234, MinimumQuantity: 5}, nil)
+	resource, err := svc.CreateResource(&domain.Resource{Name: "NPK", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 2.5, Quantity: 40.1234, MinimumQuantity: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resource.Quantity != 40.1234 || resource.MinimumQuantity != 5 {
-		t.Fatalf("resursa creată: %+v", resource)
+	if resource.Quantity != 0 || resource.PricePerUnit != 0 || resource.MinimumQuantity != 5 {
+		t.Fatalf("resursa nouă pornește fără stoc și fără preț: %+v", resource)
 	}
-	empty, err := svc.CreateResource(&domain.Resource{Name: "Uree", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 2}, nil)
+	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resource.ID, Reason: domain.ReasonPurchase, Quantity: 40.1234, UnitPrice: ptr(2.5)}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := svc.CreateResource(&domain.Resource{Name: "Uree", Category: domain.ResourceCategoryFertilizer, Unit: "kg"})
 	if err != nil || empty.Quantity != 0 {
-		t.Fatalf("resursă fără stoc inițial: %v, %+v", err, empty)
+		t.Fatalf("resursă fără stoc: %v, %+v", err, empty)
 	}
-	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resource.ID, MovementType: domain.StockMovementOut, Quantity: 0.33335}); err != nil {
+	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resource.ID, Reason: domain.ReasonConsumption, Quantity: 0.33335}); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := svc.UpdateResource(resource.ID, &domain.Resource{Name: "NPK 16-16-16", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 3, Quantity: 999, MinimumQuantity: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Name != "NPK 16-16-16" || updated.MinimumQuantity != 8 || updated.Quantity != stockQuantity(t, db, resource.ID) || updated.Quantity == 999 {
-		t.Errorf("UpdateResource trebuie să lase cantitatea neschimbată: %+v", updated)
+	if updated.Name != "NPK 16-16-16" || updated.MinimumQuantity != 8 || updated.Quantity != stockQuantity(t, db, resource.ID) || updated.Quantity == 999 || updated.PricePerUnit != 2.5 {
+		t.Errorf("UpdateResource trebuie să lase cantitatea și prețul mediu neschimbate: %+v", updated)
 	}
 
 	var movements int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_movements WHERE resource_id = $1`, empty.ID).Scan(&movements); err != nil || movements != 0 {
-		t.Errorf("resursa fără stoc inițial nu are mișcări: %d, %v", movements, err)
+		t.Errorf("resursa fără stoc nu are mișcări: %d, %v", movements, err)
 	}
 	assertMovementsExplainStocks(t, db)
 }
@@ -74,7 +77,10 @@ func TestStocks_ResourceWithHistoryIsNotDeleted(t *testing.T) {
 
 // ─── Migrații pe schema de dinainte de T12 ───────────────────────────────────
 
-const mergeStocksMigration = "000052_merge_stocks_into_resources"
+const (
+	mergeStocksMigration    = "000052_merge_stocks_into_resources"
+	movementReasonMigration = "000067_stock_movement_reason"
+)
 
 func runMigrationFile(t *testing.T, db *sql.DB, name string) {
 	t.Helper()
@@ -87,16 +93,19 @@ func runMigrationFile(t *testing.T, db *sql.DB, name string) {
 	}
 }
 
-// schemaBeforeT12 dă înapoi migrația 052, deci stocul stă din nou în tabelul stocks. Întoarce
-// funcția care o reaplică; dacă testul se oprește înainte, migrația se reaplică la final.
+// schemaBeforeT12 dă înapoi migrația 052 (și, înaintea ei, 067, care adaugă motivul pe mișcări),
+// deci stocul stă din nou în tabelul stocks. Întoarce funcția care le reaplică; dacă testul se
+// oprește înainte, migrațiile se reaplică la final.
 func schemaBeforeT12(t *testing.T, db *sql.DB) (migrateUp func()) {
 	t.Helper()
+	runMigrationFile(t, db, movementReasonMigration+".down.sql")
 	runMigrationFile(t, db, mergeStocksMigration+".down.sql")
 	applied := false
 	migrateUp = func() {
 		t.Helper()
 		applied = true
 		runMigrationFile(t, db, mergeStocksMigration+".up.sql")
+		runMigrationFile(t, db, movementReasonMigration+".up.sql")
 	}
 	t.Cleanup(func() {
 		if !applied {

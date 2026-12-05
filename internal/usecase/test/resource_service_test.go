@@ -1,19 +1,15 @@
 package usecase_test
 
 import (
-	"database/sql"
 	"errors"
 	"testing"
 
 	"agri-api/internal/domain"
-	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
-
-	"github.com/DATA-DOG/go-sqlmock"
 )
 
-func newResourceService(t *testing.T) (*usecase.ResourceService, *resourceRepoMock, sqlmock.Sqlmock) {
-	db, mock := newSQLMock(t)
+func newResourceService(t *testing.T) (*usecase.ResourceService, *resourceRepoMock) {
+	t.Helper()
 	resources := &resourceRepoMock{
 		getByID: func(id int64) (*domain.Resource, error) {
 			if id == 1 {
@@ -23,11 +19,11 @@ func newResourceService(t *testing.T) (*usecase.ResourceService, *resourceRepoMo
 		},
 		create: func(r *domain.Resource) error { r.ID = 1; return nil },
 	}
-	return usecase.NewResourceService(db, resources, &stockMovementRepoMock{}), resources, mock
+	return usecase.NewResourceService(resources), resources
 }
 
 func TestResourceService_Resources(t *testing.T) {
-	svc, resources, mock := newResourceService(t)
+	svc, resources := newResourceService(t)
 
 	if _, err := svc.GetResourceByID(0); err == nil {
 		t.Error("id invalid trebuie să dea eroare")
@@ -47,11 +43,10 @@ func TestResourceService_Resources(t *testing.T) {
 		"categorie greșită":        {Name: "x", Category: "gaz", Unit: "L"},
 		"unitate lipsă":            {Name: "x", Category: "fuel"},
 		"unitate din afara listei": {Name: "x", Category: "fuel", Unit: "galoane"},
-		"preț negativ":             {Name: "x", Category: "fuel", Unit: "L", PricePerUnit: -1},
 		"minim <0":                 {Name: "x", Category: "fuel", Unit: "L", MinimumQuantity: -1},
 	}
 	for name, in := range invalid {
-		if _, err := svc.CreateResource(in, nil); err == nil {
+		if _, err := svc.CreateResource(in); err == nil {
 			t.Errorf("create %s: mă așteptam la eroare", name)
 		}
 		if _, err := svc.UpdateResource(1, in); err == nil {
@@ -59,12 +54,7 @@ func TestResourceService_Resources(t *testing.T) {
 		}
 	}
 
-	if _, err := svc.CreateResource(&domain.Resource{Name: "x", Category: domain.ResourceCategoryFertilizer, Unit: "kg", Quantity: -1}, nil); err == nil {
-		t.Error("cantitatea inițială negativă trebuie să dea eroare")
-	}
-	mock.ExpectBegin()
-	mock.ExpectCommit()
-	created, err := svc.CreateResource(&domain.Resource{Name: "Diesel", Category: domain.ResourceCategoryFuel, Unit: "L", PricePerUnit: 7}, nil)
+	created, err := svc.CreateResource(&domain.Resource{Name: "Diesel", Category: domain.ResourceCategoryFuel, Unit: "L"})
 	if err != nil || created.ID != 1 {
 		t.Fatalf("CreateResource: %v, %+v", err, created)
 	}
@@ -96,69 +86,33 @@ func TestResourceService_Resources(t *testing.T) {
 	if err := svc.DeleteResource(1); err == nil {
 		t.Error("eroarea de citire trebuie propagată la ștergere")
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Error(err)
-	}
 }
 
-// T12: resursa se creează cu stocul ei. Cantitatea inițială devine o ajustare de inventar, în
-// aceeași tranzacție cu resursa; fără cantitate nu se generează nicio mișcare.
-func TestResourceService_CreateWithInitialStock(t *testing.T) {
-	db, mock := newSQLMock(t)
-	stored := map[int64]*domain.Resource{}
+// T50: resursa se creează fără stoc și fără preț. Cantitatea și prețul trimise pe resursă se
+// ignoră: stocul vine din achiziții, iar prețul mediu se calculează din ele.
+func TestResourceService_CreateWithoutStockOrPrice(t *testing.T) {
+	var saved *domain.Resource
 	resources := &resourceRepoMock{
-		create: func(r *domain.Resource) error {
-			r.ID = int64(len(stored) + 1)
-			saved := *r
-			stored[r.ID] = &saved
-			return nil
-		},
-		getByID: func(id int64) (*domain.Resource, error) { return stored[id], nil },
+		create:  func(r *domain.Resource) error { r.ID = 4; copied := *r; saved = &copied; return nil },
+		getByID: func(int64) (*domain.Resource, error) { return saved, nil },
+		update:  func(_ int64, r *domain.Resource) error { copied := *r; saved = &copied; return nil },
 	}
-	var applied *domain.StockMovement
-	movements := &stockMovementRepoMock{
-		lockStock: func(_ *sql.Tx, id int64) (*repository.StockLock, error) {
-			return &repository.StockLock{ResourceID: id, Quantity: stored[id].Quantity, PriceUnit: 3}, nil
-		},
-		applyMovement: func(_ *sql.Tx, mv *domain.StockMovement) error {
-			applied = mv
-			stored[mv.ResourceID].Quantity = mv.ResultingQuantity
-			return nil
-		},
-	}
-	svc := usecase.NewResourceService(db, resources, movements)
+	svc := usecase.NewResourceService(resources)
 
-	mock.ExpectBegin()
-	mock.ExpectCommit()
-	actor := int64(7)
-	created, err := svc.CreateResource(&domain.Resource{Name: "Uree", Category: domain.ResourceCategoryFertilizer, Unit: "kg", Quantity: 5, MinimumQuantity: 1}, &actor)
+	created, err := svc.CreateResource(&domain.Resource{Name: "Uree", Category: domain.ResourceCategoryFertilizer, Unit: "kg", Quantity: 5, PricePerUnit: 9, MinimumQuantity: 1})
 	if err != nil {
 		t.Fatalf("CreateResource: %v", err)
 	}
-	if applied == nil || applied.MovementType != domain.StockMovementAdjustment || applied.QuantityDelta != 5 ||
-		applied.ResultingQuantity != 5 || applied.Notes != "Stoc inițial" || *applied.ActorID != 7 {
-		t.Fatalf("mișcarea de stoc inițial: %+v", applied)
-	}
-	if created.Quantity != 5 || created.MinimumQuantity != 1 {
-		t.Errorf("resursa creată trebuie să aibă cantitatea din mișcare: %+v", created)
+	if created.Quantity != 0 || created.PricePerUnit != 0 || created.MinimumQuantity != 1 {
+		t.Errorf("resursa nouă pornește fără stoc și fără preț: %+v", created)
 	}
 
-	applied = nil
-	mock.ExpectBegin()
-	mock.ExpectCommit()
-	if _, err := svc.CreateResource(&domain.Resource{Name: "NPK", Category: domain.ResourceCategoryFertilizer, Unit: "kg"}, nil); err != nil || applied != nil {
-		t.Errorf("resursă fără stoc inițial: %v, mișcare %+v", err, applied)
+	saved.Quantity, saved.PricePerUnit = 40, 7.5
+	updated, err := svc.UpdateResource(4, &domain.Resource{Name: "Uree 46%", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 99})
+	if err != nil {
+		t.Fatalf("UpdateResource: %v", err)
 	}
-
-	// o mișcare eșuată anulează și crearea resursei
-	boom := errors.New("db down")
-	movements.applyMovement = func(*sql.Tx, *domain.StockMovement) error { return boom }
-	mock.ExpectBegin()
-	mock.ExpectRollback()
-	if _, err := svc.CreateResource(&domain.Resource{Name: "Motorină", Category: domain.ResourceCategoryFuel, Unit: "L", Quantity: 10}, nil); !errors.Is(err, boom) {
-		t.Errorf("eroarea la mișcare trebuie propagată: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Error(err)
+	if updated.Name != "Uree 46%" || updated.PricePerUnit != 7.5 || updated.Quantity != 40 {
+		t.Errorf("editarea nu schimbă prețul mediu și stocul: %+v", updated)
 	}
 }

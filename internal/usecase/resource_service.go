@@ -3,7 +3,6 @@ package usecase
 import (
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,24 +12,15 @@ var (
 	ErrResourceNotFound = errors.New("resource not found")
 )
 
-// ResourceService gestionează resursele și stocul lor. Cantitatea se modifică doar prin mișcări,
-// astfel încât suma mișcărilor unei resurse să fie egală cu stocul ei curent.
+// ResourceService gestionează resursele. Cantitatea și prețul mediu nu se editează aici: se
+// modifică doar prin mișcări de stoc (achiziții, consumuri, inventar), astfel încât suma
+// mișcărilor unei resurse să fie egală cu stocul ei curent.
 type ResourceService struct {
-	db           *sql.DB
 	resourceRepo repository.ResourceRepository
-	movements    repository.StockMovementRepository
 }
 
-func NewResourceService(
-	db *sql.DB,
-	resourceRepo repository.ResourceRepository,
-	movements repository.StockMovementRepository,
-) *ResourceService {
-	return &ResourceService{
-		db:           db,
-		resourceRepo: resourceRepo,
-		movements:    movements,
-	}
+func NewResourceService(resourceRepo repository.ResourceRepository) *ResourceService {
+	return &ResourceService{resourceRepo: resourceRepo}
 }
 
 func (s *ResourceService) GetResources() ([]domain.Resource, error) {
@@ -58,53 +48,22 @@ func (s *ResourceService) GetResourceByID(id int64) (*domain.Resource, error) {
 	return s.resourceRepo.GetByID(id)
 }
 
-// CreateResource creează resursa cu stocul ei. Cantitatea inițială, dacă există, se înregistrează
-// ca ajustare de inventar, în aceeași tranzacție.
-func (s *ResourceService) CreateResource(input *domain.Resource, actorID *int64) (*domain.Resource, error) {
+// CreateResource creează resursa fără stoc: cantitatea și prețul mediu vin din prima achiziție
+// (sau dintr-un inventar).
+func (s *ResourceService) CreateResource(input *domain.Resource) (*domain.Resource, error) {
 	if err := s.validateResourceInput(input); err != nil {
 		return nil, err
 	}
-	if input.Quantity < 0 {
-		return nil, errors.New("quantity must be greater than or equal to 0")
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	res := &domain.Resource{
 		Name:            input.Name,
 		Category:        input.Category,
 		Unit:            input.Unit,
-		PricePerUnit:    input.PricePerUnit,
 		MinimumQuantity: input.MinimumQuantity,
 		Notes:           input.Notes,
 	}
-	if err := s.resourceRepo.Create(tx, res); err != nil {
+	if err := s.resourceRepo.Create(res); err != nil {
 		return nil, err
 	}
-	if input.Quantity > 0 {
-		lock, err := s.movements.LockStock(tx, res.ID)
-		if err != nil {
-			return nil, err
-		}
-		if lock == nil {
-			return nil, ErrResourceNotFound
-		}
-		movement, err := buildMovement(lock, domain.StockMovementAdjustment, input.Quantity, nil, nil, "Stoc inițial", actorID)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.movements.ApplyMovement(tx, movement); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
 	return s.resourceRepo.GetByID(res.ID)
 }
 
@@ -129,7 +88,6 @@ func (s *ResourceService) UpdateResource(id int64, input *domain.Resource) (*dom
 	existing.Name = input.Name
 	existing.Category = input.Category
 	existing.Unit = input.Unit
-	existing.PricePerUnit = input.PricePerUnit
 	existing.MinimumQuantity = input.MinimumQuantity
 	existing.Notes = input.Notes
 
@@ -169,9 +127,6 @@ func (s *ResourceService) validateResourceInput(input *domain.Resource) error {
 	}
 	if !domain.IsValidResourceUnit(input.Unit) {
 		return fmt.Errorf("unit must be one of %s", strings.Join(domain.ResourceUnits, ", "))
-	}
-	if input.PricePerUnit < 0 {
-		return errors.New("price_per_unit must be greater than or equal to 0")
 	}
 	if input.MinimumQuantity < 0 {
 		return errors.New("minimum_quantity must be greater than or equal to 0")

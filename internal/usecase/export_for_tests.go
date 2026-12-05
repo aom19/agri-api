@@ -19,6 +19,8 @@ const (
 
 var (
 	BuildMovement                  = buildMovement
+	SystemMovement                 = systemMovement
+	WeightedAverage                = weightedAverage
 	MapCropRepoError               = mapCropRepoError
 	Percentage                     = percentage
 	MinPositive                    = minPositive
@@ -37,6 +39,11 @@ var (
 	FloatPtr                       = floatPtr
 	Round1                         = round1
 )
+
+// MovementSpec e specificația unei mișcări de stoc, pentru testele lui BuildMovement.
+type MovementSpec = movementSpec
+
+func (service *StockMovementService) SetNow(now func() time.Time) { service.now = now }
 
 func (service *AuthService) ClientOrigin() string { return service.clientOrigin }
 

@@ -73,7 +73,7 @@ func main() {
 	// 2.2 Creează repository-urile pentru resurse și serviciul aferent
 	resourceRepo := postgres.NewResourceRepo(sqlDB)
 	stockMovementRepo := postgres.NewStockMovementRepo(sqlDB)
-	resourceService := usecase.NewResourceService(sqlDB, resourceRepo, stockMovementRepo)
+	resourceService := usecase.NewResourceService(resourceRepo)
 
 	// 2.3 Creează repository-ul pentru terenuri și serviciul aferent
 	fieldRepo := postgres.NewFieldRepo(sqlDB)
