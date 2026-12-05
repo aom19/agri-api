@@ -1486,6 +1486,8 @@ definitions:
     type: object
   domain.Resource:
     properties:
+      category:
+        $ref: '#/definitions/domain.ResourceCategory'
       created_at:
         type: string
       id:
@@ -1500,10 +1502,8 @@ definitions:
         type: number
       quantity:
         type: number
-      resource_type:
-        $ref: '#/definitions/domain.ResourceType'
-      resource_type_id:
-        type: integer
+      unit:
+        type: string
       updated_at:
         type: string
     type: object
@@ -1525,21 +1525,6 @@ definitions:
     - ResourceCategoryWater
     - ResourceCategoryHarvest
     - ResourceCategoryOther
-  domain.ResourceType:
-    properties:
-      category:
-        $ref: '#/definitions/domain.ResourceCategory'
-      created_at:
-        type: string
-      default_unit:
-        type: string
-      id:
-        type: integer
-      name:
-        type: string
-      updated_at:
-        type: string
-    type: object
   domain.Season:
     properties:
       created_at:
@@ -4868,11 +4853,12 @@ paths:
   /resources:
     get:
       parameters:
-      - description: Categoria tipului de resursă (fuel, seed, harvest…)
+      - description: Categoria resursei (fuel, fertilizer, pesticide, seed, water,
+          harvest, other)
         in: query
         name: category
         type: string
-      - description: Text căutat în nume, tip, categorie sau unitate
+      - description: Text căutat în nume, categorie sau unitate
         in: query
         name: q
         type: string

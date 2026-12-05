@@ -4357,13 +4357,13 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Categoria tipului de resursă (fuel, seed, harvest…)",
+                        "description": "Categoria resursei (fuel, fertilizer, pesticide, seed, water, harvest, other)",
                         "name": "category",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Text căutat în nume, tip, categorie sau unitate",
+                        "description": "Text căutat în nume, categorie sau unitate",
                         "name": "q",
                         "in": "query"
                     },
@@ -7171,6 +7171,9 @@ const docTemplate = `{
         "domain.Resource": {
             "type": "object",
             "properties": {
+                "category": {
+                    "$ref": "#/definitions/domain.ResourceCategory"
+                },
                 "created_at": {
                     "type": "string"
                 },
@@ -7192,11 +7195,8 @@ const docTemplate = `{
                 "quantity": {
                     "type": "number"
                 },
-                "resource_type": {
-                    "$ref": "#/definitions/domain.ResourceType"
-                },
-                "resource_type_id": {
-                    "type": "integer"
+                "unit": {
+                    "type": "string"
                 },
                 "updated_at": {
                     "type": "string"
@@ -7223,29 +7223,6 @@ const docTemplate = `{
                 "ResourceCategoryHarvest",
                 "ResourceCategoryOther"
             ]
-        },
-        "domain.ResourceType": {
-            "type": "object",
-            "properties": {
-                "category": {
-                    "$ref": "#/definitions/domain.ResourceCategory"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "default_unit": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                }
-            }
         },
         "domain.Season": {
             "type": "object",

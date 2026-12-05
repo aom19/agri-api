@@ -5,14 +5,6 @@ import (
 	"database/sql"
 )
 
-type ResourceTypeRepository interface {
-	GetAll() ([]domain.ResourceType, error)
-	GetByID(id int64) (*domain.ResourceType, error)
-	Create(rt *domain.ResourceType) error
-	Update(id int64, rt *domain.ResourceType) error
-	Delete(id int64) error
-}
-
 type ResourceRepository interface {
 	GetAll() ([]domain.Resource, error)
 	// List aplică filtrul în SQL; CountByCategory numără toate resursele pe categorie.

@@ -22,7 +22,7 @@ const (
 	TagOperators       = "operators"
 	TagImplements      = "implements"
 	TagFields          = "fields"
-	TagResources       = "resources"  // resources + resource_types
+	TagResources       = "resources"  // resources (cu categoria și unitatea lor)
 	TagStocks          = "stocks"     // stocul resurselor + stock_movements
 	TagOperations      = "operations" // operation_templates
 	TagFieldOperations = "field_operations"

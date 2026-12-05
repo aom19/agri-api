@@ -45,13 +45,15 @@ func TestSetupRoutes(t *testing.T) {
 	// rute șterse: assignments (alocările sunt operațiunile pe teren active), checklistul de start
 	// (T10), compatibilitățile mașină ↔ echipament (T11, regula stă doar pe template) și stocurile
 	// separate de resurse (T12, stocul e pe resursă și se schimbă prin /stock-movements) și
-	// abonamentele la rapoartele pe e-mail (T17, sumarul se trimite doar la cerere)
+	// abonamentele la rapoartele pe e-mail (T17, sumarul se trimite doar la cerere) și tipurile
+	// de resurse (T49, categoria și unitatea sunt pe resursă)
 	for _, route := range routes {
 		if strings.HasPrefix(route.Path, "/api/assignments") ||
 			route.Path == "/api/field-operations/:id/checklist" ||
 			strings.HasPrefix(route.Path, "/api/implement-compatibilities") ||
 			strings.HasPrefix(route.Path, "/api/stocks") ||
-			strings.HasPrefix(route.Path, "/api/reports/subscription") {
+			strings.HasPrefix(route.Path, "/api/reports/subscription") ||
+			strings.HasPrefix(route.Path, "/api/resource-types") {
 			t.Errorf("ruta ștearsă %s %s e încă înregistrată", route.Method, route.Path)
 		}
 	}

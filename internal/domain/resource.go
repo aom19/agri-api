@@ -30,18 +30,50 @@ func (c ResourceCategory) IsValid() bool {
 	return ok
 }
 
-// ResourceType — tipul de resursă agricolă
-type ResourceType struct {
-	ID          int64            `json:"id"`
-	Name        string           `json:"name"`
-	Category    ResourceCategory `json:"category"`
-	DefaultUnit string           `json:"default_unit"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
+// ResourceCategories sunt categoriile în ordinea de afișare (T49: lista fixă, fără „tipuri”).
+var ResourceCategories = []ResourceCategory{
+	ResourceCategoryFuel,
+	ResourceCategoryFertilizer,
+	ResourceCategoryPesticide,
+	ResourceCategorySeed,
+	ResourceCategoryWater,
+	ResourceCategoryHarvest,
+	ResourceCategoryOther,
 }
 
-// ResourceFilter sunt criteriile de listare, aplicate în SQL: categoria tipului de resursă și un
-// text căutat în nume, tip și unitate. Folosit și de resurse, și de stocuri.
+var resourceCategoryLabels = map[ResourceCategory]string{
+	ResourceCategoryFuel:       "Combustibil",
+	ResourceCategoryFertilizer: "Fertilizant",
+	ResourceCategoryPesticide:  "Pesticid",
+	ResourceCategorySeed:       "Semințe",
+	ResourceCategoryWater:      "Apă",
+	ResourceCategoryHarvest:    "Recoltă",
+	ResourceCategoryOther:      "Altele",
+}
+
+// Label e numele categoriei în interfață; pentru un cod necunoscut, codul.
+func (c ResourceCategory) Label() string {
+	if label, ok := resourceCategoryLabels[c]; ok {
+		return label
+	}
+	return string(c)
+}
+
+// ResourceUnits sunt unitățile în care se ține stocul unei resurse; m3 se afișează m³.
+var ResourceUnits = []string{"L", "kg", "t", "m3", "buc"}
+
+// IsValidResourceUnit spune dacă unitatea e din lista fixă.
+func IsValidResourceUnit(unit string) bool {
+	for _, u := range ResourceUnits {
+		if u == unit {
+			return true
+		}
+	}
+	return false
+}
+
+// ResourceFilter sunt criteriile de listare, aplicate în SQL: categoria resursei și un text
+// căutat în nume, categorie și unitate. Folosit și de resurse, și de stocuri.
 type ResourceFilter struct {
 	Category string
 	Query    string
@@ -63,14 +95,14 @@ type CategoryCounts struct {
 // Resource — resursa agricolă, cu stocul ei. Quantity se modifică doar prin mișcări de stoc,
 // astfel încât suma mișcărilor unei resurse să fie egală cu stocul ei curent.
 type Resource struct {
-	ID              int64         `json:"id"`
-	Name            string        `json:"name"`
-	ResourceTypeID  int64         `json:"resource_type_id"`
-	ResourceType    *ResourceType `json:"resource_type,omitempty"`
-	PricePerUnit    float64       `json:"price_per_unit"`
-	Quantity        float64       `json:"quantity"`
-	MinimumQuantity float64       `json:"minimum_quantity"`
-	Notes           string        `json:"notes,omitempty"`
-	CreatedAt       time.Time     `json:"created_at"`
-	UpdatedAt       time.Time     `json:"updated_at"`
+	ID              int64            `json:"id"`
+	Name            string           `json:"name"`
+	Category        ResourceCategory `json:"category"`
+	Unit            string           `json:"unit"`
+	PricePerUnit    float64          `json:"price_per_unit"`
+	Quantity        float64          `json:"quantity"`
+	MinimumQuantity float64          `json:"minimum_quantity"`
+	Notes           string           `json:"notes,omitempty"`
+	CreatedAt       time.Time        `json:"created_at"`
+	UpdatedAt       time.Time        `json:"updated_at"`
 }

@@ -59,7 +59,7 @@ func TestStockMovements_UpdateStockAndHistory(t *testing.T) {
 	if latest.MovementType != domain.StockMovementAdjustment || latest.QuantityDelta != -2 || latest.ResultingQuantity != 118 {
 		t.Errorf("ultima mișcare: %+v", latest)
 	}
-	if latest.ResourceID != resourceID || latest.ResourceName != "Motorină flotă" || latest.Category != "fuel" || latest.Unit != "l" {
+	if latest.ResourceID != resourceID || latest.ResourceName != "Motorină flotă" || latest.Category != "fuel" || latest.Unit != "L" {
 		t.Errorf("datele resursei lipsesc din listă: %+v", latest)
 	}
 	if out := movements[1]; out.QuantityDelta != -30 || out.TotalCost == nil || *out.TotalCost != 225 {

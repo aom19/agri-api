@@ -27,8 +27,7 @@ const fuelUsedExpr = `(
 		SELECT SUM(-fsm.quantity_delta)
 		FROM stock_movements fsm
 		JOIN resources fr ON fr.id = fsm.resource_id
-		JOIN resource_types frt ON frt.id = fr.resource_type_id
-		WHERE fsm.field_operation_id = fo.id AND fsm.movement_type = 'out' AND frt.category = 'fuel'
+		WHERE fsm.field_operation_id = fo.id AND fsm.movement_type = 'out' AND fr.category = 'fuel'
 	)`
 
 // fieldOperationTypeExpr este tipul efectiv al unei operațiuni (alias `fo`): al template-ului
@@ -523,10 +522,9 @@ func (repo *FieldOperationRepo) GetTemplateOperationType(templateID int64) (doma
 
 func (repo *FieldOperationRepo) GetTemplateResources(templateID int64) ([]domain.TemplateResourceUsage, error) {
 	rows, err := repo.db.Query(`
-		SELECT tr.resource_id, r.name, rt.category, rt.default_unit, tr.quantity_per_unit, r.price_per_unit
+		SELECT tr.resource_id, r.name, r.category, r.unit, tr.quantity_per_unit, r.price_per_unit
 		FROM template_resources tr
 		JOIN resources r ON r.id = tr.resource_id
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		WHERE tr.template_id = $1
 		ORDER BY r.name`, templateID)
 	if err != nil {

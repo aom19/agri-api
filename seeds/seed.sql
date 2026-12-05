@@ -30,11 +30,6 @@ BEGIN
         DELETE FROM resources;
         PERFORM setval(pg_get_serial_sequence('resources', 'id'), 1, false);
     END IF;
-
-    IF to_regclass('public.resource_types') IS NOT NULL THEN
-        DELETE FROM resource_types;
-        PERFORM setval(pg_get_serial_sequence('resource_types', 'id'), 1, false);
-    END IF;
 END $$;
 
 -- Seed: mașini agricole (format nume: <TIP>-<BRAND>-<MODEL>-<NR>)
@@ -152,30 +147,19 @@ ON CONFLICT (user_id) DO UPDATE SET
 
 DROP TABLE seed_operators;
 
--- Seed: tipuri de resurse agricole
-INSERT INTO resource_types (name, category, default_unit) VALUES
-    ('Combustibil', 'fuel', 'L'),
-    ('Fertilizant', 'fertilizer', 'kg'),
-    ('Seminte', 'seed', 'kg'),
-    ('Pesticid', 'pesticide', 'L'),
-    ('Apa', 'water', 'm3'),
-    ('Alte resurse', 'other', 'buc'),
-    ('Recoltă', 'harvest', 't')
-ON CONFLICT DO NOTHING;
-
--- Seed: resurse (consumabile), cu stocul și pragul minim
-INSERT INTO resources (name, resource_type_id, price_per_unit, quantity, minimum_quantity, notes)
+-- Seed: resurse (consumabile), cu categoria, unitatea, stocul și pragul minim
+INSERT INTO resources (name, category, unit, price_per_unit, quantity, minimum_quantity, notes)
 VALUES
-    ('Motorina flota utilaje', 1, 28.95, 12450.0000, 3000.0000, 'Rezervor principal pentru tractoare si combine'),
-    ('Benzina pentru autoturisme', 1, 31.20, 1850.0000, 500.0000, 'Consum pentru vehicule usoare'),
-    ('Uree pentru fertilizare faziala', 2, 7.85, 9200.0000, 2500.0000, 'Aplicare primavara pe grau'),
-    ('NPK pentru pregatire teren', 2, 6.60, 7800.0000, 2000.0000, 'Fertilizare de baza inainte de semanat'),
-    ('Samanta grau lot A', 3, 4.75, 5600.0000, 1500.0000, 'Lot certificat C1'),
-    ('Samanta porumb lot B', 3, 690.00, 140.0000, 40.0000, 'Saci 80.000 boabe'),
-    ('Erbicid camp est', 4, 43.90, 620.0000, 180.0000, 'Tratament post-recoltare'),
-    ('Fungicid lot rapita', 4, 96.50, 240.0000, 80.0000, 'Control boli foliare'),
-    ('Apa sistem pivot 1', 5, 1.35, 48000.0000, 10000.0000, 'Cost operational mediu'),
-    ('Material absorbant atelier', 6, 18.00, 85.0000, 20.0000, 'Consumabil mentenanta')
+    ('Motorina flota utilaje', 'fuel', 'L', 28.95, 12450.0000, 3000.0000, 'Rezervor principal pentru tractoare si combine'),
+    ('Benzina pentru autoturisme', 'fuel', 'L', 31.20, 1850.0000, 500.0000, 'Consum pentru vehicule usoare'),
+    ('Uree pentru fertilizare faziala', 'fertilizer', 'kg', 7.85, 9200.0000, 2500.0000, 'Aplicare primavara pe grau'),
+    ('NPK pentru pregatire teren', 'fertilizer', 'kg', 6.60, 7800.0000, 2000.0000, 'Fertilizare de baza inainte de semanat'),
+    ('Samanta grau lot A', 'seed', 'kg', 4.75, 5600.0000, 1500.0000, 'Lot certificat C1'),
+    ('Samanta porumb lot B', 'seed', 'kg', 690.00, 140.0000, 40.0000, 'Saci 80.000 boabe'),
+    ('Erbicid camp est', 'pesticide', 'L', 43.90, 620.0000, 180.0000, 'Tratament post-recoltare'),
+    ('Fungicid lot rapita', 'pesticide', 'L', 96.50, 240.0000, 80.0000, 'Control boli foliare'),
+    ('Apa sistem pivot 1', 'water', 'm3', 1.35, 48000.0000, 10000.0000, 'Cost operational mediu'),
+    ('Material absorbant atelier', 'other', 'buc', 18.00, 85.0000, 20.0000, 'Consumabil mentenanta')
 ON CONFLICT DO NOTHING;
 
 -- Seed: cantitatea inițială a fiecărei resurse, ca mișcare (stocul se modifică doar prin mișcări)

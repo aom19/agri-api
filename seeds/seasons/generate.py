@@ -57,13 +57,13 @@ IRRIGATED = {"Plopi - Tarla Sud", "Plopi - Tarla Nord"}  # au pivot
 # ─── Resurse noi (idempotent), pe lângă cele din seed.sql ─────────────────────
 # (nume, tip, categorie, unitate, preț, stoc inițial, minim)
 EXTRA_RESOURCES = [
-    ("Samanta rapita hibrid",          "Seminte",  "seed",    "kg", 95.00, 0, 20),
-    ("Samanta floarea-soarelui hibrid", "Seminte", "seed",    "kg", 320.00, 0, 15),
-    ("Samanta orz",                    "Seminte",  "seed",    "kg", 4.20, 0, 500),
-    ("Samanta soia",                   "Seminte",  "seed",    "kg", 6.50, 0, 400),
-    ("Samanta sfecla de zahar",        "Seminte",  "seed",    "kg", 900.00, 0, 5),
-    ("Samanta lucerna",                "Seminte",  "seed",    "kg", 38.00, 0, 50),
-    ("Paie baloti",                    "Recoltă",  "harvest", "t",  180.00, 0, 0),
+    ("Samanta rapita hibrid",          "seed",    "kg", 95.00, 0, 20),
+    ("Samanta floarea-soarelui hibrid", "seed",    "kg", 320.00, 0, 15),
+    ("Samanta orz",                    "seed",    "kg", 4.20, 0, 500),
+    ("Samanta soia",                   "seed",    "kg", 6.50, 0, 400),
+    ("Samanta sfecla de zahar",        "seed",    "kg", 900.00, 0, 5),
+    ("Samanta lucerna",                "seed",    "kg", 38.00, 0, 50),
+    ("Paie baloti",                    "harvest", "t",  180.00, 0, 0),
 ]
 HARVEST_PRICES = {  # lei/t, pentru valoarea stocului de recoltă
     "Grâu": 900, "Porumb": 850, "Orz": 800, "Floarea-soarelui": 1900, "Rapiță": 2100,
@@ -451,13 +451,11 @@ BEGIN
 END $clean$;""")
     out.append("")
     out.append("-- ─── Resurse, resurse de recoltă și șabloane care lipsesc (idempotent) ───")
-    for name, tname, cat, unit, price, qty, minimum in EXTRA_RESOURCES:
-        out.append(f"INSERT INTO resource_types (name, category, default_unit) SELECT {q(tname)}, {q(cat)}, {q(unit)} WHERE NOT EXISTS (SELECT 1 FROM resource_types WHERE category = {q(cat)} AND default_unit = {q(unit)});")
-        out.append(f"INSERT INTO resources (name, resource_type_id, price_per_unit, minimum_quantity, notes) SELECT {q(name)}, (SELECT id FROM resource_types WHERE category = {q(cat)} AND default_unit = {q(unit)} ORDER BY id LIMIT 1), {price}, {minimum}, 'Creată de seed-ul pe sezoane' WHERE NOT EXISTS (SELECT 1 FROM resources WHERE name = {q(name)});")
-    out.append("INSERT INTO resource_types (name, category, default_unit) SELECT 'Recoltă', 'harvest', 't' WHERE NOT EXISTS (SELECT 1 FROM resource_types WHERE category = 'harvest' AND default_unit = 't');")
+    for name, cat, unit, price, qty, minimum in EXTRA_RESOURCES:
+        out.append(f"INSERT INTO resources (name, category, unit, price_per_unit, minimum_quantity, notes) SELECT {q(name)}, {q(cat)}, {q(unit)}, {price}, {minimum}, 'Creată de seed-ul pe sezoane' WHERE NOT EXISTS (SELECT 1 FROM resources WHERE name = {q(name)});")
     for crop, price in HARVEST_PRICES.items():
         rn = "Recoltă " + crop
-        out.append(f"INSERT INTO resources (name, resource_type_id, price_per_unit, notes) SELECT {q(rn)}, (SELECT id FROM resource_types WHERE category = 'harvest' AND default_unit = 't' ORDER BY id LIMIT 1), {price}, 'Resursa de recoltă a culturii (seed pe sezoane)' WHERE NOT EXISTS (SELECT 1 FROM resources WHERE name = {q(rn)});")
+        out.append(f"INSERT INTO resources (name, category, unit, price_per_unit, notes) SELECT {q(rn)}, 'harvest', 't', {price}, 'Resursa de recoltă a culturii (seed pe sezoane)' WHERE NOT EXISTS (SELECT 1 FROM resources WHERE name = {q(rn)});")
         out.append(f"UPDATE resources SET price_per_unit = {price} WHERE name = {q(rn)} AND price_per_unit = 0;")
         out.append(f"UPDATE crops SET harvest_resource_id = (SELECT id FROM resources WHERE name = {q(rn)}) WHERE name = {q(crop)} AND harvest_resource_id IS NULL;")
     for tname, (tcode, norms, crop) in TEMPLATES.items():

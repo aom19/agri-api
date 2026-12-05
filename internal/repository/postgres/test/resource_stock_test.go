@@ -16,31 +16,30 @@ import (
 )
 
 func newResourceService(db *sql.DB) *usecase.ResourceService {
-	return usecase.NewResourceService(db, postgres.NewResourceTypeRepo(db), postgres.NewResourceRepo(db), postgres.NewStockMovementRepo(db))
+	return usecase.NewResourceService(db, postgres.NewResourceRepo(db), postgres.NewStockMovementRepo(db))
 }
 
 // T12: resursa se creează cu stocul ei într-un singur pas. Cantitatea inițială intră în istoric,
 // iar editarea schimbă doar minimul.
 func TestStocks_QuantityChangesOnlyThroughMovements(t *testing.T) {
 	db := requireDB(t)
-	typeID := insertID(t, db, `INSERT INTO resource_types (name, category, default_unit) VALUES ('Fertilizant', 'fertilizer', 'kg') RETURNING id`)
 	svc := newResourceService(db)
 
-	resource, err := svc.CreateResource(&domain.Resource{Name: "NPK", ResourceTypeID: typeID, PricePerUnit: 2.5, Quantity: 40.1234, MinimumQuantity: 5}, nil)
+	resource, err := svc.CreateResource(&domain.Resource{Name: "NPK", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 2.5, Quantity: 40.1234, MinimumQuantity: 5}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resource.Quantity != 40.1234 || resource.MinimumQuantity != 5 {
 		t.Fatalf("resursa creată: %+v", resource)
 	}
-	empty, err := svc.CreateResource(&domain.Resource{Name: "Uree", ResourceTypeID: typeID, PricePerUnit: 2}, nil)
+	empty, err := svc.CreateResource(&domain.Resource{Name: "Uree", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 2}, nil)
 	if err != nil || empty.Quantity != 0 {
 		t.Fatalf("resursă fără stoc inițial: %v, %+v", err, empty)
 	}
 	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resource.ID, MovementType: domain.StockMovementOut, Quantity: 0.33335}); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := svc.UpdateResource(resource.ID, &domain.Resource{Name: "NPK 16-16-16", ResourceTypeID: typeID, PricePerUnit: 3, Quantity: 999, MinimumQuantity: 8})
+	updated, err := svc.UpdateResource(resource.ID, &domain.Resource{Name: "NPK 16-16-16", Category: domain.ResourceCategoryFertilizer, Unit: "kg", PricePerUnit: 3, Quantity: 999, MinimumQuantity: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,8 +110,7 @@ func schemaBeforeT12(t *testing.T, db *sql.DB) (migrateUp func()) {
 // cantitatea inițială ca mișcare; întoarce id-ul stocului și al resursei.
 func insertStockBeforeT12(t *testing.T, db *sql.DB, name string, quantity, minimum, price float64) (stockID, resourceID int64) {
 	t.Helper()
-	typeID := insertID(t, db, `INSERT INTO resource_types (name, category, default_unit) VALUES ($1, 'fuel', 'l') RETURNING id`, "Tip "+name)
-	resourceID = insertID(t, db, `INSERT INTO resources (name, resource_type_id, price_per_unit) VALUES ($1, $2, $3) RETURNING id`, name, typeID, price)
+	resourceID = insertID(t, db, `INSERT INTO resources (name, category, unit, price_per_unit) VALUES ($1, 'fuel', 'L', $2) RETURNING id`, name, price)
 	stockID = insertID(t, db, `INSERT INTO stocks (resource_id, quantity, minimum_quantity) VALUES ($1, $2, $3) RETURNING id`, resourceID, quantity, minimum)
 	if quantity != 0 {
 		if _, err := db.Exec(`
@@ -131,8 +129,7 @@ func TestStocks_MigrationMovesStockToResource(t *testing.T) {
 	migrateUp := schemaBeforeT12(t, db)
 
 	// id-uri diferite pentru stoc și resursă, ca rescrierea jurnalului de audit să conteze
-	typeID := insertID(t, db, `INSERT INTO resource_types (name, category, default_unit) VALUES ('Fără stoc', 'other', 'buc') RETURNING id`)
-	withoutStock := insertID(t, db, `INSERT INTO resources (name, resource_type_id) VALUES ('Lavete', $1) RETURNING id`, typeID)
+	withoutStock := insertID(t, db, `INSERT INTO resources (name, category, unit) VALUES ('Lavete', 'other', 'buc') RETURNING id`)
 	stockID, resourceID := insertStockBeforeT12(t, db, "Motorină", 120, 30, 7)
 	if stockID == resourceID {
 		t.Fatal("stocul și resursa trebuie să aibă id-uri diferite")

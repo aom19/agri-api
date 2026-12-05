@@ -60,7 +60,7 @@ func TestAiAnalysisRepo_SeasonRows(t *testing.T) {
 	if len(rows.FieldCrops) != 1 || rows.FieldCrops[0].AreaHa != 10 || rows.FieldCrops[0].ProductionTotal == nil || *rows.FieldCrops[0].ProductionTotal != 50 {
 		t.Fatalf("culturile sezonului: %+v", rows.FieldCrops)
 	}
-	if len(rows.Consumption) != 1 || rows.Consumption[0].Category != domain.AiCategoryFuel || rows.Consumption[0].Unit != "l" ||
+	if len(rows.Consumption) != 1 || rows.Consumption[0].Category != domain.AiCategoryFuel || rows.Consumption[0].Unit != "L" ||
 		rows.Consumption[0].Quantity != 1250 || rows.Consumption[0].CostLei != 31250 {
 		t.Errorf("consumul real (ambele lucrări finalizate): %+v", rows.Consumption)
 	}

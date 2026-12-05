@@ -58,7 +58,7 @@ func (r *OperationTemplateRepo) attachResources(byID map[int64]*domain.Operation
 	rows, err := r.db.Query(
 		`SELECT tr.id, tr.template_id, tr.resource_id, tr.quantity_per_unit, COALESCE(tr.notes, ''),
 		        tr.created_at, tr.updated_at,
-		        res.id, res.name, res.resource_type_id, res.price_per_unit, COALESCE(res.notes, ''),
+		        res.id, res.name, res.category, res.unit, res.price_per_unit, COALESCE(res.notes, ''),
 		        res.created_at, res.updated_at
 		 FROM template_resources tr
 		 JOIN resources res ON res.id = tr.resource_id
@@ -76,7 +76,7 @@ func (r *OperationTemplateRepo) attachResources(byID map[int64]*domain.Operation
 		if err := rows.Scan(
 			&tr.ID, &tr.TemplateID, &tr.ResourceID, &tr.QuantityPerUnit, &tr.Notes,
 			&tr.CreatedAt, &tr.UpdatedAt,
-			&res.ID, &res.Name, &res.ResourceTypeID, &res.PricePerUnit, &res.Notes,
+			&res.ID, &res.Name, &res.Category, &res.Unit, &res.PricePerUnit, &res.Notes,
 			&res.CreatedAt, &res.UpdatedAt,
 		); err != nil {
 			return err
@@ -296,7 +296,7 @@ func (r *OperationTemplateRepo) loadResources(templateID int64) ([]domain.Templa
 	rows, err := r.db.Query(
 		`SELECT tr.id, tr.template_id, tr.resource_id, tr.quantity_per_unit, COALESCE(tr.notes, ''),
 		        tr.created_at, tr.updated_at,
-		        res.id, res.name, res.resource_type_id, res.price_per_unit, COALESCE(res.notes, ''),
+		        res.id, res.name, res.category, res.unit, res.price_per_unit, COALESCE(res.notes, ''),
 		        res.created_at, res.updated_at
 		 FROM template_resources tr
 		 JOIN resources res ON res.id = tr.resource_id
@@ -314,7 +314,7 @@ func (r *OperationTemplateRepo) loadResources(templateID int64) ([]domain.Templa
 		if err := rows.Scan(
 			&tr.ID, &tr.TemplateID, &tr.ResourceID, &tr.QuantityPerUnit, &tr.Notes,
 			&tr.CreatedAt, &tr.UpdatedAt,
-			&res.ID, &res.Name, &res.ResourceTypeID, &res.PricePerUnit, &res.Notes,
+			&res.ID, &res.Name, &res.Category, &res.Unit, &res.PricePerUnit, &res.Notes,
 			&res.CreatedAt, &res.UpdatedAt,
 		); err != nil {
 			return nil, err

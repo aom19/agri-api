@@ -22,7 +22,7 @@ const migrationsDir = "../../../../migrations"
 
 // tabelele golite înaintea fiecărui test; CASCADE golește și tabelele care le referă
 var dataTables = []string{
-	"stock_movements", "resources", "resource_types",
+	"stock_movements", "resources",
 	"field_operations", "field_crops", "seasons", "crops",
 	"machines", "implements", "users", "fields", "operation_templates",
 }
@@ -163,13 +163,12 @@ func insertField(t *testing.T, db *sql.DB, name string) string {
 	return id
 }
 
-// insertStock creează tipul de resursă și resursa, cu stocul ei; întoarce id-ul resursei.
+// insertStock creează o resursă de combustibil (L), cu stocul ei; întoarce id-ul resursei.
 func insertStock(t *testing.T, db *sql.DB, name string, quantity, minimum, price float64) int64 {
 	t.Helper()
-	typeID := insertID(t, db, `INSERT INTO resource_types (name, category, default_unit) VALUES ($1, 'fuel', 'l') RETURNING id`, "Tip "+name)
 	resourceID := insertID(t, db, `
-		INSERT INTO resources (name, resource_type_id, price_per_unit, quantity, minimum_quantity)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`, name, typeID, price, quantity, minimum)
+		INSERT INTO resources (name, category, unit, price_per_unit, quantity, minimum_quantity)
+		VALUES ($1, 'fuel', 'L', $2, $3, $4) RETURNING id`, name, price, quantity, minimum)
 	// cantitatea inițială intră ca mișcare, ca istoricul să explice stocul (vezi assertMovementsExplainStocks)
 	if quantity != 0 {
 		if _, err := db.Exec(`

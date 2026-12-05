@@ -657,15 +657,14 @@ func (repo *ReportRepo) GetStockRows() ([]domain.ReportStockRow, error) {
 		SELECT
 			r.id,
 			r.name,
-			rt.category,
-			rt.default_unit,
+			r.category,
+			r.unit,
 			r.quantity,
 			r.minimum_quantity,
 			r.price_per_unit,
 			r.quantity * r.price_per_unit,
 			(r.minimum_quantity > 0 AND r.quantity <= r.minimum_quantity)
 		FROM resources r
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		ORDER BY (r.minimum_quantity > 0 AND r.quantity <= r.minimum_quantity) DESC, r.name`
 
 	rows, err := repo.db.Query(query)
@@ -694,17 +693,16 @@ func (repo *ReportRepo) GetEstimatedConsumption(filter domain.ReportFilter) ([]d
 		SELECT
 			r.id,
 			r.name,
-			rt.category,
-			rt.default_unit,
+			r.category,
+			r.unit,
 			COALESCE(SUM(tr.quantity_per_unit * COALESCE(fo.area_planned_ha, 0)), 0),
 			COALESCE(SUM(tr.quantity_per_unit * COALESCE(fo.area_planned_ha, 0) * r.price_per_unit), 0),
 			r.quantity
 		FROM field_operations fo
 		JOIN template_resources tr ON tr.template_id = fo.operation_template_id
 		JOIN resources r ON r.id = tr.resource_id
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		WHERE %s AND fo.status <> 'canceled'
-		GROUP BY r.id, r.name, rt.category, rt.default_unit
+		GROUP BY r.id, r.name, r.category, r.unit
 		ORDER BY 6 DESC, r.name`, where)
 
 	rows, err := repo.db.Query(query, args...)
@@ -750,16 +748,15 @@ func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain
 		SELECT
 			r.id,
 			r.name,
-			rt.category,
-			rt.default_unit,
+			r.category,
+			r.unit,
 			COALESCE(SUM(-sm.quantity_delta), 0),
 			COALESCE(SUM(sm.total_cost), 0),
 			r.quantity
 		FROM stock_movements sm
 		JOIN resources r ON r.id = sm.resource_id
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		WHERE sm.movement_type = 'out' AND sm.created_at >= $1 AND sm.created_at < $2%s
-		GROUP BY r.id, r.name, rt.category, rt.default_unit
+		GROUP BY r.id, r.name, r.category, r.unit
 		ORDER BY 6 DESC, r.name`, entityClause)
 
 	rows, err := repo.db.Query(query, args...)
@@ -833,14 +830,13 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 				'quantity', sp.quantity, 'total_value', sp.total_value
 			) ORDER BY sp.name), '[]'::json)
 			 FROM (
-				SELECT sm.resource_id, r.name, rt.default_unit AS unit,
+				SELECT sm.resource_id, r.name, r.unit AS unit,
 				       SUM(sm.quantity_delta) AS quantity, COALESCE(SUM(sm.total_cost), 0) AS total_value
 				FROM stock_movements sm
 				JOIN resources r ON r.id = sm.resource_id
-				JOIN resource_types rt ON rt.id = r.resource_type_id
 				WHERE sm.field_crop_id = fc.id AND sm.movement_type = 'in'
 				  AND sm.resource_id IS DISTINCT FROM c.harvest_resource_id
-				GROUP BY sm.resource_id, r.name, rt.default_unit
+				GROUP BY sm.resource_id, r.name, r.unit
 			 ) sp)
 		FROM field_crops fc
 		JOIN fields f ON f.id = fc.field_id
