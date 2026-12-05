@@ -40,6 +40,30 @@ type templateResourceRequest struct {
 	Notes           string  `json:"notes"`
 }
 
+// templateCrewRequest este un echipaj de sprijin propus de template (T56).
+type templateCrewRequest struct {
+	Role           domain.CrewRole `json:"role"`
+	MachineTypes   []string        `json:"machine_types"`
+	ImplementTypes []string        `json:"implement_types"`
+	MinCount       int             `json:"min_count"`
+	MaxCount       int             `json:"max_count"`
+}
+
+// supportCrews păstrează diferența dintre câmp lipsă (nil: neschimbat) și listă goală.
+func supportCrews(requests []templateCrewRequest) []domain.TemplateCrew {
+	if requests == nil {
+		return nil
+	}
+	crews := make([]domain.TemplateCrew, len(requests))
+	for i, r := range requests {
+		crews[i] = domain.TemplateCrew{
+			Role: r.Role, MachineTypes: r.MachineTypes, ImplementTypes: r.ImplementTypes,
+			MinCount: r.MinCount, MaxCount: r.MaxCount,
+		}
+	}
+	return crews
+}
+
 type createTemplateRequest struct {
 	OperationType  domain.OperationType      `json:"operation_type" binding:"required"`
 	Name           string                    `json:"name" binding:"required"`
@@ -49,6 +73,7 @@ type createTemplateRequest struct {
 	Resources      []templateResourceRequest `json:"resources"`
 	MachineTypes   []string                  `json:"machine_types"`
 	ImplementTypes []string                  `json:"implement_types"`
+	SupportCrews   []templateCrewRequest     `json:"support_crews"`
 }
 
 type updateTemplateRequest struct {
@@ -60,6 +85,7 @@ type updateTemplateRequest struct {
 	Resources      []templateResourceRequest `json:"resources"`
 	MachineTypes   []string                  `json:"machine_types"`
 	ImplementTypes []string                  `json:"implement_types"`
+	SupportCrews   []templateCrewRequest     `json:"support_crews"`
 }
 
 // ─── OperationTemplate Handlers ──────────────────────────────────────────────
@@ -132,6 +158,7 @@ func (h *OperationHandler) CreateTemplate(c *gin.Context) {
 		Resources:      resources,
 		MachineTypes:   req.MachineTypes,
 		ImplementTypes: req.ImplementTypes,
+		SupportCrews:   supportCrews(req.SupportCrews),
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -176,6 +203,7 @@ func (h *OperationHandler) UpdateTemplate(c *gin.Context) {
 		Resources:      resources,
 		MachineTypes:   req.MachineTypes,
 		ImplementTypes: req.ImplementTypes,
+		SupportCrews:   supportCrews(req.SupportCrews),
 	})
 	if err != nil {
 		if errors.Is(err, usecase.ErrOperationTemplateNotFound) {

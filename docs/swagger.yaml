@@ -185,6 +185,16 @@ definitions:
       machine_hours:
         type: number
     type: object
+  domain.CrewRole:
+    enum:
+    - main
+    - transport
+    - supply
+    type: string
+    x-enum-varnames:
+    - CrewRoleMain
+    - CrewRoleTransport
+    - CrewRoleSupply
   domain.Crop:
     properties:
       category:
@@ -837,6 +847,13 @@ definitions:
       resources:
         items:
           $ref: '#/definitions/domain.TemplateResource'
+        type: array
+      support_crews:
+        description: |-
+          SupportCrews sunt echipajele de sprijin propuse la crearea lucrării (T56); echipajul
+          principal e dat de MachineTypes și ImplementTypes.
+        items:
+          $ref: '#/definitions/domain.TemplateCrew'
         type: array
       unit:
         type: string
@@ -1907,6 +1924,25 @@ definitions:
       total_value:
         description: 'TotalValue: valoarea întregului stoc, la prețul mediu.'
         type: number
+    type: object
+  domain.TemplateCrew:
+    properties:
+      id:
+        type: integer
+      implement_types:
+        items:
+          type: string
+        type: array
+      machine_types:
+        items:
+          type: string
+        type: array
+      max_count:
+        type: integer
+      min_count:
+        type: integer
+      role:
+        $ref: '#/definitions/domain.CrewRole'
     type: object
   domain.TemplateResource:
     properties:

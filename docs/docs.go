@@ -6037,6 +6037,19 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.CrewRole": {
+            "type": "string",
+            "enum": [
+                "main",
+                "transport",
+                "supply"
+            ],
+            "x-enum-varnames": [
+                "CrewRoleMain",
+                "CrewRoleTransport",
+                "CrewRoleSupply"
+            ]
+        },
         "domain.Crop": {
             "type": "object",
             "properties": {
@@ -6994,6 +7007,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/domain.TemplateResource"
+                    }
+                },
+                "support_crews": {
+                    "description": "SupportCrews sunt echipajele de sprijin propuse la crearea lucrării (T56); echipajul\nprincipal e dat de MachineTypes și ImplementTypes.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.TemplateCrew"
                     }
                 },
                 "unit": {
@@ -8559,6 +8579,35 @@ const docTemplate = `{
                 "total_value": {
                     "description": "TotalValue: valoarea întregului stoc, la prețul mediu.",
                     "type": "number"
+                }
+            }
+        },
+        "domain.TemplateCrew": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "implement_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "machine_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "max_count": {
+                    "type": "integer"
+                },
+                "min_count": {
+                    "type": "integer"
+                },
+                "role": {
+                    "$ref": "#/definitions/domain.CrewRole"
                 }
             }
         },

@@ -189,6 +189,23 @@ type OperationTemplate struct {
 	Resources      []TemplateResource `json:"resources,omitempty"`
 	MachineTypes   []string           `json:"machine_types,omitempty"`
 	ImplementTypes []string           `json:"implement_types,omitempty"`
+	// SupportCrews sunt echipajele de sprijin propuse la crearea lucrării (T56); echipajul
+	// principal e dat de MachineTypes și ImplementTypes.
+	SupportCrews []TemplateCrew `json:"support_crews"`
+}
+
+// MaxTemplateCrewCount limitează câte echipaje de același fel propune un template.
+const MaxTemplateCrewCount = 10
+
+// TemplateCrew este un echipaj de sprijin propus de template: rolul, tipurile acceptate (listă
+// goală = orice) și câte echipaje de acest fel are de obicei lucrarea (MinCount–MaxCount).
+type TemplateCrew struct {
+	ID             int64    `json:"id,omitempty"`
+	Role           CrewRole `json:"role"`
+	MachineTypes   []string `json:"machine_types"`
+	ImplementTypes []string `json:"implement_types"`
+	MinCount       int      `json:"min_count"`
+	MaxCount       int      `json:"max_count"`
 }
 
 type TemplateResource struct {

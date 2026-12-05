@@ -336,6 +336,14 @@ type operationTemplateRepoMock struct {
 	setResources      func(int64, []domain.TemplateResource) error
 	setMachineTypes   func(int64, []string) error
 	setImplementTypes func(int64, []string) error
+	setSupportCrews   func(int64, []domain.TemplateCrew) error
+}
+
+func (m *operationTemplateRepoMock) SetSupportCrews(id int64, crews []domain.TemplateCrew) error {
+	if m.setSupportCrews != nil {
+		return m.setSupportCrews(id, crews)
+	}
+	return nil
 }
 
 func (m *operationTemplateRepoMock) List(_ domain.ListFilter, _ *domain.PageRequest) ([]domain.OperationTemplate, int, error) {

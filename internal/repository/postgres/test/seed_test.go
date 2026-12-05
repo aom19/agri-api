@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"agri-api/internal/domain"
 	"context"
 	"database/sql"
 	"os"
@@ -121,5 +122,16 @@ func TestSeed_FillsCropsReportsAndAssignments(t *testing.T) {
 	var harvestIn int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_movements WHERE field_crop_id IS NOT NULL AND movement_type = 'in'`).Scan(&harvestIn); err != nil || harvestIn == 0 {
 		t.Errorf("recolta înregistrată trebuie să intre în stoc: %d, %v", harvestIn, err)
+	}
+
+	// T56: „Recoltare grau” cere o combină și propune 1–2 transporturi
+	templates, _, err := postgres.NewOperationTemplateRepo(db).List(domain.ListFilter{Query: "Recoltare grau"}, nil)
+	if err != nil || len(templates) != 1 {
+		t.Fatalf("template-ul de recoltare: %v, %d", err, len(templates))
+	}
+	harvest := templates[0]
+	if len(harvest.MachineTypes) != 1 || harvest.MachineTypes[0] != "combine" || len(harvest.SupportCrews) != 1 ||
+		harvest.SupportCrews[0].Role != domain.CrewRoleTransport || harvest.SupportCrews[0].MinCount != 1 || harvest.SupportCrews[0].MaxCount != 2 {
+		t.Errorf("recoltarea: utilaje %v, echipaje %+v", harvest.MachineTypes, harvest.SupportCrews)
 	}
 }

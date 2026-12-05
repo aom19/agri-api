@@ -3,6 +3,8 @@ package postgres
 import (
 	"agri-api/internal/domain"
 	"database/sql"
+
+	"github.com/lib/pq"
 )
 
 type OperationTemplateRepo struct {
@@ -33,6 +35,7 @@ func (r *OperationTemplateRepo) List(filter domain.ListFilter, page *domain.Page
 		t.Resources = []domain.TemplateResource{}
 		t.MachineTypes = []string{}
 		t.ImplementTypes = []string{}
+		t.SupportCrews = []domain.TemplateCrew{}
 		return t, err
 	})
 	if err != nil || len(result) == 0 {
@@ -49,6 +52,9 @@ func (r *OperationTemplateRepo) List(filter domain.ListFilter, page *domain.Page
 		return nil, 0, err
 	}
 	if err := r.attachImplementTypes(byID); err != nil {
+		return nil, 0, err
+	}
+	if err := r.attachSupportCrews(byID); err != nil {
 		return nil, 0, err
 	}
 	return result, total, nil
@@ -180,6 +186,12 @@ func (r *OperationTemplateRepo) GetByID(id int64) (*domain.OperationTemplate, er
 	}
 	t.ImplementTypes = implementTypes
 
+	crews := map[int64]*domain.OperationTemplate{id: &t}
+	t.SupportCrews = []domain.TemplateCrew{}
+	if err := r.attachSupportCrews(crews); err != nil {
+		return nil, err
+	}
+
 	return &t, nil
 }
 
@@ -290,6 +302,71 @@ func (r *OperationTemplateRepo) SetImplementTypes(templateID int64, implementTyp
 	}
 
 	return tx.Commit()
+}
+
+// attachSupportCrews adaugă echipajele de sprijin, în ordinea din template.
+func (r *OperationTemplateRepo) attachSupportCrews(byID map[int64]*domain.OperationTemplate) error {
+	ids := make([]int64, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
+	rows, err := r.db.Query(
+		`SELECT id, template_id, role, machine_types, implement_types, min_count, max_count
+		 FROM template_crews
+		 WHERE template_id = ANY($1)
+		 ORDER BY template_id, position, id`, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var crew domain.TemplateCrew
+		var templateID int64
+		if err := rows.Scan(&crew.ID, &templateID, &crew.Role, pq.Array(&crew.MachineTypes),
+			pq.Array(&crew.ImplementTypes), &crew.MinCount, &crew.MaxCount); err != nil {
+			return err
+		}
+		if crew.MachineTypes == nil {
+			crew.MachineTypes = []string{}
+		}
+		if crew.ImplementTypes == nil {
+			crew.ImplementTypes = []string{}
+		}
+		if tpl, ok := byID[templateID]; ok {
+			tpl.SupportCrews = append(tpl.SupportCrews, crew)
+		}
+	}
+	return rows.Err()
+}
+
+func (r *OperationTemplateRepo) SetSupportCrews(templateID int64, crews []domain.TemplateCrew) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM template_crews WHERE template_id = $1`, templateID); err != nil {
+		return err
+	}
+	for i, crew := range crews {
+		if _, err := tx.Exec(
+			`INSERT INTO template_crews (template_id, role, machine_types, implement_types, min_count, max_count, position)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			templateID, crew.Role, pq.Array(nonNilStrings(crew.MachineTypes)), pq.Array(nonNilStrings(crew.ImplementTypes)),
+			crew.MinCount, crew.MaxCount, i,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
 }
 
 func (r *OperationTemplateRepo) loadResources(templateID int64) ([]domain.TemplateResource, error) {
