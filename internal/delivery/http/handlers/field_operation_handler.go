@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"agri-api/internal/domain"
+	"agri-api/internal/dto"
 	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
 	"errors"
@@ -401,6 +402,7 @@ func (h *FieldOperationHandler) Create(c *gin.Context) {
 			"status": string(item.Status),
 		})
 	}
+	h.notifyAssignment(nil, item)
 }
 
 func (h *FieldOperationHandler) Update(c *gin.Context) {
@@ -429,6 +431,63 @@ func (h *FieldOperationHandler) Update(c *gin.Context) {
 		}
 		h.audit.Log("field_operation", strconv.FormatInt(id, 10), "update", currentActorID(c), changes)
 	}
+	if oldErr == nil {
+		h.notifyAssignment(oldItem, item)
+	}
+}
+
+// notifyAssignment îi anunță pe operatori când lucrarea ajunge la ei: la creare, operatorul ales;
+// la o realocare, și noul operator, și cel de dinainte (dacă lucrarea nu era deja încheiată).
+// Fără schimbare de operator nu trimite nimic.
+func (h *FieldOperationHandler) notifyAssignment(before, after *dto.FieldOperationResponse) {
+	if h.notif == nil || after == nil {
+		return
+	}
+	previous, current := assignedOperator(before), assignedOperator(after)
+	if previous == current {
+		return
+	}
+	entityID := strconv.FormatInt(after.ID, 10)
+	label := fieldOperationLabel(after)
+	if current > 0 {
+		message := label
+		if after.PlannedStartAt != nil {
+			message += ", planificată pe " + formatLocalDateTime(*after.PlannedStartAt)
+		}
+		h.notif.EmitToUser(current, domain.NotifOperationAssigned, "Lucrare nouă alocată", message+".", "field_operation", entityID)
+	}
+	if previous > 0 && after.Status != string(domain.FieldOperationStatusCompleted) {
+		h.notif.EmitToUser(previous, domain.NotifOperationUnassigned, "Lucrare realocată",
+			label+" nu îți mai este alocată.", "field_operation", entityID)
+	}
+}
+
+func assignedOperator(op *dto.FieldOperationResponse) int64 {
+	if op == nil || op.OperatorID == nil {
+		return 0
+	}
+	return *op.OperatorID
+}
+
+// fieldOperationLabel dă numele lucrării pentru mesaje: „Semănat - Lot 1” sau „Lucrarea #9”.
+func fieldOperationLabel(op *dto.FieldOperationResponse) string {
+	switch {
+	case op.OperationTypeName != "" && op.FieldName != "":
+		return op.OperationTypeName + " - " + op.FieldName
+	case op.FieldName != "":
+		return "Lucrarea de pe " + op.FieldName
+	default:
+		return fmt.Sprintf("Lucrarea #%d", op.ID)
+	}
+}
+
+// formatLocalDateTime scrie ora în fusul fermei, ca în aplicație: 05.12.2026, 09:00.
+func formatLocalDateTime(t time.Time) string {
+	location, err := time.LoadLocation("Europe/Chisinau")
+	if err != nil {
+		location = time.UTC
+	}
+	return t.In(location).Format("02.01.2006, 15:04")
 }
 
 func (h *FieldOperationHandler) Start(c *gin.Context) {

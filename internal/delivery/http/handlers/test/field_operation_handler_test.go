@@ -69,11 +69,19 @@ func (r *fieldOpRepoFake) GetByIDForAssignedUser(id, userID int64) (*dto.FieldOp
 }
 func (r *fieldOpRepoFake) Create(op *domain.FieldOperation) error {
 	op.ID = 9
-	r.items[9] = &dto.FieldOperationResponse{ID: 9, FieldID: op.FieldID, Status: string(op.Status)}
+	r.items[9] = &dto.FieldOperationResponse{
+		ID: 9, FieldID: op.FieldID, FieldName: "Lot 1", OperationTypeName: "Semănat",
+		Status: string(op.Status), OperatorID: op.OperatorID, PlannedStartAt: op.PlannedStartAt,
+	}
 	return nil
 }
+
+// Update înlocuiește rândul, ca Postgres: ce a citit handler-ul înainte rămâne neschimbat.
 func (r *fieldOpRepoFake) Update(id int64, op *domain.FieldOperation) error {
-	r.items[id].Status = string(op.Status)
+	updated := *r.items[id]
+	updated.Status = string(op.Status)
+	updated.OperatorID = op.OperatorID
+	r.items[id] = &updated
 	return nil
 }
 func (r *fieldOpRepoFake) MarkStarted(id int64, _ time.Time) error {
@@ -228,6 +236,48 @@ func TestFieldOperationHandler_CRUD(t *testing.T) {
 	}
 	if rec := do(t, r, http.MethodGet, "/ops/1", ""); rec.Code != http.StatusInternalServerError {
 		t.Errorf("detalii cu eroare: %d", rec.Code)
+	}
+}
+
+// T41: operatorul află când i se alocă o lucrare, la creare sau la realocare; cel care o pierde
+// află și el. O editare care nu schimbă operatorul nu trimite nimic.
+func TestFieldOperationHandler_NotifiesAssignedOperator(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	r, notifs := fieldOpRouter(repo, asUser("1", "manager"))
+
+	if rec := do(t, r, http.MethodPost, "/ops", `{"field_id":"f1","operation_type":"seeding","operator_id":5,"planned_start_at":"2026-12-05T07:00:00Z"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("creare: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) == 1 })
+	if got := notifs.deliveries()[0]; got != (notificationDelivery{UserID: 5, Type: domain.NotifOperationAssigned}) {
+		t.Errorf("la creare, operatorul 5 primește „lucrare nouă”: %+v", got)
+	}
+
+	// aceeași lucrare, același operator: nimic nou
+	if rec := do(t, r, http.MethodPatch, "/ops/9", `{"field_id":"f1","operation_type":"seeding","operator_id":5}`); rec.Code != http.StatusOK {
+		t.Fatalf("editare: %d %s", rec.Code, rec.Body)
+	}
+	// realocare de la 5 la 6
+	if rec := do(t, r, http.MethodPatch, "/ops/9", `{"field_id":"f1","operation_type":"seeding","operator_id":6}`); rec.Code != http.StatusOK {
+		t.Fatalf("realocare: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) == 3 })
+	got := map[notificationDelivery]bool{}
+	for _, d := range notifs.deliveries()[1:] {
+		got[d] = true
+	}
+	if !got[notificationDelivery{UserID: 6, Type: domain.NotifOperationAssigned}] ||
+		!got[notificationDelivery{UserID: 5, Type: domain.NotifOperationUnassigned}] {
+		t.Errorf("la realocare: 6 primește lucrarea, 5 află că nu mai e a lui; am %+v", notifs.deliveries()[1:])
+	}
+
+	// lucrare fără operator: nimeni de anunțat
+	if rec := do(t, r, http.MethodPost, "/ops", `{"field_id":"f1","operation_type":"seeding"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("creare fără operator: %d", rec.Code)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := len(notifs.deliveries()); n != 3 {
+		t.Errorf("fără operator nu se trimite nimic, am %d livrări", n)
 	}
 }
 
