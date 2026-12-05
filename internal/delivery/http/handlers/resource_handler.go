@@ -33,31 +33,46 @@ func WithResourceNotif(n *usecase.NotificationService) func(*ResourceHandler) {
 	return func(h *ResourceHandler) { h.notif = n }
 }
 
-// PricePerUnit e pointer ca prețul 0 să fie acceptat (ex. resursele de recoltă, create automat).
+// Cererile de creare și editare nu acceptă cantitatea și prețul: stocul se schimbă doar prin
+// mișcări, iar prețul mediu se calculează din achiziții. Câmpurile pointer există ca să
+// respingem explicit încercările de a le trimite.
 type createResourceRequest struct {
-	Name         string                  `json:"name" binding:"required"`
-	Category     domain.ResourceCategory `json:"category" binding:"required"`
-	Unit         string                  `json:"unit" binding:"required"`
-	PricePerUnit *float64                `json:"price_per_unit" binding:"required,gte=0"`
-	// Cantitatea inițială; se înregistrează ca ajustare de inventar.
-	Quantity        float64 `json:"quantity" binding:"gte=0"`
-	MinimumQuantity float64 `json:"minimum_quantity" binding:"gte=0"`
-	Notes           string  `json:"notes"`
+	Name            string                  `json:"name" binding:"required"`
+	Category        domain.ResourceCategory `json:"category" binding:"required"`
+	Unit            string                  `json:"unit" binding:"required"`
+	PricePerUnit    *float64                `json:"price_per_unit"`
+	Quantity        *float64                `json:"quantity"`
+	MinimumQuantity float64                 `json:"minimum_quantity" binding:"gte=0"`
+	Notes           string                  `json:"notes"`
 }
 
-// updateResourceRequest nu acceptă cantitatea: câmpul pointer există ca să respingem explicit
-// încercările de a o schimba altfel decât printr-o mișcare de stoc.
 type updateResourceRequest struct {
 	Name            string                  `json:"name" binding:"required"`
 	Category        domain.ResourceCategory `json:"category" binding:"required"`
 	Unit            string                  `json:"unit" binding:"required"`
-	PricePerUnit    *float64                `json:"price_per_unit" binding:"required,gte=0"`
+	PricePerUnit    *float64                `json:"price_per_unit"`
 	Quantity        *float64                `json:"quantity"`
 	MinimumQuantity *float64                `json:"minimum_quantity" binding:"required,gte=0"`
 	Notes           string                  `json:"notes"`
 }
 
-const errResourceQuantityNotEditable = "cantitatea nu se editează direct: înregistrează o mișcare de stoc (ajustare de inventar)"
+const (
+	errResourceQuantityNotEditable = "cantitatea nu se editează direct: înregistrează o achiziție sau un inventar"
+	errResourcePriceNotEditable    = "prețul nu se editează: prețul mediu se calculează din achiziții"
+)
+
+// rejectStockFields respinge cantitatea și prețul trimise pe resursă.
+func rejectStockFields(c *gin.Context, quantity, price *float64) bool {
+	switch {
+	case quantity != nil:
+		c.JSON(http.StatusBadRequest, gin.H{"error": errResourceQuantityNotEditable})
+	case price != nil:
+		c.JSON(http.StatusBadRequest, gin.H{"error": errResourcePriceNotEditable})
+	default:
+		return false
+	}
+	return true
+}
 
 // GetAllResources listează resursele; filtrarea se face în SQL.
 // @Summary      Resurse
@@ -133,15 +148,17 @@ func (h *ResourceHandler) CreateResource(c *gin.Context) {
 		return
 	}
 
+	if rejectStockFields(c, req.Quantity, req.PricePerUnit) {
+		return
+	}
+
 	created, err := h.service.CreateResource(&domain.Resource{
 		Name:            req.Name,
 		Category:        req.Category,
 		Unit:            req.Unit,
-		PricePerUnit:    *req.PricePerUnit,
-		Quantity:        req.Quantity,
 		MinimumQuantity: req.MinimumQuantity,
 		Notes:           req.Notes,
-	}, currentActorID(c))
+	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -152,8 +169,6 @@ func (h *ResourceHandler) CreateResource(c *gin.Context) {
 		"name":             created.Name,
 		"category":         created.Category,
 		"unit":             created.Unit,
-		"price_per_unit":   created.PricePerUnit,
-		"quantity":         created.Quantity,
 		"minimum_quantity": created.MinimumQuantity,
 	})
 }
@@ -170,8 +185,7 @@ func (h *ResourceHandler) UpdateResource(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if req.Quantity != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": errResourceQuantityNotEditable})
+	if rejectStockFields(c, req.Quantity, req.PricePerUnit) {
 		return
 	}
 
@@ -180,7 +194,6 @@ func (h *ResourceHandler) UpdateResource(c *gin.Context) {
 		Name:            req.Name,
 		Category:        req.Category,
 		Unit:            req.Unit,
-		PricePerUnit:    *req.PricePerUnit,
 		MinimumQuantity: *req.MinimumQuantity,
 		Notes:           req.Notes,
 	})
@@ -198,7 +211,6 @@ func (h *ResourceHandler) UpdateResource(c *gin.Context) {
 		"name":             updated.Name,
 		"category":         updated.Category,
 		"unit":             updated.Unit,
-		"price_per_unit":   updated.PricePerUnit,
 		"minimum_quantity": updated.MinimumQuantity,
 	})
 	// un prag minim nou poate pune stocul existent sub minim

@@ -12,15 +12,19 @@ type StockLock struct {
 	ResourceName string
 	Quantity     float64
 	Minimum      float64
-	PriceUnit    float64
-	Category     string
+	// PriceUnit e prețul mediu ponderat curent.
+	PriceUnit float64
+	Category  string
 }
 
 type StockMovementRepository interface {
 	// LockStock citește stocul resursei cu FOR UPDATE, în tranzacție; nil dacă resursa nu există.
 	LockStock(tx *sql.Tx, resourceID int64) (*StockLock, error)
-	// ApplyMovement inserează mișcarea și actualizează cantitatea resursei, în tranzacție.
+	// ApplyMovement inserează mișcarea și actualizează cantitatea și prețul mediu al resursei,
+	// în tranzacție.
 	ApplyMovement(tx *sql.Tx, movement *domain.StockMovement) error
+	// LockMovement citește o mișcare cu FOR UPDATE (pentru anulare); nil dacă nu există.
+	LockMovement(tx *sql.Tx, movementID int64) (*domain.StockMovement, error)
 	List(filter domain.StockMovementFilter) ([]domain.StockMovement, error)
 	ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error)
 	// ListFuelStocks returnează resursele de combustibil, cu stocul lor.

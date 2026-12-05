@@ -151,7 +151,7 @@ func TestRecordHarvest_FailedCorrectionChangesNothing(t *testing.T) {
 	if err := db.QueryRow(`SELECT harvest_resource_id FROM crops WHERE id = $1`, cropID).Scan(&resourceID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resourceID, MovementType: domain.StockMovementOut, Quantity: 30}); err != nil {
+	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resourceID, Reason: domain.ReasonConsumption, Quantity: 30}); err != nil {
 		t.Fatal(err)
 	}
 	setProduction(t, db, fieldCropID, 20)

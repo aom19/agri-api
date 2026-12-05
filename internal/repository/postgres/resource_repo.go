@@ -117,21 +117,22 @@ func (r *ResourceRepo) GetByID(id int64) (*domain.Resource, error) {
 	return &res, nil
 }
 
-func (r *ResourceRepo) Create(tx *sql.Tx, res *domain.Resource) error {
-	return tx.QueryRow(
-		`INSERT INTO resources (name, category, unit, price_per_unit, minimum_quantity, notes)
-		 VALUES ($1, $2, $3, $4, $5, $6)
+// Create inserează resursa fără stoc și fără preț: stocul și prețul mediu vin din achiziții.
+func (r *ResourceRepo) Create(res *domain.Resource) error {
+	return r.db.QueryRow(
+		`INSERT INTO resources (name, category, unit, minimum_quantity, notes)
+		 VALUES ($1, $2, $3, $4, $5)
 		 RETURNING id, created_at, updated_at`,
-		res.Name, res.Category, res.Unit, res.PricePerUnit, res.MinimumQuantity, res.Notes,
+		res.Name, res.Category, res.Unit, res.MinimumQuantity, res.Notes,
 	).Scan(&res.ID, &res.CreatedAt, &res.UpdatedAt)
 }
 
 func (r *ResourceRepo) Update(id int64, res *domain.Resource) error {
 	_, err := r.db.Exec(
 		`UPDATE resources
-		 SET name=$1, category=$2, unit=$3, price_per_unit=$4, minimum_quantity=$5, notes=$6, updated_at=NOW()
-		 WHERE id=$7`,
-		res.Name, res.Category, res.Unit, res.PricePerUnit, res.MinimumQuantity, res.Notes, id,
+		 SET name=$1, category=$2, unit=$3, minimum_quantity=$4, notes=$5, updated_at=NOW()
+		 WHERE id=$6`,
+		res.Name, res.Category, res.Unit, res.MinimumQuantity, res.Notes, id,
 	)
 	return err
 }

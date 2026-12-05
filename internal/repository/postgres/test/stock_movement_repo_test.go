@@ -22,25 +22,29 @@ func TestStockMovements_UpdateStockAndHistory(t *testing.T) {
 	resourceID := insertStock(t, db, "Motorină flotă", 100, 20, 7.5)
 
 	steps := []struct {
-		movementType domain.StockMovementType
-		quantity     float64
-		want         float64
+		reason   domain.StockMovementReason
+		quantity float64
+		want     float64
 	}{
-		{domain.StockMovementIn, 50, 150},
-		{domain.StockMovementOut, 30, 120},
-		{domain.StockMovementAdjustment, 118, 118}, // inventar: nivelul real, nu variația
+		{domain.ReasonPurchase, 50, 150},
+		{domain.ReasonConsumption, 30, 120},
+		{domain.ReasonInventory, 118, 118}, // inventar: nivelul real, nu variația
 	}
 	for _, step := range steps {
-		if _, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, MovementType: step.movementType, Quantity: step.quantity}); err != nil {
-			t.Fatalf("%s %.0f: %v", step.movementType, step.quantity, err)
+		input := domain.StockMovementInput{ResourceID: resourceID, Reason: step.reason, Quantity: step.quantity}
+		if step.reason == domain.ReasonPurchase {
+			input.UnitPrice = ptr(7.5)
+		}
+		if _, err := svc.Create(input); err != nil {
+			t.Fatalf("%s %.0f: %v", step.reason, step.quantity, err)
 		}
 		if got := stockQuantity(t, db, resourceID); got != step.want {
-			t.Fatalf("după %s %.0f stocul e %.3f, mă așteptam la %.0f", step.movementType, step.quantity, got, step.want)
+			t.Fatalf("după %s %.0f stocul e %.3f, mă așteptam la %.0f", step.reason, step.quantity, got, step.want)
 		}
 	}
 
 	// ieșirea peste stoc e refuzată și nu lasă urme
-	if _, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, MovementType: domain.StockMovementOut, Quantity: 1000}); !errors.Is(err, usecase.ErrInvalidStockMovement) {
+	if _, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, Reason: domain.ReasonConsumption, Quantity: 1000}); !errors.Is(err, usecase.ErrInvalidStockMovement) {
 		t.Fatalf("ieșirea peste stoc trebuie refuzată, am %v", err)
 	}
 	if got := stockQuantity(t, db, resourceID); got != 118 {
@@ -63,7 +67,7 @@ func TestStockMovements_UpdateStockAndHistory(t *testing.T) {
 		t.Errorf("datele resursei lipsesc din listă: %+v", latest)
 	}
 	if out := movements[1]; out.QuantityDelta != -30 || out.TotalCost == nil || *out.TotalCost != 225 {
-		t.Errorf("ieșirea trebuie evaluată la prețul resursei (30 × 7,5): %+v", out)
+		t.Errorf("ieșirea trebuie evaluată la prețul mediu (30 × 7,5): %+v", out)
 	}
 
 	// istoricul explică stocul curent
@@ -83,7 +87,7 @@ func TestStockMovements_ConcurrentOutputsAreSerialized(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, MovementType: domain.StockMovementOut, Quantity: 1})
+			_, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, Reason: domain.ReasonConsumption, Quantity: 1})
 			errs <- err
 		}()
 	}
@@ -136,7 +140,7 @@ func TestStockMovements_ConcurrentOutputsNeverGoNegative(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, MovementType: domain.StockMovementOut, Quantity: 1})
+			_, err := svc.Create(domain.StockMovementInput{ResourceID: resourceID, Reason: domain.ReasonConsumption, Quantity: 1})
 			if err != nil && !errors.Is(err, usecase.ErrInvalidStockMovement) {
 				t.Error(err)
 				return

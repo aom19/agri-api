@@ -65,6 +65,24 @@ EXTRA_RESOURCES = [
     ("Samanta lucerna",                "seed",    "kg", 38.00, 0, 50),
     ("Paie baloti",                    "harvest", "t",  180.00, 0, 0),
 ]
+# Prețul de listă al resurselor din seed.sql (lei / unitate); achizițiile din sezoane pornesc de la el.
+BASE_PRICES = {
+    "Motorina flota utilaje": 28.95, "Benzina pentru autoturisme": 31.20,
+    "Uree pentru fertilizare faziala": 7.85, "NPK pentru pregatire teren": 6.60,
+    "Samanta grau lot A": 4.75, "Samanta porumb lot B": 690.00,
+    "Erbicid camp est": 43.90, "Fungicid lot rapita": 96.50,
+    "Apa sistem pivot 1": 1.35, "Material absorbant atelier": 18.00,
+}
+# Prețul de achiziție urcă de la un sezon la altul; a doua tranșă de motorină e puțin mai scumpă,
+# ca prețul mediu ponderat să difere de prețul fiecărei achiziții (T50).
+SEASON_PRICE_FACTOR = (0.90, 0.95, 1.0)
+SECOND_TRANCHE_FACTOR = 1.06
+SUPPLIERS = {
+    "fuel": "Petrom Moldova SRL", "fertilizer": "Agrochim Nord SRL", "pesticide": "Syngenta Agro Moldova",
+    "seed": "Semințe Elite SRL", "water": "Apele Moldovei (stația Plopi)", "other": "Tehno Service SRL",
+}
+BUYERS = ("Cereale Nord SA", "Agro-Export Bălți SRL", "Moldagrotehnica SRL", "Fermierul Vecin SRL")
+
 HARVEST_PRICES = {  # lei/t, pentru valoarea stocului de recoltă
     "Grâu": 900, "Porumb": 850, "Orz": 800, "Floarea-soarelui": 1900, "Rapiță": 2100,
     "Soia": 1950, "Sfeclă de zahăr": 280, "Lucernă": 650,
@@ -259,7 +277,7 @@ class Season:
                 if qty <= 0:
                     continue
                 label = "Combustibil raportat la finalizare" if resource.startswith("Motorina") else "Consum la finalizarea operațiunii"
-                self.emit(f"  PERFORM pg_temp.seed_move({q(resource)}, 'out', {qty}, {ts(when)}, v_op, NULL, {q(label)});")
+                self.emit(f"  PERFORM pg_temp.seed_move({q(resource)}, 'consumption', {qty}, {ts(when)}, v_op, NULL, {q(label)});")
                 self.need(resource, qty, when)
         return actual_end or planned_end, area_done or area
 
@@ -271,13 +289,13 @@ class Season:
 
     def harvest_in(self, crop, field, qty, when, cumulative, first):
         notes = f"Recoltă {crop} - {field} ({self.name})"
-        self.emit(f"  PERFORM pg_temp.seed_move({q('Recoltă ' + crop)}, 'in', {qty}, {ts(when)}, NULL, v_fc, {q(notes)});")
+        self.emit(f"  PERFORM pg_temp.seed_move({q('Recoltă ' + crop)}, 'harvest', {qty}, {ts(when)}, NULL, v_fc, {q(notes)});")
         self.sell("Recoltă " + crop, qty * (0.8 if crop == "Lucernă" else 0.85), when, f"Vânzare {crop} — contract, {field}")
         self.emit(f"  UPDATE field_crops SET production_total = {cumulative}, harvest_recorded_quantity = {cumulative}, harvest_recorded_at = {ts(when)}, harvested_at = {q(when.date().isoformat())}, updated_at = NOW() WHERE id = v_fc;")
 
     def straw_in(self, crop, field, qty, when):
         notes = f"Paie {crop} - {field}, balotat"
-        self.emit(f"  PERFORM pg_temp.seed_move('Paie baloti', 'in', {qty}, {ts(when)}, NULL, v_fc, {q(notes)});")
+        self.emit(f"  PERFORM pg_temp.seed_move('Paie baloti', 'harvest', {qty}, {ts(when)}, NULL, v_fc, {q(notes)});")
         self.sell("Paie baloti", qty * 0.6, when, f"Vânzare paie — {field}")
 
 
@@ -416,18 +434,22 @@ def prelude(season: Season):
     out.append("BEGIN;")
     out.append("")
     out.append("-- ─── Funcție temporară: o mișcare de stoc care păstrează invariantul stoc = Σ mișcări ───")
-    out.append("""CREATE OR REPLACE FUNCTION pg_temp.seed_move(p_resource text, p_type text, p_qty numeric, p_at timestamptz, p_op bigint, p_fc bigint, p_notes text)
+    out.append("""CREATE OR REPLACE FUNCTION pg_temp.seed_move(p_resource text, p_reason text, p_qty numeric, p_at timestamptz, p_op bigint, p_fc bigint, p_notes text,
+    p_price numeric DEFAULT NULL, p_party text DEFAULT '', p_doc text DEFAULT '')
 RETURNS void LANGUAGE plpgsql AS $f$
 DECLARE v_res bigint; v_price numeric; v_qty numeric; v_delta numeric; v_new numeric;
 BEGIN
     SELECT r.id, r.price_per_unit, r.quantity INTO v_res, v_price, v_qty
     FROM resources r WHERE r.name = p_resource FOR UPDATE;
     IF v_res IS NULL THEN RAISE EXCEPTION 'resursa % nu există', p_resource; END IF;
-    v_delta := CASE WHEN p_type = 'in' THEN ROUND(p_qty, 4) ELSE -ROUND(p_qty, 4) END;
+    v_delta := CASE WHEN p_reason IN ('purchase', 'harvest') THEN ROUND(p_qty, 4) ELSE -ROUND(p_qty, 4) END;
     v_new := v_qty + v_delta;
     IF v_new < 0 THEN RAISE EXCEPTION 'stoc negativ pentru % (% %)', p_resource, v_qty, v_delta; END IF;
-    INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, quantity_delta, resulting_quantity, unit_cost, total_cost, notes, field_crop_id, created_at)
-    VALUES (v_res, p_op, p_type, v_delta, v_new, v_price, ABS(v_delta) * v_price, p_notes, p_fc, p_at);
+    -- costul și prețul mediu sunt provizorii: epilogul le recalculează în ordine cronologică
+    INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity,
+        unit_cost, total_cost, counterparty, document_number, document_unit_price, document_total, notes, field_crop_id, created_at)
+    VALUES (v_res, p_op, CASE WHEN v_delta > 0 THEN 'in' ELSE 'out' END, p_reason, (p_at AT TIME ZONE 'Europe/Chisinau')::date, v_delta, v_new,
+        v_price, ABS(v_delta) * v_price, p_party, p_doc, p_price, ROUND(ABS(v_delta) * p_price, 2), p_notes, p_fc, p_at);
     UPDATE resources SET quantity = v_new, updated_at = NOW() WHERE id = v_res;
 END $f$;""")
     out.append("")
@@ -443,6 +465,8 @@ BEGIN
         DELETE FROM field_crops WHERE season_id = v_season;
         DELETE FROM seasons WHERE id = v_season;
     END IF;
+    -- anulările făcute din aplicație peste mișcările sezonului (achiziții și vânzări) pleacă primele
+    DELETE FROM stock_movements WHERE reversal_of_id IN (SELECT id FROM stock_movements WHERE notes LIKE {q(season.tag + '%')});
     -- aprovizionările și lucrările fără cultură ale sezonului sunt etichetate în notes
     DELETE FROM stock_movements WHERE field_operation_id IN (SELECT id FROM field_operations WHERE notes LIKE {q(season.tag + '%')});
     DELETE FROM field_operations WHERE notes LIKE {q(season.tag + '%')};
@@ -475,20 +499,53 @@ END $clean$;""")
     return out
 
 
+def list_price(resource):
+    if resource in BASE_PRICES:
+        return BASE_PRICES[resource]
+    for name, _cat, _unit, price, _qty, _min in EXTRA_RESOURCES:
+        if name == resource:
+            return price
+    raise KeyError(resource)
+
+
+def resource_category(resource):
+    for name, cat, *_ in EXTRA_RESOURCES:
+        if name == resource:
+            return cat
+    lowered = resource.lower()
+    for prefix, cat in (("motorina", "fuel"), ("benzina", "fuel"), ("uree", "fertilizer"), ("npk", "fertilizer"),
+                        ("samanta", "seed"), ("erbicid", "pesticide"), ("fungicid", "pesticide"), ("apa", "water")):
+        if lowered.startswith(prefix):
+            return cat
+    return "other"
+
+
 def supplies(season: Season):
-    """Aprovizionări: suficiente pentru consumul sezonului, înaintea primei folosiri; motorina în două tranșe."""
+    """Aprovizionări: suficiente pentru consumul sezonului, înaintea primei folosiri; motorina în două tranșe.
+    Fiecare e o achiziție cu furnizor, factură și prețul ei, care urcă de la un sezon la altul."""
     out = ["-- ─── Aprovizionări (dimensionate după consumul sezonului, +5%) ───", "DO $sup$ BEGIN"]
+    factor = SEASON_PRICE_FACTOR[season.index]
+    invoice = 0
+
+    def purchase(resource, qty, when, label, price):
+        nonlocal invoice
+        invoice += 1
+        supplier = SUPPLIERS[resource_category(resource)]
+        document = f"FA-{season.year}-{invoice:03d}"
+        out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'purchase', {qty}, {ts(when)}, NULL, NULL, {q(season.tag + ' ' + label)}, {price}, {q(supplier)}, {q(document)});")
+
     for resource, total in sorted(season.needs.items()):
         first = season.first_use[resource] - timedelta(days=6)
         step = 500 if resource.startswith("Motorina") or resource.startswith("Apa") else (50 if total > 500 else 5)
         qty = math.ceil(total * 1.05 / step) * step
         label = "Alimentare bazin pivot" if resource.startswith("Apa") else "Recepție furnizor"
+        price = r2(list_price(resource) * factor)
         if resource.startswith("Motorina"):
             half = math.ceil(qty / 2 / step) * step
-            out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'in', {half}, {ts(first)}, NULL, NULL, {q(season.tag + ' ' + label + ' — tranșa 1')});")
-            out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'in', {half}, {ts(first + timedelta(days=150))}, NULL, NULL, {q(season.tag + ' ' + label + ' — tranșa 2')});")
+            purchase(resource, half, first, label + " — tranșa 1", price)
+            purchase(resource, half, first + timedelta(days=150), label + " — tranșa 2", r2(price * SECOND_TRANCHE_FACTOR))
         else:
-            out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'in', {qty}, {ts(first)}, NULL, NULL, {q(season.tag + ' ' + label)});")
+            purchase(resource, qty, first, label, price)
     out.append("END $sup$;")
     out.append("")
     return out
@@ -497,9 +554,16 @@ def supplies(season: Season):
 def sales_block(season: Season):
     if not season.sales:
         return []
-    out = ["-- ─── Vânzări din stoc, după recoltă (ieșiri fără lucrare) ───", "DO $sale$ BEGIN"]
-    for resource, qty, when, notes in sorted(season.sales, key=lambda x: x[2]):
-        out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'out', {qty}, {ts(when)}, NULL, NULL, {q(notes)});")
+    # prețurile de vânzare au generatorul lor, ca restul datelor sezonului să rămână aceleași
+    rng = random.Random(5000 + season.year)
+    out = ["-- ─── Vânzări din stoc, după recoltă (ieșiri fără lucrare, cu prețul de vânzare) ───", "DO $sale$ BEGIN"]
+    for n, (resource, qty, when, notes) in enumerate(sorted(season.sales, key=lambda x: x[2]), start=1):
+        crop = resource.removeprefix("Recoltă ")
+        base = HARVEST_PRICES[crop] if crop in HARVEST_PRICES else (180 if resource == "Paie baloti" else list_price(resource))
+        price = r2(base * rng.uniform(1.05, 1.25))
+        buyer = BUYERS[rng.randrange(len(BUYERS))]
+        document = f"FV-{season.year}-{n:03d}"
+        out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'sale', {qty}, {ts(when)}, NULL, NULL, {q(notes)}, {price}, {q(buyer)}, {q(document)});")
     out.append("END $sale$;")
     out.append("")
     return out
@@ -507,8 +571,37 @@ def sales_block(season: Season):
 
 def epilogue():
     return [
-        "-- ─── Istoricul stocului în ordine cronologică (resulting_quantity ca sold curent la acea dată) ───",
-        "UPDATE stock_movements sm SET resulting_quantity = t.run FROM (SELECT id, SUM(quantity_delta) OVER (PARTITION BY resource_id ORDER BY created_at, id) AS run FROM stock_movements) t WHERE t.id = sm.id;",
+        "-- ─── Istoricul stocului în ordine cronologică: soldul, costul și prețul mediu ponderat (T50) ───",
+        "-- Achizițiile mută prețul mediu; celelalte mișcări ies (sau intră) la prețul mediu din acel moment.",
+        """DO $avg$
+DECLARE m record; v_res bigint; v_qty numeric; v_avg numeric; v_cost numeric;
+BEGIN
+    FOR m IN
+        SELECT sm.id, sm.resource_id, sm.reason, sm.movement_type, sm.quantity_delta, sm.unit_cost, sm.document_unit_price,
+               r.price_per_unit AS current_price
+        FROM stock_movements sm JOIN resources r ON r.id = sm.resource_id
+        ORDER BY sm.resource_id, sm.created_at, sm.id
+    LOOP
+        IF v_res IS DISTINCT FROM m.resource_id THEN
+            IF v_res IS NOT NULL THEN UPDATE resources SET price_per_unit = COALESCE(v_avg, price_per_unit) WHERE id = v_res; END IF;
+            v_res := m.resource_id; v_qty := 0; v_avg := NULL;
+        END IF;
+        IF m.reason = 'purchase' AND m.movement_type = 'in' AND m.document_unit_price IS NOT NULL THEN
+            v_cost := m.document_unit_price;
+            v_avg := CASE WHEN v_avg IS NULL OR v_qty <= 0 THEN v_cost
+                          ELSE ROUND((v_qty * v_avg + m.quantity_delta * v_cost) / (v_qty + m.quantity_delta), 4) END;
+        ELSE
+            -- prima mișcare nu e o achiziție (stoc inițial, recoltă): pornește de la costul ei
+            IF v_avg IS NULL THEN v_avg := COALESCE(m.unit_cost, m.current_price); END IF;
+            v_cost := v_avg;
+        END IF;
+        v_qty := v_qty + m.quantity_delta;
+        UPDATE stock_movements
+        SET resulting_quantity = v_qty, unit_cost = v_cost, total_cost = ROUND(ABS(m.quantity_delta) * v_cost, 2), resulting_average_price = v_avg
+        WHERE id = m.id;
+    END LOOP;
+    IF v_res IS NOT NULL THEN UPDATE resources SET price_per_unit = COALESCE(v_avg, price_per_unit) WHERE id = v_res; END IF;
+END $avg$;""",
         "",
         "COMMIT;",
         "",

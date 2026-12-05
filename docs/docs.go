@@ -4687,13 +4687,19 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "De la (YYYY-MM-DD)",
+                        "description": "Motive, separate prin virgulă (purchase, sale, consumption, return, refuel, harvest, inventory)",
+                        "name": "reason",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data operațiunii de la (YYYY-MM-DD)",
                         "name": "from",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Până la (YYYY-MM-DD, inclusiv)",
+                        "description": "Data operațiunii până la (YYYY-MM-DD, inclusiv)",
                         "name": "to",
                         "in": "query"
                     },
@@ -4788,6 +4794,84 @@ const docTemplate = `{
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/handlers.createStockMovementRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/domain.StockMovement"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/stock-movements/{id}/reverse": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creează mișcarea inversă, cu aceleași date de document; originalul rămâne neschimbat. O mișcare se anulează o singură dată.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stocks"
+                ],
+                "summary": "Anulare achiziție sau vânzare",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID-ul mișcării anulate",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Motivul anulării",
+                        "name": "payload",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.reverseStockMovementRequest"
                         }
                     }
                 ],
@@ -7190,6 +7274,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "price_per_unit": {
+                    "description": "PricePerUnit e prețul mediu ponderat, calculat din achiziții (T50); nu se editează.",
                     "type": "number"
                 },
                 "quantity": {
@@ -7266,8 +7351,20 @@ const docTemplate = `{
                 "category": {
                     "type": "string"
                 },
+                "counterparty": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
+                },
+                "document_number": {
+                    "type": "string"
+                },
+                "document_total": {
+                    "type": "number"
+                },
+                "document_unit_price": {
+                    "type": "number"
                 },
                 "field_crop_id": {
                     "type": "integer"
@@ -7287,8 +7384,17 @@ const docTemplate = `{
                 "notes": {
                     "type": "string"
                 },
+                "operation_date": {
+                    "type": "string"
+                },
                 "quantity_delta": {
                     "type": "number"
+                },
+                "reason": {
+                    "$ref": "#/definitions/domain.StockMovementReason"
+                },
+                "reason_label": {
+                    "type": "string"
                 },
                 "resource_id": {
                     "type": "integer"
@@ -7296,8 +7402,19 @@ const docTemplate = `{
                 "resource_name": {
                     "type": "string"
                 },
+                "resulting_average_price": {
+                    "description": "ResultingAveragePrice e prețul mediu după mișcare; lipsește la mișcările de dinainte de T50.",
+                    "type": "number"
+                },
                 "resulting_quantity": {
                     "type": "number"
+                },
+                "reversal_of_id": {
+                    "description": "ReversalOfID: mișcarea pe care o anulează; ReversedByID: anularea ei, dacă există.",
+                    "type": "integer"
+                },
+                "reversed_by_id": {
+                    "type": "integer"
                 },
                 "total_cost": {
                     "type": "number"
@@ -7309,6 +7426,27 @@ const docTemplate = `{
                     "type": "number"
                 }
             }
+        },
+        "domain.StockMovementReason": {
+            "type": "string",
+            "enum": [
+                "purchase",
+                "sale",
+                "consumption",
+                "return",
+                "refuel",
+                "harvest",
+                "inventory"
+            ],
+            "x-enum-varnames": [
+                "ReasonPurchase",
+                "ReasonSale",
+                "ReasonConsumption",
+                "ReasonReturn",
+                "ReasonRefuel",
+                "ReasonHarvest",
+                "ReasonInventory"
+            ]
         },
         "domain.StockMovementType": {
             "type": "string",
@@ -7961,35 +8099,50 @@ const docTemplate = `{
         "handlers.createStockMovementRequest": {
             "type": "object",
             "required": [
-                "movement_type",
+                "reason",
                 "resource_id"
             ],
             "properties": {
+                "counterparty": {
+                    "type": "string"
+                },
+                "document_number": {
+                    "type": "string"
+                },
                 "field_crop_id": {
-                    "description": "FieldCropID leagă intrarea de cultura pe teren care a produs-o (ex. paie după grâu).",
+                    "description": "FieldCropID leagă o recoltă de cultura pe teren care a produs-o (ex. paie după grâu).",
                     "type": "integer"
                 },
                 "field_operation_id": {
+                    "description": "FieldOperationID leagă un consum de o lucrare.",
                     "type": "integer"
                 },
-                "movement_type": {
-                    "type": "string",
-                    "enum": [
-                        "in",
-                        "out",
-                        "adjustment"
-                    ]
-                },
                 "notes": {
+                    "type": "string"
+                },
+                "operation_date": {
+                    "description": "OperationDate e data din document (YYYY-MM-DD); implicit azi.",
                     "type": "string"
                 },
                 "quantity": {
                     "type": "number"
                 },
+                "reason": {
+                    "description": "Reason: purchase (achiziție), sale (vânzare), consumption (consum), harvest (recoltă),\ninventory (inventar: Quantity e noul nivel).",
+                    "type": "string",
+                    "enum": [
+                        "purchase",
+                        "sale",
+                        "consumption",
+                        "harvest",
+                        "inventory"
+                    ]
+                },
                 "resource_id": {
                     "type": "integer"
                 },
-                "unit_cost": {
+                "unit_price": {
+                    "description": "UnitPrice e prețul din document: de cumpărare sau de vânzare. Obligatoriu la achiziție și vânzare.",
                     "type": "number"
                 }
             }
@@ -8069,6 +8222,14 @@ const docTemplate = `{
                 },
                 "movement": {
                     "$ref": "#/definitions/domain.StockMovement"
+                }
+            }
+        },
+        "handlers.reverseStockMovementRequest": {
+            "type": "object",
+            "properties": {
+                "notes": {
+                    "type": "string"
                 }
             }
         },

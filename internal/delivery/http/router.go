@@ -198,6 +198,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	stockMovementHandler := handlers.NewStockMovementHandler(deps.StockMovementService, deps.AuditService, deps.NotificationService)
 	api.GET("/stock-movements", perm(permResourcesRead), stockMovementHandler.List)
 	api.POST("/stock-movements", perm(permResourcesWrite), stockMovementHandler.Create)
+	api.POST("/stock-movements/:id/reverse", perm(permResourcesWrite), stockMovementHandler.Reverse)
 
 	// ─── Implements ──────────────────────────────────────────────────────────
 	implementHandler := handlers.NewImplementHandler(
