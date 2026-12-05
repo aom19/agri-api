@@ -140,8 +140,8 @@ func TestFieldOperationService_SupportOperatorCannotStart(t *testing.T) {
 	}
 }
 
-// La finalizare, utilajul de transport primește orele lucrării sau pe cele corectate; orele
-// corectate rămân pe echipaj.
+// La finalizare, utilajul de transport primește orele lucrării (din zilele de lucru, T61) sau pe
+// cele corectate; orele corectate rămân pe echipaj.
 func TestFieldOperationCompletion_CrewHours(t *testing.T) {
 	db, mock := newSQLMock(t)
 	current := inProgressOperation()
@@ -168,6 +168,23 @@ func TestFieldOperationCompletion_CrewHours(t *testing.T) {
 	}
 	if added[4] != 9 || added[5] != 9 || len(corrected) != 0 {
 		t.Errorf("implicit, orele lucrării: %v, %v", added, corrected)
+	}
+
+	// T61: fără ore tastate, utilajele primesc orele din zilele de lucru
+	added = map[int64]float64{}
+	ops.workedHoursSinceMeter = func(_ *sql.Tx, _ int64, machineID int64) (float64, error) {
+		if machineID == 5 {
+			return 4.5, nil // transportul are o citire de bord după prima zi
+		}
+		return 14.5, nil
+	}
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+	if _, err := svc.Complete(1, domain.FieldOperationCompletion{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if added[4] != 14.5 || added[5] != 4.5 {
+		t.Errorf("orele din zilele de lucru, după ultima citire de bord: %v", added)
 	}
 
 	added = map[int64]float64{}

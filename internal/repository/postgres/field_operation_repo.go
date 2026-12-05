@@ -96,11 +96,6 @@ var fieldOperationBaseSelect = `
 const workScheduleColumns = `COALESCE(to_char(fs.work_day_start, 'HH24:MI'), '07:00'),
 		COALESCE(oup.work_hours_per_day, fs.work_hours_per_day, 8)::float8`
 
-// workedSecondsExpr: secundele lucrate pe lucrare (alias fo), din zilele de lucru; cea deschisă
-// se socotește până acum.
-const workedSecondsExpr = `(SELECT COALESCE(SUM(EXTRACT(EPOCH FROM COALESCE(ws.ended_at, NOW()) - ws.started_at)), 0)::float8
-		FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id)`
-
 // refueledTodayExpr: litrii alimentați azi (ziua fermei) utilajului principal, fără anulări;
 // NULL fără utilaj sau la un utilaj electric, care nu se alimentează.
 const refueledTodayExpr = `CASE WHEN mc.machine_id IS NULL OR m.fuel_type = 'electric' THEN NULL ELSE (
@@ -465,8 +460,7 @@ func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.Overd
 			fo.planned_start_at,
 			fo.planned_end_at,
 			` + workScheduleColumns + `,
-			(SELECT COALESCE(SUM(EXTRACT(EPOCH FROM COALESCE(ws.ended_at, $2) - ws.started_at)), 0)::float8
-			 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id)
+			` + workedSecondsSQL("$2::timestamptz") + `
 		FROM field_operations fo
 		JOIN fields f           ON f.id  = fo.field_id
 		` + mainCrewJoin + operatorJoin + `
@@ -669,6 +663,19 @@ func (repo *FieldOperationRepo) GetTemplateResources(templateID int64) ([]domain
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (repo *FieldOperationRepo) WorkedHoursSinceMeter(tx *sql.Tx, id, machineID int64) (float64, error) {
+	var seconds float64
+	err := tx.QueryRow(`
+		WITH reading AS (
+			SELECT COALESCE(MAX(refueled_at), '-infinity'::timestamptz) AS at FROM machine_refuels
+			WHERE machine_id = $2 AND cancelled_at IS NULL AND hour_meter IS NOT NULL
+		)
+		SELECT COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM ws.ended_at - GREATEST(ws.started_at, reading.at)), 86400)), 0)::float8
+		FROM field_operation_sessions ws, reading
+		WHERE ws.field_operation_id = $1 AND ws.ended_at > reading.at`, id, machineID).Scan(&seconds)
+	return math.Round(seconds/36) / 100, err
 }
 
 func (repo *FieldOperationRepo) AddMachineHours(tx *sql.Tx, machineID int64, hours float64) error {

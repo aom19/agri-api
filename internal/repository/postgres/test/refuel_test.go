@@ -141,3 +141,48 @@ func TestRefuels_Validation(t *testing.T) {
 		t.Errorf("data mișcării trebuia să fie ziua alimentării: %s", result.Movement.Movement.OperationDate)
 	}
 }
+
+// T61: orele de pe bord sunt opționale, nu scad față de alimentarea anterioară și țin la zi
+// contorul utilajului; o alimentare trecută mai târziu nu-l dă înapoi.
+func TestRefuels_HourMeter(t *testing.T) {
+	db := requireDB(t)
+	svc := usecase.NewRefuelService(db, postgres.NewRefuelRepo(db), postgres.NewStockMovementRepo(db))
+	fuel := insertStock(t, db, "Motorină contor", 1000, 0, 30)
+	machine := insertMachine(t, db, "Tractor contor", "T-CNT-1")
+	meter := func() float64 {
+		var hours float64
+		if err := db.QueryRow(`SELECT COALESCE(operating_hours, 0) FROM machines WHERE id = $1`, machine).Scan(&hours); err != nil {
+			t.Fatal(err)
+		}
+		return hours
+	}
+	create := func(at time.Time, hours *float64) error {
+		_, err := svc.Create(domain.RefuelInput{MachineID: machine, ResourceID: fuel, Liters: 20, RefueledAt: &at, HourMeter: hours})
+		return err
+	}
+	now := time.Now()
+	if err := create(now.Add(-48*time.Hour), ptr(1200.0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := create(now.Add(-time.Hour), ptr(1215.0)); err != nil {
+		t.Fatal(err)
+	}
+	if got := meter(); got != 1215 {
+		t.Errorf("contorul utilajului e ultima citire: %v", got)
+	}
+	if err := create(now, ptr(1100.0)); !errors.Is(err, usecase.ErrInvalidRefuel) {
+		t.Errorf("citirea mai mică decât cea anterioară e refuzată: %v", err)
+	}
+	if err := create(now.Add(-24*time.Hour), ptr(1220.0)); !errors.Is(err, usecase.ErrInvalidRefuel) {
+		t.Errorf("o alimentare de ieri nu poate avea mai mult decât cea de azi: %v", err)
+	}
+	if err := create(now.Add(-24*time.Hour), ptr(1207.0)); err != nil {
+		t.Fatal(err)
+	}
+	if got := meter(); got != 1215 {
+		t.Errorf("alimentarea trecută mai târziu nu dă contorul înapoi: %v", got)
+	}
+	if err := create(now, nil); err != nil {
+		t.Errorf("fără ore de pe bord: %v", err)
+	}
+}

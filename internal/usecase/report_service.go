@@ -3,6 +3,7 @@ package usecase
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"agri-api/internal/domain"
@@ -294,6 +295,9 @@ func (service *ReportService) GetFleet(query ReportQuery) (*domain.ReportFleet, 
 	if report.Machines, err = service.repo.GetMachineRows(filter); err != nil {
 		return nil, fmt.Errorf("lista mașini: %w", err)
 	}
+	for i := range report.Machines {
+		report.Machines[i].HoursInPeriod = roundHours(report.Machines[i].HoursInPeriod)
+	}
 	if report.Implements, err = service.repo.GetImplementRows(filter); err != nil {
 		return nil, fmt.Errorf("lista echipamente: %w", err)
 	}
@@ -312,11 +316,14 @@ func (service *ReportService) GetOperators(query ReportQuery) (*domain.ReportOpe
 	}
 
 	report := &domain.ReportOperators{Period: period, Items: items, TotalOperators: len(items)}
-	for _, item := range items {
-		if item.Status == string(domain.OperatorStatusActive) {
+	for i := range items {
+		items[i].HoursWorked = roundHours(items[i].HoursWorked)
+		report.TotalHours += items[i].HoursWorked
+		if items[i].Status == string(domain.OperatorStatusActive) {
 			report.ActiveOperators++
 		}
 	}
+	report.TotalHours = roundHours(report.TotalHours)
 	return report, nil
 }
 
@@ -532,4 +539,9 @@ func (service *ReportService) GetWeather(query ReportQuery) (*domain.ReportWeath
 		report.Summary.AvgTemperatureC = sum / float64(len(series))
 	}
 	return report, nil
+}
+
+// roundHours rotunjește orele la două zecimale, ca în restul rapoartelor.
+func roundHours(hours float64) float64 {
+	return math.Round(hours*100) / 100
 }

@@ -7870,6 +7870,10 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "meter_hours": {
+                    "description": "MeterHours: orele de pe bord în perioadă, din citirile de la alimentări (cel puțin două).",
+                    "type": "number"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -8136,6 +8140,10 @@ const docTemplate = `{
                 "completed_count": {
                     "type": "integer"
                 },
+                "hours_worked": {
+                    "description": "HoursWorked: orele din zilele de lucru ale lucrărilor operatorului, în oricare echipaj.",
+                    "type": "number"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -8179,6 +8187,9 @@ const docTemplate = `{
                 },
                 "period": {
                     "$ref": "#/definitions/domain.ReportPeriod"
+                },
+                "total_hours": {
+                    "type": "number"
                 },
                 "total_operators": {
                     "type": "integer"
