@@ -11,6 +11,10 @@ const (
 	NotifResourceIssue      NotificationType = "resource_issue"
 	NotifOperationOverdue   NotificationType = "operation_overdue"
 	NotifOperationCompleted NotificationType = "operation_completed"
+	// NotifOperationAssigned îi spune operatorului că are o lucrare nouă (creată sau realocată lui).
+	NotifOperationAssigned NotificationType = "operation_assigned"
+	// NotifOperationUnassigned îi spune operatorului că o lucrare a fost dată altcuiva.
+	NotifOperationUnassigned NotificationType = "operation_unassigned"
 )
 
 type Notification struct {

@@ -276,7 +276,8 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 		handlers.WithFieldOpCompletion(deps.FieldOperationCompletionService),
 	)
 	api.GET("/field-operations", perm(permFieldOperationsRead), fieldOperationHandler.GetAll)
-	api.GET("/field-operations/conflicts", perm(permFieldOperationsRead), fieldOperationHandler.Conflicts)
+	// Suprapunerile se verifică doar la planificare; altfel operatorul ar vedea lucrările altora.
+	api.GET("/field-operations/conflicts", perm(permFieldOperationsWrite), fieldOperationHandler.Conflicts)
 	api.GET("/field-operations/status-counts", perm(permFieldOperationsRead), fieldOperationHandler.StatusCounts)
 	api.GET("/field-operations/:id", perm(permFieldOperationsRead), fieldOperationHandler.GetByID)
 	api.POST("/field-operations", perm(permFieldOperationsWrite), fieldOperationHandler.Create)

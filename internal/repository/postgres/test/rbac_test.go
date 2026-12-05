@@ -22,7 +22,7 @@ import (
 const fixedRolesMigration = "000054_fixed_roles_and_permissions"
 
 // Migrațiile de după 054 care adaugă permisiuni; 054 reaplicată le șterge, deci se reaplică și ele.
-var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions", "000063_map_permission_manager"}
+var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions", "000063_map_permission_manager", "000065_operator_own_data"}
 
 // requireRBAC întoarce permisiunile fiecărui rol de după migrații (vezi rbacAfterMigrations).
 func requireRBAC(t *testing.T) map[string][]string {
@@ -186,7 +186,8 @@ func rolePermissions(t *testing.T, db *sql.DB, code string) []string {
 	return rbac[code]
 }
 
-// Cele 4 roluri fixe și permisiunile lor: migrația 054, plus map:read pentru manager (063).
+// Cele 4 roluri fixe și permisiunile lor: migrația 054, plus map:read pentru manager (063);
+// operatorul rămâne doar cu lucrările lui și notificările (065, T70).
 func TestRBAC_FixedRoles(t *testing.T) {
 	rbac := requireRBAC(t)
 	if roles := queryStrings(t, testDB, `SELECT code FROM roles ORDER BY code`); strings.Join(roles, ",") != "admin,manager,operator,viewer" {
@@ -206,8 +207,7 @@ func TestRBAC_FixedRoles(t *testing.T) {
 			"reports:read", "resources:read", "resources:write",
 		},
 		"operator": {
-			"crops:read", "dashboard:read", "field_operations:execute", "field_operations:read",
-			"notifications:read",
+			"field_operations:execute", "field_operations:read", "notifications:read",
 		},
 		"viewer": {
 			"crops:read", "dashboard:read", "field_operations:read", "fields:read",

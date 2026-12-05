@@ -154,6 +154,8 @@ func (m *auditRepoMock) count() int {
 type notificationRepoMock struct {
 	mu            sync.Mutex
 	created       int
+	types         map[int64]domain.NotificationType
+	delivered     []notificationDelivery
 	getByUser     func(int64, bool, int) ([]domain.UserNotification, error)
 	countUnread   func(int64) (int64, error)
 	markAsRead    func(int64, int64) error
@@ -165,9 +167,32 @@ func (m *notificationRepoMock) Create(n *domain.Notification) error {
 	defer m.mu.Unlock()
 	m.created++
 	n.ID = int64(m.created)
+	if m.types == nil {
+		m.types = map[int64]domain.NotificationType{}
+	}
+	m.types[n.ID] = n.Type
 	return nil
 }
-func (m *notificationRepoMock) CreateUserNotification(int64, int64) error { return nil }
+
+// notificationDelivery e o notificare ajunsă la un cont: cui și de ce tip.
+type notificationDelivery struct {
+	UserID int64
+	Type   domain.NotificationType
+}
+
+func (m *notificationRepoMock) CreateUserNotification(notificationID, userID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.delivered = append(m.delivered, notificationDelivery{UserID: userID, Type: m.types[notificationID]})
+	return nil
+}
+
+// deliveries întoarce o copie a livrărilor de până acum.
+func (m *notificationRepoMock) deliveries() []notificationDelivery {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]notificationDelivery(nil), m.delivered...)
+}
 func (m *notificationRepoMock) GetByUser(userID int64, onlyUnread bool, limit int) ([]domain.UserNotification, error) {
 	if m.getByUser != nil {
 		return m.getByUser(userID, onlyUnread, limit)
