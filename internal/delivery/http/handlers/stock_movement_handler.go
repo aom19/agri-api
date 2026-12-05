@@ -443,12 +443,19 @@ func (h *StockMovementHandler) afterMovement(c *gin.Context, result *usecase.Sto
 		}
 		h.audit.Log("stock", auditID(movement.ResourceID), action, currentActorID(c), changes)
 	}
-	if h.notif != nil && result.BelowMinimum && movement.MovementType != domain.StockMovementIn {
-		h.notif.Emit(
-			domain.NotifStockLow,
-			"Stoc scăzut",
-			fmt.Sprintf("Stocul „%s” a atins nivelul minim (%.2f / %.2f) după o mișcare de stoc", movement.ResourceName, movement.ResultingQuantity, result.Minimum),
-			"stock", strconv.FormatInt(movement.ResourceID, 10),
-		)
+	emitStockLow(h.notif, result)
+}
+
+// emitStockLow anunță adminul și managerul când o ieșire aduce stocul la minim sau sub el.
+func emitStockLow(notif *usecase.NotificationService, result *usecase.StockMovementResult) {
+	movement := result.Movement
+	if notif == nil || !result.BelowMinimum || movement.MovementType == domain.StockMovementIn {
+		return
 	}
+	notif.Emit(
+		domain.NotifStockLow,
+		"Stoc scăzut",
+		fmt.Sprintf("Stocul „%s” a atins nivelul minim (%.2f / %.2f) după o mișcare de stoc", movement.ResourceName, movement.ResultingQuantity, result.Minimum),
+		"stock", strconv.FormatInt(movement.ResourceID, 10),
+	)
 }

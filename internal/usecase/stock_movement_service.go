@@ -393,12 +393,14 @@ type movementSpec struct {
 	DocumentSign     float64
 	FieldOperationID *int64
 	FieldCropID      *int64
-	OperationDate    string
-	Counterparty     string
-	DocumentNumber   string
-	Notes            string
-	ActorID          *int64
-	ReversalOfID     *int64
+	// MachineID: utilajul alimentat (doar la motivul refuel, T59).
+	MachineID      *int64
+	OperationDate  string
+	Counterparty   string
+	DocumentNumber string
+	Notes          string
+	ActorID        *int64
+	ReversalOfID   *int64
 }
 
 // systemMovement e o mișcare generată de aplicație (consum la finalizare, recoltă, stoc inițial),
@@ -459,6 +461,7 @@ func buildMovement(lock *repository.StockLock, spec movementSpec) (*domain.Stock
 		Category:              lock.Category,
 		FieldOperationID:      spec.FieldOperationID,
 		FieldCropID:           spec.FieldCropID,
+		MachineID:             spec.MachineID,
 		MovementType:          spec.Direction,
 		Reason:                spec.Reason,
 		ReasonLabel:           spec.Reason.Label(),

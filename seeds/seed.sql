@@ -14,6 +14,8 @@ BEGIN
     FROM unnest(ARRAY[
         -- analizele AI (T24) se referă la sezoane și se refac la cerere, deci se golesc odată cu ele
         'ai_analyses',
+        -- alimentările (T59) se referă la utilaje, resurse și mișcări de stoc
+        'machine_refuels',
         'field_operation_crews', 'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements',
         'fields',
         'implements', 'machines',

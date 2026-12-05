@@ -3432,6 +3432,242 @@ const docTemplate = `{
                 }
             }
         },
+        "/refuels": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "refuels"
+                ],
+                "summary": "Alimentări pe utilaj",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Utilaj",
+                        "name": "machine_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Combustibil",
+                        "name": "resource_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "De la (YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Până la, inclusiv (YYYY-MM-DD)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include alimentările anulate",
+                        "name": "include_cancelled",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Pagina, de la 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Rânduri pe pagină",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.RefuelPage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "refuels"
+                ],
+                "summary": "Alimentare nouă",
+                "parameters": [
+                    {
+                        "description": "Alimentarea",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.createRefuelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Refuel"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/refuels/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "refuels"
+                ],
+                "summary": "Alimentare",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID alimentare",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Refuel"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/refuels/{id}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "refuels"
+                ],
+                "summary": "Anulare alimentare",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID alimentare",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Refuel"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/reports/compare": {
             "get": {
                 "security": [
@@ -6856,6 +7092,112 @@ const docTemplate = `{
                 "OperatorStatusInactive"
             ]
         },
+        "domain.Refuel": {
+            "type": "object",
+            "properties": {
+                "cancel_movement_id": {
+                    "type": "integer"
+                },
+                "cancelled_at": {
+                    "type": "string"
+                },
+                "cancelled_by_name": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "integer"
+                },
+                "created_by_name": {
+                    "type": "string"
+                },
+                "hour_meter": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "liters": {
+                    "type": "number"
+                },
+                "machine_code": {
+                    "type": "string"
+                },
+                "machine_id": {
+                    "type": "integer"
+                },
+                "machine_name": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "refueled_at": {
+                    "type": "string"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "resource_name": {
+                    "type": "string"
+                },
+                "stock_movement_id": {
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "type": "number"
+                },
+                "unit": {
+                    "type": "string"
+                },
+                "unit_cost": {
+                    "description": "UnitCost / TotalCost: prețul mediu cu care a ieșit combustibilul din stoc.",
+                    "type": "number"
+                }
+            }
+        },
+        "domain.RefuelPage": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.Refuel"
+                    }
+                },
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "summary": {
+                    "$ref": "#/definitions/domain.RefuelSummary"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.RefuelSummary": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "liters": {
+                    "type": "number"
+                },
+                "machines": {
+                    "type": "integer"
+                },
+                "total_cost": {
+                    "type": "number"
+                }
+            }
+        },
         "domain.ReportCompare": {
             "type": "object",
             "properties": {
@@ -8573,6 +8915,10 @@ const docTemplate = `{
                 "planned_start_at": {
                     "type": "string"
                 },
+                "refueled_today_l": {
+                    "description": "RefueledTodayL: litrii alimentați azi utilajului principal (T59), informativ pentru\noperator; null fără utilaj, 0 = „Fără alimentare azi”.",
+                    "type": "number"
+                },
                 "season_name": {
                     "type": "string"
                 },
@@ -8925,6 +9271,29 @@ const docTemplate = `{
                     }
                 },
                 "operation": {}
+            }
+        },
+        "handlers.createRefuelRequest": {
+            "type": "object",
+            "properties": {
+                "hour_meter": {
+                    "type": "number"
+                },
+                "liters": {
+                    "type": "number"
+                },
+                "machine_id": {
+                    "type": "integer"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "refueled_at": {
+                    "type": "string"
+                },
+                "resource_id": {
+                    "type": "integer"
+                }
             }
         },
         "handlers.createStockBatchLine": {

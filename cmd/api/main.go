@@ -87,6 +87,7 @@ func main() {
 	fieldOperationRepo := postgres.NewFieldOperationRepo(sqlDB)
 	fieldOperationService := usecase.NewFieldOperationService(fieldOperationRepo)
 	stockMovementService := usecase.NewStockMovementService(sqlDB, stockMovementRepo)
+	refuelService := usecase.NewRefuelService(sqlDB, postgres.NewRefuelRepo(sqlDB), stockMovementRepo)
 	fieldOperationCompletionService := usecase.NewFieldOperationCompletionService(sqlDB, fieldOperationRepo, stockMovementRepo)
 
 	// 2.6 Audit & Notifications
@@ -231,6 +232,7 @@ func main() {
 		MapService:                      mapService,
 		AiAnalysisService:               aiAnalysisService,
 		SettingsService:                 settingsService,
+		RefuelService:                   refuelService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,
 		AuthService:                     authService,
