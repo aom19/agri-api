@@ -53,6 +53,11 @@ func (service *FieldOperationCompletionService) CompleteForAssignedUser(id int64
 	if err != nil {
 		return nil, err
 	}
+	if existing != nil {
+		if err := ensureMainOperator(existing, userID); err != nil {
+			return nil, err
+		}
+	}
 	return service.complete(existing, completion, actorID, func() (*dto.FieldOperationResponse, error) {
 		return service.ops.GetByIDForAssignedUser(id, userID)
 	})
@@ -74,6 +79,10 @@ func (service *FieldOperationCompletionService) complete(
 		return nil, fmt.Errorf("%w: este anulată", ErrFieldOperationNotCompletable)
 	}
 	if err := validateCompletion(completion); err != nil {
+		return nil, err
+	}
+	crewHours, err := supportCrewHours(existing, completion)
+	if err != nil {
 		return nil, err
 	}
 
@@ -103,6 +112,18 @@ func (service *FieldOperationCompletionService) complete(
 	if completion.MachineHours != nil && *completion.MachineHours > 0 && existing.MachineID != nil {
 		if err := service.ops.AddMachineHours(tx, *existing.MachineID, *completion.MachineHours); err != nil {
 			return nil, err
+		}
+	}
+	for _, crew := range crewHours {
+		if crew.corrected {
+			if err := service.ops.SetCrewHours(tx, existing.ID, crew.crewID, crew.hours); err != nil {
+				return nil, err
+			}
+		}
+		if crew.machineID != nil && crew.hours > 0 {
+			if err := service.ops.AddMachineHours(tx, *crew.machineID, crew.hours); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -180,6 +201,42 @@ func validateCompletion(completion domain.FieldOperationCompletion) error {
 		}
 	}
 	return nil
+}
+
+// crewMachineHours sunt orele utilajului unui echipaj de sprijin, la finalizare.
+type crewMachineHours struct {
+	crewID    int64
+	machineID *int64
+	hours     float64
+	// corrected: orele au fost date explicit (altfel sunt cele ale lucrării).
+	corrected bool
+}
+
+// supportCrewHours stabilește orele fiecărui echipaj de sprijin: cele corectate la finalizare
+// sau, implicit, orele lucrării. Orele se adaugă la contorul utilajului.
+func supportCrewHours(existing *dto.FieldOperationResponse, completion domain.FieldOperationCompletion) ([]crewMachineHours, error) {
+	corrections := map[int64]float64{}
+	for _, item := range completion.CrewHours {
+		if item.MachineHours < 0 {
+			return nil, fmt.Errorf("%w: orele de mașină nu pot fi negative", ErrFieldOperationNotCompletable)
+		}
+		corrections[item.CrewID] = item.MachineHours
+	}
+	result := make([]crewMachineHours, 0, len(existing.SupportCrews))
+	for _, crew := range existing.SupportCrews {
+		item := crewMachineHours{crewID: crew.ID, machineID: crew.MachineID}
+		if hours, ok := corrections[crew.ID]; ok {
+			item.hours, item.corrected = hours, true
+			delete(corrections, crew.ID)
+		} else if completion.MachineHours != nil {
+			item.hours = *completion.MachineHours
+		}
+		result = append(result, item)
+	}
+	if len(corrections) > 0 {
+		return nil, fmt.Errorf("%w: orele sunt pentru un echipaj care nu e al lucrării", ErrFieldOperationNotCompletable)
+	}
+	return result, nil
 }
 
 // fuelUsage este ieșirea de combustibil generată de câmpul „combustibil consumat”, sau nil.
@@ -294,6 +351,11 @@ func (service *FieldOperationCompletionService) EstimateForAssignedUser(id, user
 	existing, err := service.ops.GetByIDForAssignedUser(id, userID)
 	if err != nil {
 		return nil, err
+	}
+	if existing != nil {
+		if err := ensureMainOperator(existing, userID); err != nil {
+			return nil, err
+		}
 	}
 	return service.estimate(existing, areaCompleted)
 }

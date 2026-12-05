@@ -63,9 +63,10 @@ var fieldOperationBaseSelect = `
 		fo.field_id, f.name, f.geometry,
 		` + fieldOperationTypeExpr + `, ` + fieldOperationTypeNameExpr + `,
 		fo.operation_template_id, t.name,
-		fo.machine_id, m.name, ` + archivedAsInactive("m", "asset_status") + `,
-		fo.implement_id, imp.name, ` + archivedAsInactive("imp", "status") + `,
-		fo.operator_id, ` + operatorNameExpr + `,
+		mc.machine_id, m.name, ` + archivedAsInactive("m", "asset_status") + `,
+		mc.implement_id, imp.name, ` + archivedAsInactive("imp", "status") + `,
+		mc.operator_id, ` + operatorNameExpr + `,
+		` + supportCrewsJSONExpr + `,
 		fo.planned_start_at,
 		fo.planned_end_at,
 		fo.area_planned_ha,
@@ -83,13 +84,14 @@ var fieldOperationBaseSelect = `
 		fo.updated_at
 	` + fieldOperationFrom
 
-// fieldOperationFrom sunt tabelele lucrării, comune listei și numărătorilor pe status.
+// fieldOperationFrom sunt tabelele lucrării, comune listei și numărătorilor pe status. Utilajul,
+// echipamentul și operatorul sunt ai echipajului principal.
 const fieldOperationFrom = `
 	FROM field_operations fo
 	JOIN fields f              ON f.id  = fo.field_id
-	LEFT JOIN operation_templates t ON t.id  = fo.operation_template_id
-	LEFT JOIN machines m       ON m.id  = fo.machine_id
-	LEFT JOIN implements imp   ON imp.id = fo.implement_id
+	LEFT JOIN operation_templates t ON t.id  = fo.operation_template_id` + mainCrewJoin + `
+	LEFT JOIN machines m       ON m.id  = mc.machine_id
+	LEFT JOIN implements imp   ON imp.id = mc.implement_id
 	` + operatorJoin + `
 	LEFT JOIN field_crops fc   ON fc.id = fo.field_crop_id
 	LEFT JOIN crops cr         ON cr.id = fc.crop_id
@@ -101,7 +103,7 @@ func scanFieldOperationRow(row interface {
 	Scan(dest ...interface{}) error
 }) (*dto.FieldOperationResponse, error) {
 	var r dto.FieldOperationResponse
-	var fieldGeometry, conflicts []byte
+	var fieldGeometry, conflicts, supportCrews []byte
 	if err := row.Scan(
 		&r.ID,
 		&r.FieldID, &r.FieldName, &fieldGeometry,
@@ -110,6 +112,7 @@ func scanFieldOperationRow(row interface {
 		&r.MachineID, &r.MachineName, &r.MachineStatus,
 		&r.ImplementID, &r.ImplementName, &r.ImplementStatus,
 		&r.OperatorID, &r.OperatorName,
+		&supportCrews,
 		&r.PlannedStartAt,
 		&r.PlannedEndAt,
 		&r.AreaPlannedHa,
@@ -134,6 +137,9 @@ func scanFieldOperationRow(row interface {
 		return nil, err
 	}
 	r.Conflicts = decoded
+	if r.SupportCrews, err = decodeSupportCrews(supportCrews); err != nil {
+		return nil, err
+	}
 	if r.ActualStartAt != nil && r.ActualEndAt != nil && r.ActualEndAt.After(*r.ActualStartAt) {
 		minutes := int64(r.ActualEndAt.Sub(*r.ActualStartAt).Minutes())
 		r.ActualDurationMin = &minutes
@@ -188,14 +194,15 @@ func fieldOperationWhere(filter repository.FieldOperationFilter, withStatus bool
 		}
 		add(" AND "+fieldOperationTypeExpr+" = ANY($%d)", pq.Array(codes))
 	}
+	// utilajul și operatorul se caută în toate echipajele lucrării
 	if filter.MachineID != "" {
-		add(" AND fo.machine_id = $%d", filter.MachineID)
+		add(" AND "+inAnyCrewExpr("machine_id", "$%d::bigint"), filter.MachineID)
 	}
 	if filter.OperatorID != "" {
-		add(" AND fo.operator_id = $%d", filter.OperatorID)
+		add(" AND "+inAnyCrewExpr("operator_id", "$%d::bigint"), filter.OperatorID)
 	}
 	if filter.AssignedUserID > 0 {
-		add(" AND fo.operator_id = $%d", filter.AssignedUserID)
+		add(" AND "+inAnyCrewExpr("operator_id", "$%d"), filter.AssignedUserID)
 	}
 	if filter.PlannedFrom != nil {
 		add(" AND fo.planned_start_at >= $%d", *filter.PlannedFrom)
@@ -204,7 +211,7 @@ func fieldOperationWhere(filter repository.FieldOperationFilter, withStatus bool
 		add(" AND fo.planned_start_at < $%d", *filter.PlannedTo)
 	}
 	where.WriteString(textSearchClause(filter.Search, &args,
-		"f.name", "t.name", "m.name", "imp.name", operatorNameExpr, "cr.name", "fo.notes"))
+		"f.name", "t.name", "m.name", "imp.name", operatorNameExpr, supportCrewNamesExpr, "cr.name", "fo.notes"))
 	return where.String(), args
 }
 
@@ -259,7 +266,7 @@ func (repo *FieldOperationRepo) GetByID(id int64) (*dto.FieldOperationResponse, 
 }
 
 func (repo *FieldOperationRepo) GetByIDForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error) {
-	query := fieldOperationBaseSelect + " AND fo.id = $1 AND fo.operator_id = $2"
+	query := fieldOperationBaseSelect + " AND fo.id = $1 AND " + inAnyCrewExpr("operator_id", "$2")
 	row := repo.db.QueryRow(query, id, userID)
 	item, err := scanFieldOperationRow(row)
 	if err == sql.ErrNoRows {
@@ -271,24 +278,26 @@ func (repo *FieldOperationRepo) GetByIDForAssignedUser(id int64, userID int64) (
 	return item, nil
 }
 
+// Create salvează lucrarea și echipajele ei într-o singură tranzacție.
 func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
 	query := `
 		INSERT INTO field_operations (
 			field_id, operation_type, operation_template_id,
-			machine_id, implement_id, operator_id,
 			planned_start_at, planned_end_at, area_planned_ha,
 			notes, status, field_crop_id
-		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11,
-			CASE WHEN $13 THEN NULL ELSE COALESCE($12, (` + openFieldCropExpr + `)) END)
+		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8,
+			CASE WHEN $10 THEN NULL ELSE COALESCE($9, (` + openFieldCropExpr + `)) END)
 		RETURNING id, created_at, updated_at
 	`
-	return repo.db.QueryRow(query,
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := tx.QueryRow(query,
 		op.FieldID,
 		op.OperationType,
 		op.OperationTemplateID,
-		op.MachineID,
-		op.ImplementID,
-		op.OperatorID,
 		op.PlannedStartAt,
 		op.PlannedEndAt,
 		op.AreaPlannedHa,
@@ -296,56 +305,62 @@ func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
 		op.Status,
 		op.FieldCropID,
 		op.FieldCropNone,
-	).Scan(&op.ID, &op.CreatedAt, &op.UpdatedAt)
+	).Scan(&op.ID, &op.CreatedAt, &op.UpdatedAt); err != nil {
+		return err
+	}
+	if err := writeCrews(tx, op.ID, op); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // openFieldCropExpr este cultura deschisă a terenului ($1): cel mult una, prin indexul unic
 // parțial. Lucrarea se leagă de ea când nu primește explicit o cultură.
 const openFieldCropExpr = `SELECT fc.id FROM field_crops fc WHERE fc.field_id = $1 AND fc.status = 'open'`
 
+// Update salvează lucrarea și echipajele ei într-o singură tranzacție.
 func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) error {
 	query := `
 		UPDATE field_operations SET
 			field_id              = $1,
 			operation_type        = NULLIF($2, ''),
 			operation_template_id = $3,
-			machine_id            = $4,
-			implement_id          = $5,
-			operator_id           = $6,
-			planned_start_at      = $7,
-			planned_end_at        = $8,
-			area_planned_ha       = $9,
-			notes                 = $10,
-			status                = $11::text,
+			planned_start_at      = $4,
+			planned_end_at        = $5,
+			area_planned_ha       = $6,
+			notes                 = $7,
+			status                = $8::text,
 			field_crop_id         = CASE
-				WHEN $14 THEN NULL
+				WHEN $11 THEN NULL
 				-- fără cultură explicită: păstrează legătura dacă terenul nu s-a schimbat,
 				-- altfel cultura deschisă a noului teren
-				ELSE COALESCE($13, CASE WHEN field_id = $1 THEN field_crop_id END, (` + openFieldCropExpr + `))
+				ELSE COALESCE($10, CASE WHEN field_id = $1 THEN field_crop_id END, (` + openFieldCropExpr + `))
 			END,
 			actual_start_at       = CASE
-				WHEN $11::text IN ('in_progress', 'completed') AND actual_start_at IS NULL THEN COALESCE(planned_start_at, NOW())
+				WHEN $8::text IN ('in_progress', 'completed') AND actual_start_at IS NULL THEN COALESCE(planned_start_at, NOW())
 				ELSE actual_start_at
 			END,
 			actual_end_at         = CASE
-				WHEN $11::text = 'completed' AND actual_end_at IS NULL THEN NOW()
-				WHEN $11::text <> 'completed' THEN NULL
+				WHEN $8::text = 'completed' AND actual_end_at IS NULL THEN NOW()
+				WHEN $8::text <> 'completed' THEN NULL
 				ELSE actual_end_at
 			END,
 			overdue_notified_at   = CASE
-				WHEN planned_end_at IS DISTINCT FROM $8 THEN NULL
+				WHEN planned_end_at IS DISTINCT FROM $5 THEN NULL
 				ELSE overdue_notified_at
 			END,
 			updated_at            = NOW()
-		WHERE id = $12 AND deleted_at IS NULL
+		WHERE id = $9 AND deleted_at IS NULL
 	`
-	_, err := repo.db.Exec(query,
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(query,
 		op.FieldID,
 		op.OperationType,
 		op.OperationTemplateID,
-		op.MachineID,
-		op.ImplementID,
-		op.OperatorID,
 		op.PlannedStartAt,
 		op.PlannedEndAt,
 		op.AreaPlannedHa,
@@ -354,8 +369,13 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 		id,
 		op.FieldCropID,
 		op.FieldCropNone,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	if err := writeCrews(tx, id, op); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (repo *FieldOperationRepo) UpdateStatus(id int64, status domain.FieldOperationStatus) error {
@@ -383,14 +403,19 @@ func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.Overd
 			fo.id,
 			f.name,
 			` + fieldOperationTypeNameExpr + `,
-			fo.operator_id,
+			mc.operator_id,
 			` + operatorNameExpr + `,
-			CASE WHEN ou.deleted_at IS NULL THEN ou.id END,
+			ARRAY(
+				SELECT c.operator_id FROM field_operation_crews c
+				JOIN users cu ON cu.id = c.operator_id AND cu.deleted_at IS NULL
+				WHERE c.field_operation_id = fo.id
+				ORDER BY c.position, c.id
+			),
 			fo.planned_start_at,
 			fo.planned_end_at
 		FROM field_operations fo
 		JOIN fields f           ON f.id  = fo.field_id
-		` + operatorJoin + `
+		` + mainCrewJoin + operatorJoin + `
 		WHERE fo.deleted_at IS NULL
 		  AND fo.status = $1
 		  AND fo.planned_end_at IS NOT NULL
@@ -413,7 +438,7 @@ func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.Overd
 			&item.OperationTypeName,
 			&item.OperatorID,
 			&item.OperatorName,
-			&item.OperatorUserID,
+			pq.Array(&item.OperatorUserIDs),
 			&item.PlannedStartAt,
 			&item.PlannedEndAt,
 		); err != nil {
@@ -488,14 +513,16 @@ func (repo *FieldOperationRepo) GetAssetCompatibility(templateID int64, machineI
 	return &c, nil
 }
 
-func (repo *FieldOperationRepo) ArchivedReferences(op *domain.FieldOperation) ([]string, error) {
+func (repo *FieldOperationRepo) ArchivedReferences(refs repository.FieldOperationReferences) ([]string, error) {
 	rows, err := repo.db.Query(`
 		SELECT 'terenul' FROM fields WHERE id::text = $1 AND deleted_at IS NOT NULL
 		UNION ALL SELECT 'template-ul' FROM operation_templates WHERE id = $2 AND deleted_at IS NOT NULL
-		UNION ALL SELECT 'mașina' FROM machines WHERE id = $3 AND deleted_at IS NOT NULL
-		UNION ALL SELECT 'echipamentul' FROM implements WHERE id = $4 AND deleted_at IS NOT NULL
-		UNION ALL SELECT 'operatorul' FROM users WHERE id = $5 AND deleted_at IS NOT NULL`,
-		op.FieldID, op.OperationTemplateID, op.MachineID, op.ImplementID, op.OperatorID)
+		UNION ALL (SELECT 'mașina ' || name FROM machines WHERE id = ANY($3) AND deleted_at IS NOT NULL ORDER BY name)
+		UNION ALL (SELECT 'echipamentul ' || name FROM implements WHERE id = ANY($4) AND deleted_at IS NOT NULL ORDER BY name)
+		UNION ALL (SELECT 'operatorul ' || `+userNameExpr("u", "up")+`
+			FROM users u LEFT JOIN user_profiles up ON up.user_id = u.id
+			WHERE u.id = ANY($5) AND u.deleted_at IS NOT NULL ORDER BY 1)`,
+		refs.FieldID, refs.TemplateID, pq.Array(refs.MachineIDs), pq.Array(refs.ImplementIDs), pq.Array(refs.OperatorIDs))
 	if err != nil {
 		return nil, err
 	}

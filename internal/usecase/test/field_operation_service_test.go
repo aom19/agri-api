@@ -16,6 +16,7 @@ func readyOperation() *dto.FieldOperationResponse {
 		ID: 1, Status: string(domain.FieldOperationStatusPlanned),
 		MachineID: ptr(int64(1)), MachineStatus: ptr("active"),
 		ImplementID: ptr(int64(1)), ImplementStatus: ptr("active"),
+		OperatorID: ptr(int64(7)),
 	}
 }
 
@@ -237,6 +238,7 @@ func TestFieldOperationService_StartBlockedByBusyResources(t *testing.T) {
 	busy := []dto.FieldOperationConflict{{
 		OperationID: 12, FieldName: "Tarla Mare", OperationTypeName: "Pregătire sol",
 		Status: "in_progress", Resources: []string{dto.ConflictResourceOperator, dto.ConflictResourceMachine},
+		Shared: []dto.SharedResource{{Kind: dto.ConflictResourceOperator, Name: "Ion Pop"}, {Kind: dto.ConflictResourceMachine, Name: "JD 6R"}},
 	}}
 	started := false
 	repo := &fieldOperationRepoMock{
@@ -257,7 +259,7 @@ func TestFieldOperationService_StartBlockedByBusyResources(t *testing.T) {
 	if err.Error() != want {
 		t.Errorf("mesaj:\n got %q\nwant %q", err.Error(), want)
 	}
-	if asked.ExcludeID != 1 || asked.OperatorID == nil || *asked.OperatorID != 7 || asked.MachineID == nil {
+	if asked.ExcludeID != 1 || len(asked.OperatorIDs) != 1 || asked.OperatorIDs[0] != 7 || len(asked.MachineIDs) != 1 {
 		t.Errorf("căutarea trebuie să excludă lucrarea și să trimită resursele ei: %+v", asked)
 	}
 
@@ -291,17 +293,17 @@ func TestFieldOperationService_FindConflicts(t *testing.T) {
 	svc := usecase.NewFieldOperationService(repo)
 	start := time.Date(2026, 10, 20, 7, 0, 0, 0, time.UTC)
 
-	if got, err := svc.FindConflicts(repository.FieldOperationConflictQuery{OperatorID: ptr(int64(1))}); err != nil || len(got) != 0 || called {
+	if got, err := svc.FindConflicts(repository.FieldOperationConflictQuery{OperatorIDs: []int64{1}}); err != nil || len(got) != 0 || called {
 		t.Errorf("fără dată de început nu se caută: %v, %v", err, got)
 	}
 	if got, err := svc.FindConflicts(repository.FieldOperationConflictQuery{StartAt: start}); err != nil || len(got) != 0 || called {
 		t.Errorf("fără resurse nu se caută: %v, %v", err, got)
 	}
 	before := start.Add(-time.Hour)
-	if _, err := svc.FindConflicts(repository.FieldOperationConflictQuery{StartAt: start, EndAt: &before, MachineID: ptr(int64(1))}); !errors.Is(err, usecase.ErrFieldOperationBadDates) {
+	if _, err := svc.FindConflicts(repository.FieldOperationConflictQuery{StartAt: start, EndAt: &before, MachineIDs: []int64{1}}); !errors.Is(err, usecase.ErrFieldOperationBadDates) {
 		t.Errorf("sfârșit înainte de început: %v", err)
 	}
-	if got, err := svc.FindConflicts(repository.FieldOperationConflictQuery{StartAt: start, MachineID: ptr(int64(1))}); err != nil || len(got) != 1 {
+	if got, err := svc.FindConflicts(repository.FieldOperationConflictQuery{StartAt: start, MachineIDs: []int64{1}}); err != nil || len(got) != 1 {
 		t.Errorf("FindConflicts: %v, %v", err, got)
 	}
 }

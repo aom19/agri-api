@@ -176,11 +176,12 @@ func (repo *MapRepo) ListFieldWorks(fieldID string, limit int) ([]domain.MapFiel
 	rows, err := repo.db.Query(`
 		SELECT fo.id, `+fieldOperationTypeExpr+`, `+fieldOperationTypeNameExpr+`, t.name, fo.status,
 			fo.planned_start_at, fo.planned_end_at, fo.actual_start_at, fo.actual_end_at,
-			m.name, imp.name, CASE WHEN fo.operator_id IS NULL THEN NULL ELSE `+operatorNameExpr+` END
+			m.name, imp.name, CASE WHEN mc.operator_id IS NULL THEN NULL ELSE `+operatorNameExpr+` END
 		FROM field_operations fo
 		LEFT JOIN operation_templates t ON t.id = fo.operation_template_id
-		LEFT JOIN machines m            ON m.id = fo.machine_id
-		LEFT JOIN implements imp        ON imp.id = fo.implement_id
+		`+mainCrewJoin+`
+		LEFT JOIN machines m            ON m.id = mc.machine_id
+		LEFT JOIN implements imp        ON imp.id = mc.implement_id
 		`+operatorJoin+`
 		WHERE fo.deleted_at IS NULL AND fo.status <> 'canceled' AND fo.field_id::text = $1
 		ORDER BY `+mapWorkStartExpr+` DESC, fo.id DESC

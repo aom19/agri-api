@@ -36,10 +36,11 @@ func TestAiAnalysisRepo_SeasonRows(t *testing.T) {
 			deletedAt = "2026-06-01"
 		}
 		id := insertID(t, db, `
-			INSERT INTO field_operations (field_id, field_crop_id, operation_template_id, operation_type, machine_id, status,
+			INSERT INTO field_operations (field_id, field_crop_id, operation_template_id, operation_type, status,
 				planned_start_at, area_planned_ha, area_completed_ha, deleted_at)
-			VALUES ($1, $2, $3, CASE WHEN $3::bigint IS NULL THEN 'soil_preparation' END, $4, $5, '2026-04-01', 10, 10, $6)
-			RETURNING id`, north, fieldCrop, templateID, tractor, status, deletedAt)
+			VALUES ($1, $2, $3, CASE WHEN $3::bigint IS NULL THEN 'soil_preparation' END, $4, '2026-04-01', 10, 10, $5)
+			RETURNING id`, north, fieldCrop, templateID, status, deletedAt)
+		insertCrew(t, db, id, "main", &tractor, nil)
 		if _, err := db.Exec(`
 			INSERT INTO stock_movements (resource_id, field_operation_id, field_crop_id, movement_type, reason, quantity_delta, resulting_quantity, total_cost)
 			VALUES ($1, $2, $3, 'out', 'consumption', $4, 0, $5)`, fuel, id, fieldCrop, -liters, cost); err != nil {

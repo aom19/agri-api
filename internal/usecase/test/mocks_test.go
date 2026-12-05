@@ -401,7 +401,8 @@ type fieldOperationRepoMock struct {
 	create                 func(*domain.FieldOperation) error
 	update                 func(int64, *domain.FieldOperation) error
 	getAssetCompatibility  func(int64, *int64, *int64) (*domain.AssetCompatibility, error)
-	archivedReferences     func(*domain.FieldOperation) ([]string, error)
+	archivedReferences     func(repository.FieldOperationReferences) ([]string, error)
+	setCrewHours           func(*sql.Tx, int64, int64, float64) error
 	getTemplateType        func(int64) (domain.OperationType, error)
 	updateStatus           func(int64, domain.FieldOperationStatus) error
 	markStarted            func(int64, time.Time) error
@@ -462,11 +463,17 @@ func (m *fieldOperationRepoMock) GetAssetCompatibility(templateID int64, machine
 	return &domain.AssetCompatibility{}, nil
 }
 
-func (m *fieldOperationRepoMock) ArchivedReferences(op *domain.FieldOperation) ([]string, error) {
+func (m *fieldOperationRepoMock) ArchivedReferences(refs repository.FieldOperationReferences) ([]string, error) {
 	if m.archivedReferences != nil {
-		return m.archivedReferences(op)
+		return m.archivedReferences(refs)
 	}
 	return nil, nil
+}
+func (m *fieldOperationRepoMock) SetCrewHours(tx *sql.Tx, operationID, crewID int64, hours float64) error {
+	if m.setCrewHours != nil {
+		return m.setCrewHours(tx, operationID, crewID, hours)
+	}
+	return nil
 }
 
 // GetTemplateOperationType: implicit, orice template există și are tipul Semănat.

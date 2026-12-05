@@ -16,7 +16,7 @@ func inProgressOperation() *dto.FieldOperationResponse {
 	start := time.Now().Add(-2 * time.Hour)
 	return &dto.FieldOperationResponse{
 		ID: 1, Status: string(domain.FieldOperationStatusInProgress),
-		MachineID: ptr(int64(4)), OperationTemplateID: ptr(int64(3)),
+		MachineID: ptr(int64(4)), OperationTemplateID: ptr(int64(3)), OperatorID: ptr(int64(7)),
 		AreaPlannedHa: ptr(10.0), ActualStartAt: &start,
 	}
 }

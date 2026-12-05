@@ -178,6 +178,13 @@ definitions:
       unit:
         type: string
     type: object
+  domain.CrewHours:
+    properties:
+      crew_id:
+        type: integer
+      machine_hours:
+        type: number
+    type: object
   domain.Crop:
     properties:
       category:
@@ -1881,9 +1888,42 @@ definitions:
         items:
           type: string
         type: array
+      shared:
+        description: 'Shared sunt resursele comune, cu nume: operatorul Ion Pop, mașina
+          JD 6R etc.'
+        items:
+          $ref: '#/definitions/dto.SharedResource'
+        type: array
       start_at:
         type: string
       status:
+        type: string
+    type: object
+  dto.FieldOperationCrewResponse:
+    properties:
+      id:
+        type: integer
+      implement_id:
+        type: integer
+      implement_name:
+        type: string
+      implement_status:
+        type: string
+      machine_hours:
+        description: MachineHours sunt orele utilajului corectate de manager; lipsă
+          = orele lucrării.
+        type: number
+      machine_id:
+        type: integer
+      machine_name:
+        type: string
+      machine_status:
+        type: string
+      operator_id:
+        type: integer
+      operator_name:
+        type: string
+      role:
         type: string
     type: object
   dto.FieldOperationResponse:
@@ -1933,6 +1973,7 @@ definitions:
       machine_hours:
         type: number
       machine_id:
+        description: Machine*, Implement* și Operator* sunt echipajul principal.
         type: integer
       machine_name:
         type: string
@@ -1962,7 +2003,20 @@ definitions:
         type: string
       status:
         type: string
+      support_crews:
+        description: SupportCrews sunt echipajele de sprijin (transport, aprovizionare),
+          în ordinea lor.
+        items:
+          $ref: '#/definitions/dto.FieldOperationCrewResponse'
+        type: array
       updated_at:
+        type: string
+    type: object
+  dto.SharedResource:
+    properties:
+      kind:
+        type: string
+      name:
         type: string
     type: object
   handlers.CreateAiAnalysisRequest:
@@ -2155,6 +2209,12 @@ definitions:
         type: number
       consume_from_template:
         type: boolean
+      crew_hours:
+        description: Orele utilajelor din echipajele de sprijin, dacă diferă de ale
+          lucrării.
+        items:
+          $ref: '#/definitions/domain.CrewHours'
+        type: array
       fuel_resource_id:
         type: integer
       fuel_used_l:
@@ -3479,26 +3539,35 @@ paths:
       - field-operations
   /field-operations/conflicts:
     get:
-      description: Lucrările planificate sau în lucru care folosesc același operator,
-        aceeași mașină sau același echipament într-un interval suprapus. Avertisment
-        pentru formular; salvarea nu e blocată.
+      description: Lucrările planificate sau în lucru care folosesc unul din operatorii,
+        utilajele sau echipamentele date (din toate echipajele lucrării) într-un interval
+        suprapus. Avertisment pentru formular; salvarea nu e blocată.
       parameters:
       - description: Lucrarea editată (nu intră în rezultat)
         in: query
         name: exclude_id
         type: integer
-      - description: Operator
+      - collectionFormat: multi
+        description: Operatori (repetat sau separați prin virgulă)
         in: query
+        items:
+          type: integer
         name: operator_id
-        type: integer
-      - description: Mașină
+        type: array
+      - collectionFormat: multi
+        description: Utilaje (repetat sau separate prin virgulă)
         in: query
+        items:
+          type: integer
         name: machine_id
-        type: integer
-      - description: Echipament
+        type: array
+      - collectionFormat: multi
+        description: Echipamente (repetat sau separate prin virgulă)
         in: query
+        items:
+          type: integer
         name: implement_id
-        type: integer
+        type: array
       - description: Începutul planificat (RFC3339)
         in: query
         name: planned_start_at

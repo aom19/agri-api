@@ -23,15 +23,17 @@ type fieldOpRepoFake struct {
 	operatorOf map[int64]int64
 	lastFilter repository.FieldOperationFilter
 	err        error
+	// findConflicts, când e setat, primește cererea de suprapuneri.
+	findConflicts func(repository.FieldOperationConflictQuery)
 }
 
 func newFieldOpRepoFake() *fieldOpRepoFake {
 	active := string(domain.AssetStatusActive)
-	machine := int64(4)
+	machine, operator := int64(4), int64(7)
 	return &fieldOpRepoFake{
 		items: map[int64]*dto.FieldOperationResponse{
-			1: {ID: 1, FieldID: "f1", FieldName: "Lot 1", Status: "planned", MachineID: &machine, MachineStatus: &active},
-			2: {ID: 2, FieldID: "f1", FieldName: "Lot 1", Status: "in_progress"},
+			1: {ID: 1, FieldID: "f1", FieldName: "Lot 1", Status: "planned", MachineID: &machine, MachineStatus: &active, OperatorID: &operator},
+			2: {ID: 2, FieldID: "f1", FieldName: "Lot 1", Status: "in_progress", OperatorID: &operator},
 			3: {ID: 3, FieldID: "f1", FieldName: "Lot 1", Status: "completed"},
 		},
 		operatorOf: map[int64]int64{1: 7, 2: 7},
@@ -72,8 +74,23 @@ func (r *fieldOpRepoFake) Create(op *domain.FieldOperation) error {
 	r.items[9] = &dto.FieldOperationResponse{
 		ID: 9, FieldID: op.FieldID, FieldName: "Lot 1", OperationTypeName: "Semănat",
 		Status: string(op.Status), OperatorID: op.OperatorID, PlannedStartAt: op.PlannedStartAt,
+		SupportCrews: supportCrewResponses(op.SupportCrews),
 	}
 	return nil
+}
+
+// supportCrewResponses: echipajele de sprijin salvate, cu id-uri de la 100.
+func supportCrewResponses(crews *[]domain.FieldOperationCrew) []dto.FieldOperationCrewResponse {
+	result := []dto.FieldOperationCrewResponse{}
+	if crews == nil {
+		return result
+	}
+	for i, crew := range *crews {
+		result = append(result, dto.FieldOperationCrewResponse{
+			ID: int64(100 + i), Role: string(crew.Role), MachineID: crew.MachineID, OperatorID: crew.OperatorID,
+		})
+	}
+	return result
 }
 
 // Update înlocuiește rândul, ca Postgres: ce a citit handler-ul înainte rămâne neschimbat.
@@ -81,6 +98,9 @@ func (r *fieldOpRepoFake) Update(id int64, op *domain.FieldOperation) error {
 	updated := *r.items[id]
 	updated.Status = string(op.Status)
 	updated.OperatorID = op.OperatorID
+	if op.SupportCrews != nil {
+		updated.SupportCrews = supportCrewResponses(op.SupportCrews)
+	}
 	r.items[id] = &updated
 	return nil
 }
@@ -92,10 +112,13 @@ func (r *fieldOpRepoFake) Delete(id int64) error {
 	delete(r.items, id)
 	return nil
 }
-func (r *fieldOpRepoFake) ArchivedReferences(*domain.FieldOperation) ([]string, error) {
+func (r *fieldOpRepoFake) ArchivedReferences(repository.FieldOperationReferences) ([]string, error) {
 	return nil, nil
 }
-func (r *fieldOpRepoFake) FindConflicts(repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
+func (r *fieldOpRepoFake) FindConflicts(q repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
+	if r.findConflicts != nil {
+		r.findConflicts(q)
+	}
 	return []dto.FieldOperationConflict{{OperationID: 2, Resources: []string{"machine"}}}, nil
 }
 func (r *fieldOpRepoFake) InProgressConflicts(repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
@@ -369,5 +392,79 @@ func TestFieldOperationHandler_StatusCounts(t *testing.T) {
 		if rec := do(t, r, http.MethodGet, "/ops?sort="+sort, ""); rec.Code != http.StatusOK {
 			t.Errorf("sort=%s: %d", sort, rec.Code)
 		}
+	}
+}
+
+// T55: lucrarea primește echipajele de sprijin; fiecare operator e anunțat cu rolul lui, iar la
+// pornire află toți cei din echipaje (în afară de cine a pornit-o).
+func TestFieldOperationHandler_SupportCrews(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	r, notifs := fieldOpRouter(repo, asUser("1", "manager"))
+
+	body := `{"field_id":"f1","operation_type":"harvesting","operator_id":5,"machine_id":4,
+		"support_crews":[{"role":"transport","machine_id":6,"operator_id":6}]}`
+	rec := do(t, r, http.MethodPost, "/ops", body)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"support_crews":[{"id":100,"role":"transport"`) {
+		t.Fatalf("creare cu transport: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) == 2 })
+	got := map[notificationDelivery]bool{}
+	for _, d := range notifs.deliveries() {
+		got[d] = true
+	}
+	if !got[notificationDelivery{UserID: 5, Type: domain.NotifOperationAssigned}] || !got[notificationDelivery{UserID: 6, Type: domain.NotifOperationAssigned}] {
+		t.Errorf("ambii operatori primesc lucrarea: %+v", notifs.deliveries())
+	}
+
+	// operatorul de transport e scos: află că lucrarea nu mai e a lui
+	if rec := do(t, r, http.MethodPatch, "/ops/9", `{"field_id":"f1","operation_type":"harvesting","operator_id":5,"support_crews":[]}`); rec.Code != http.StatusOK {
+		t.Fatalf("editare: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) == 3 })
+	if last := notifs.deliveries()[2]; last != (notificationDelivery{UserID: 6, Type: domain.NotifOperationUnassigned}) {
+		t.Errorf("6 e scos din lucrare: %+v", last)
+	}
+
+	for _, invalid := range []string{
+		`{"field_id":"f1","operation_type":"harvesting","support_crews":[{"role":"main","machine_id":6}]}`,
+		`{"field_id":"f1","operation_type":"harvesting","support_crews":[{"role":"transport"}]}`,
+		`{"field_id":"f1","operation_type":"harvesting","machine_id":4,"support_crews":[{"role":"supply","machine_id":4}]}`,
+	} {
+		if rec := do(t, r, http.MethodPost, "/ops", invalid); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: vreau 400, am %d", invalid, rec.Code)
+		}
+	}
+}
+
+// Operatorul dintr-un echipaj de sprijin vede lucrarea, dar n-o pornește și n-o finalizează (403).
+func TestFieldOperationHandler_SupportOperatorForbidden(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	repo.operatorOf[1] = 8 // 8 e pe transport; principalul lucrării 1 e operatorul 7
+	operator, _ := fieldOpRouter(repo, asUser("8", "operator"))
+
+	if rec := do(t, operator, http.MethodGet, "/ops/1", ""); rec.Code != http.StatusOK {
+		t.Errorf("operatorul de transport vede lucrarea: %d", rec.Code)
+	}
+	if rec := do(t, operator, http.MethodPatch, "/ops/1/start", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("pornire de pe transport: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, operator, http.MethodPatch, "/ops/1/complete", `{}`); rec.Code != http.StatusForbidden {
+		t.Errorf("finalizare de pe transport: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Suprapunerile din formular primesc resursele tuturor echipajelor: parametri repetați sau cu virgulă.
+func TestFieldOperationHandler_ConflictsForAllCrews(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	var asked repository.FieldOperationConflictQuery
+	repo.findConflicts = func(q repository.FieldOperationConflictQuery) { asked = q }
+	r, _ := fieldOpRouter(repo, asUser("1", "admin"))
+
+	rec := do(t, r, http.MethodGet, "/ops/conflicts?machine_id=4,6&machine_id=7&operator_id=5&operator_id=6&planned_start_at=2026-05-01T08:00:00Z", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("conflicte: %d %s", rec.Code, rec.Body)
+	}
+	if len(asked.MachineIDs) != 3 || asked.MachineIDs[2] != 7 || len(asked.OperatorIDs) != 2 {
+		t.Errorf("resursele cerute: %+v", asked)
 	}
 }

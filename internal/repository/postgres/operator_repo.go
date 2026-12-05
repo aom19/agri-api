@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lib/pq"
@@ -21,14 +22,26 @@ func NewOperatorRepo(db *sql.DB) *OperatorRepo {
 	return &OperatorRepo{db: db}
 }
 
-// Operatorul unei lucrări (alias `fo`) este un utilizator: ou = users, oup = user_profiles.
+// mainCrewJoin este echipajul principal al lucrării (alias `fo`): mc = field_operation_crews.
+// Utilajul, echipamentul și operatorul afișați ai unei lucrări sunt ai lui.
+const mainCrewJoin = `
+	LEFT JOIN field_operation_crews mc ON mc.field_operation_id = fo.id AND mc.role = 'main'`
+
+// Operatorul echipajului principal (mainCrewJoin trebuie să fie înainte) este un utilizator:
+// ou = users, oup = user_profiles.
 const operatorJoin = `
-	LEFT JOIN users ou          ON ou.id = fo.operator_id
+	LEFT JOIN users ou          ON ou.id = mc.operator_id
 	LEFT JOIN user_profiles oup ON oup.user_id = ou.id`
 
 // operatorNameExpr este numele operatorului (alias-uri ou/oup): prenume + nume din profil sau,
 // în lipsă, e-mailul contului.
-const operatorNameExpr = `COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', oup.first_name, oup.last_name)), ''), ou.email)`
+var operatorNameExpr = userNameExpr("ou", "oup")
+
+// userNameExpr este numele unui cont (alias-urile tabelelor users și user_profiles date):
+// prenume + nume din profil sau, în lipsă, e-mailul.
+func userNameExpr(user, profile string) string {
+	return fmt.Sprintf(`COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', %[2]s.first_name, %[2]s.last_name)), ''), %[1]s.email)`, user, profile)
+}
 
 // operatorUsersFrom sunt conturile cu rolul operator (alias u).
 const operatorUsersFrom = `users u JOIN roles r ON r.id = u.role_id AND r.code = 'operator'`

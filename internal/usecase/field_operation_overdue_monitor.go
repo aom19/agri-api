@@ -103,10 +103,8 @@ func (m *FieldOperationOverdueMonitor) notifyOverdue(op dto.OverdueFieldOperatio
 	exceededBy := now.Sub(op.PlannedEndAt)
 
 	if m.notif != nil {
-		var recipients []int64
-		if op.OperatorUserID != nil {
-			recipients = append(recipients, *op.OperatorUserID)
-		}
+		// toți operatorii lucrării, din toate echipajele: transportul rămâne și el mai mult pe teren
+		recipients := op.OperatorUserIDs
 		if err := m.notif.EmitToAudience(
 			domain.NotifOperationOverdue,
 			"Timp estimat de lucru depășit",

@@ -14,7 +14,7 @@ BEGIN
     FROM unnest(ARRAY[
         -- analizele AI (T24) se referă la sezoane și se refac la cerere, deci se golesc odată cu ele
         'ai_analyses',
-        'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements',
+        'field_operation_crews', 'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements',
         'fields',
         'implements', 'machines',
         'template_resources', 'template_machine_types', 'template_implement_types',

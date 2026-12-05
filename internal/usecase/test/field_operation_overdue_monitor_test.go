@@ -46,7 +46,7 @@ func TestBuildOverdueMessage(t *testing.T) {
 func TestFieldOperationOverdueMonitor_RunOnce(t *testing.T) {
 	now := time.Now()
 	overdue := []dto.OverdueFieldOperation{
-		{ID: 1, FieldName: "Lot 1", OperationTypeName: "Arat", PlannedEndAt: now.Add(-time.Hour), OperatorUserID: ptr(int64(7))},
+		{ID: 1, FieldName: "Lot 1", OperationTypeName: "Arat", PlannedEndAt: now.Add(-time.Hour), OperatorUserIDs: []int64{7}},
 		{ID: 2, FieldName: "Lot 2", OperationTypeName: "Semănat", PlannedEndAt: now.Add(-2 * time.Hour)},
 	}
 	var marked []int64

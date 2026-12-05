@@ -4,8 +4,12 @@ import (
 	"agri-api/internal/domain"
 	"agri-api/internal/dto"
 	"database/sql"
+	"errors"
 	"time"
 )
+
+// ErrCrewDuplicate: același operator, utilaj sau echipament apare în două echipaje ale lucrării.
+var ErrCrewDuplicate = errors.New("același operator, utilaj sau echipament apare în două echipaje ale lucrării")
 
 // FieldOperationSort este ordonarea listei de lucrări.
 type FieldOperationSort string
@@ -27,8 +31,10 @@ type FieldOperationFilter struct {
 	FieldID        string
 	OperationType  string
 	OperationGroup string
-	MachineID      string
-	OperatorID     string
+	// MachineID / OperatorID: lucrările unde utilajul sau operatorul e în oricare echipaj.
+	MachineID  string
+	OperatorID string
+	// AssignedUserID: lucrările operatorului conectat, din oricare echipaj.
 	AssignedUserID int64
 	// PlannedFrom / PlannedTo: începutul planificat în [PlannedFrom, PlannedTo).
 	PlannedFrom *time.Time
@@ -40,14 +46,30 @@ type FieldOperationFilter struct {
 }
 
 // FieldOperationConflictQuery descrie o lucrare (salvată sau doar în formular) pentru care se
-// caută suprapuneri: resursele ei și intervalul planificat. ExcludeID e lucrarea însăși, la editare.
+// caută suprapuneri: resursele tuturor echipajelor ei și intervalul planificat. ExcludeID e
+// lucrarea însăși, la editare.
 type FieldOperationConflictQuery struct {
-	ExcludeID   int64
-	OperatorID  *int64
-	MachineID   *int64
-	ImplementID *int64
-	StartAt     time.Time
-	EndAt       *time.Time
+	ExcludeID    int64
+	OperatorIDs  []int64
+	MachineIDs   []int64
+	ImplementIDs []int64
+	StartAt      time.Time
+	EndAt        *time.Time
+}
+
+// IsEmpty spune dacă lucrarea nu are nicio resursă.
+func (q FieldOperationConflictQuery) IsEmpty() bool {
+	return len(q.OperatorIDs) == 0 && len(q.MachineIDs) == 0 && len(q.ImplementIDs) == 0
+}
+
+// FieldOperationReferences sunt elementele alese pe o lucrare care trebuie să nu fie șterse:
+// terenul, template-ul și resursele din toate echipajele. Câmpurile goale nu se verifică.
+type FieldOperationReferences struct {
+	FieldID      string
+	TemplateID   *int64
+	MachineIDs   []int64
+	ImplementIDs []int64
+	OperatorIDs  []int64
 }
 
 type FieldOperationRepository interface {
@@ -57,6 +79,7 @@ type FieldOperationRepository interface {
 	// CountByStatus numără lucrările filtrului pe fiecare status (statusurile din filtru sunt ignorate).
 	CountByStatus(filter FieldOperationFilter) (map[string]int, error)
 	GetByID(id int64) (*dto.FieldOperationResponse, error)
+	// GetByIDForAssignedUser: lucrarea, dacă operatorul dat e în oricare echipaj al ei.
 	GetByIDForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error)
 	Create(op *domain.FieldOperation) error
 	Update(id int64, op *domain.FieldOperation) error
@@ -68,15 +91,17 @@ type FieldOperationRepository interface {
 	// GetAssetCompatibility returnează tipurile de mașini și echipamente acceptate de template
 	// și tipurile mașinii și echipamentului date (nil = neales).
 	GetAssetCompatibility(templateID int64, machineID, implementID *int64) (*domain.AssetCompatibility, error)
-	// ArchivedReferences întoarce, dintre terenul, template-ul, mașina, echipamentul și operatorul
-	// operațiunii, pe cele șterse (arhivate); câmpurile goale nu se verifică.
-	ArchivedReferences(op *domain.FieldOperation) ([]string, error)
+	// ArchivedReferences întoarce, dintre terenul, template-ul, mașinile, echipamentele și
+	// operatorii dați, pe cei șterși (arhivați).
+	ArchivedReferences(refs FieldOperationReferences) ([]string, error)
 	// GetTemplateOperationType returnează tipul template-ului (gol = template inexistent).
 	GetTemplateOperationType(templateID int64) (domain.OperationType, error)
 	// GetTemplateResources returnează normele de consum ale șablonului (resurse + prețuri).
 	GetTemplateResources(templateID int64) ([]domain.TemplateResourceUsage, error)
 	// AddMachineHours adaugă ore de funcționare la mașină, în tranzacția dată.
 	AddMachineHours(tx *sql.Tx, machineID int64, hours float64) error
+	// SetCrewHours reține orele corectate ale utilajului unui echipaj de sprijin.
+	SetCrewHours(tx *sql.Tx, operationID, crewID int64, hours float64) error
 	Delete(id int64) error
 	// FindConflicts întoarce lucrările planificate sau în lucru care folosesc operatorul, mașina
 	// sau echipamentul dat într-un interval suprapus.
