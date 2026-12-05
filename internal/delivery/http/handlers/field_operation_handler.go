@@ -123,6 +123,7 @@ func currentActorID(c *gin.Context) *int64 {
 // @Param        status query string false "Status; mai multe separate prin virgulă (planned,in_progress)"
 // @Param        field_id query string false "Teren"
 // @Param        operation_type query string false "Tipul operațiunii"
+// @Param        operation_group query string false "Grupa lucrării (de ex. harvesting = recoltat, cosit, greblat, balotat)"
 // @Param        machine_id query int false "Mașină"
 // @Param        operator_id query int false "Operator (ignorat pentru rolul operator: vede doar lucrările proprii)"
 // @Param        q query string false "Căutare în teren, template, mașină, echipament, operator, cultură și note"
@@ -197,15 +198,19 @@ func scopedFieldOperationFilter(c *gin.Context) (repository.FieldOperationFilter
 // fieldOperationListFilter citește și validează filtrele listei de lucrări din query.
 func fieldOperationListFilter(c *gin.Context) (repository.FieldOperationFilter, error) {
 	filter := repository.FieldOperationFilter{
-		FieldID:       c.Query("field_id"),
-		OperationType: c.Query("operation_type"),
-		MachineID:     c.Query("machine_id"),
-		OperatorID:    c.Query("operator_id"),
-		Search:        c.Query("q"),
-		Statuses:      splitStatuses(c.Query("status")),
+		FieldID:        c.Query("field_id"),
+		OperationType:  c.Query("operation_type"),
+		OperationGroup: c.Query("operation_group"),
+		MachineID:      c.Query("machine_id"),
+		OperatorID:     c.Query("operator_id"),
+		Search:         c.Query("q"),
+		Statuses:       splitStatuses(c.Query("status")),
 	}
 	if filter.OperationType != "" && !domain.OperationType(filter.OperationType).IsValid() {
 		return filter, errors.New("operation_type invalid")
+	}
+	if filter.OperationGroup != "" && !domain.OperationGroup(filter.OperationGroup).IsValid() {
+		return filter, errors.New("operation_group invalid")
 	}
 	if filter.FieldID != "" {
 		if _, err := uuid.Parse(filter.FieldID); err != nil {

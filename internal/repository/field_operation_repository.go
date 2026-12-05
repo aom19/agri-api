@@ -26,6 +26,7 @@ type FieldOperationFilter struct {
 	Statuses       []string
 	FieldID        string
 	OperationType  string
+	OperationGroup string
 	MachineID      string
 	OperatorID     string
 	AssignedUserID int64

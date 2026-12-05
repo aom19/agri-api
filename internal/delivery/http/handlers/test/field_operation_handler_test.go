@@ -129,18 +129,18 @@ func TestFieldOperationHandler_ListFilters(t *testing.T) {
 	repo := newFieldOpRepoFake()
 	r, _ := fieldOpRouter(repo, asUser("1", "admin"))
 
-	rec := do(t, r, http.MethodGet, "/ops?page=1&q=lot&status=planned,%20in_progress&operation_type=seeding&field_id=6f1c2b8e-4a1d-4d6e-9c2a-1b2c3d4e5f60&machine_id=4&operator_id=7&planned_from=2026-01-01T00:00:00Z&planned_to=2026-02-01T00:00:00Z&sort=planned_asc", "")
+	rec := do(t, r, http.MethodGet, "/ops?page=1&q=lot&status=planned,%20in_progress&operation_type=seeding&operation_group=harvesting&field_id=6f1c2b8e-4a1d-4d6e-9c2a-1b2c3d4e5f60&machine_id=4&operator_id=7&planned_from=2026-01-01T00:00:00Z&planned_to=2026-02-01T00:00:00Z&sort=planned_asc", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":1`) {
 		t.Fatalf("listă: %d %s", rec.Code, rec.Body)
 	}
 	f := repo.lastFilter
-	if f.Search != "lot" || len(f.Statuses) != 2 || f.Statuses[1] != "in_progress" || f.OperatorID != "7" ||
+	if f.Search != "lot" || len(f.Statuses) != 2 || f.Statuses[1] != "in_progress" || f.OperatorID != "7" || f.OperationGroup != "harvesting" ||
 		f.PlannedFrom == nil || f.PlannedTo == nil || f.Sort != repository.FieldOperationSortPlannedAsc || f.AssignedUserID != 0 {
 		t.Errorf("filtrele trebuie trecute la repository: %+v", f)
 	}
 
 	for _, query := range []string{
-		"operation_type=x", "field_id=abc", "machine_id=x", "operator_id=x",
+		"operation_type=x", "operation_group=x", "field_id=abc", "machine_id=x", "operator_id=x",
 		"planned_from=2026-01-01", "planned_to=ieri", "sort=random", "page=0",
 	} {
 		if rec := do(t, r, http.MethodGet, "/ops?"+query, ""); rec.Code != http.StatusBadRequest {

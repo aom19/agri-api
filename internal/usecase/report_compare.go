@@ -92,7 +92,8 @@ func (service *ReportService) compareSeason(id int64, query ReportQuery, side *d
 		return ErrCompareNotFound
 	}
 	*side = domain.ReportCompareSide{ID: id, Name: season.Name, Season: season}
-	filter := domain.ReportFilter{SeasonID: id, FieldID: query.FieldID, OperationType: domain.OperationType(query.OperationType)}
+	filter := domain.ReportFilter{SeasonID: id, FieldID: query.FieldID, OperationType: domain.OperationType(query.OperationType),
+		OperationGroup: domain.OperationGroup(query.OperationGroup)}
 	if err := service.fillCompareOperations(filter, side); err != nil {
 		return err
 	}

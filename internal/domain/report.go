@@ -12,8 +12,10 @@ type ReportFilter struct {
 	To            time.Time
 	FieldID       string
 	OperationType OperationType
-	MachineID     int64
-	OperatorID    int64
+	// OperationGroup: doar lucrările grupei.
+	OperationGroup OperationGroup
+	MachineID      int64
+	OperatorID     int64
 	// SeasonID: doar lucrările legate de culturile sezonului. Cu From zero, fără filtru de dată.
 	SeasonID int64
 }
@@ -93,13 +95,16 @@ type ReportNamedValue struct {
 	Value float64 `json:"value"`
 }
 
+// ReportOperationTypeStat este un rând din raportul pe lucrări: o lucrare, cu grupa ei.
 type ReportOperationTypeStat struct {
-	OperationType     OperationType `json:"operation_type"`
-	OperationTypeName string        `json:"operation_type_name"`
-	Total             int           `json:"total"`
-	Completed         int           `json:"completed"`
-	AreaHa            float64       `json:"area_ha"`
-	EstimatedCost     float64       `json:"estimated_cost"`
+	OperationGroup     OperationGroup `json:"operation_group"`
+	OperationGroupName string         `json:"operation_group_name"`
+	OperationType      OperationType  `json:"operation_type"`
+	OperationTypeName  string         `json:"operation_type_name"`
+	Total              int            `json:"total"`
+	Completed          int            `json:"completed"`
+	AreaHa             float64        `json:"area_ha"`
+	EstimatedCost      float64        `json:"estimated_cost"`
 }
 
 type ReportOperationRow struct {

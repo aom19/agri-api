@@ -22,7 +22,7 @@ func TestEnumValidation(t *testing.T) {
 	if !domain.ResourceCategoryHarvest.IsValid() || domain.ResourceCategory("gaz").IsValid() {
 		t.Error("ResourceCategory.IsValid")
 	}
-	if !domain.OperationTypeSeeding.IsValid() || domain.OperationType("plowing").IsValid() || domain.OperationType("").IsValid() {
+	if !domain.OperationTypeSeeding.IsValid() || domain.OperationType("mulching").IsValid() || domain.OperationType("").IsValid() {
 		t.Error("OperationType.IsValid")
 	}
 	for _, ot := range domain.OperationTypes {
@@ -30,8 +30,48 @@ func TestEnumValidation(t *testing.T) {
 			t.Errorf("tipul %q nu are etichetă", ot)
 		}
 	}
-	if domain.OperationType("plowing").Label() != "plowing" {
+	if domain.OperationType("mulching").Label() != "mulching" {
 		t.Error("un tip necunoscut rămâne codul lui")
+	}
+}
+
+// T54: fiecare lucrare are o grupă, fiecare grupă are lucrări, iar OperationTypes e ordonată pe
+// grupe; codurile vechi rămân valabile, în grupa lor.
+func TestOperationTypes_Groups(t *testing.T) {
+	last := -1
+	for _, work := range domain.OperationTypes {
+		group := work.Group()
+		if !group.IsValid() {
+			t.Errorf("%s nu are grupă", work)
+		}
+		if group.Order() < last {
+			t.Errorf("%s nu e lângă celelalte lucrări din %s", work, group)
+		}
+		last = group.Order()
+	}
+	for _, group := range domain.OperationGroups {
+		if len(group.Types()) == 0 || group.Label() == string(group) {
+			t.Errorf("grupa %s fără lucrări sau fără etichetă", group)
+		}
+	}
+	old := map[domain.OperationType]domain.OperationGroup{
+		"soil_preparation": domain.OperationGroupSoilPreparation,
+		"seeding":          domain.OperationGroupSeeding,
+		"fertilization":    domain.OperationGroupFertilization,
+		"spraying":         domain.OperationGroupCropProtection,
+		"harvesting":       domain.OperationGroupHarvesting,
+		"irrigation":       domain.OperationGroupMaintenance,
+	}
+	for work, group := range old {
+		if !work.IsValid() || work.Group() != group {
+			t.Errorf("codul vechi %s: valid %v, grupa %s", work, work.IsValid(), work.Group())
+		}
+	}
+	if domain.OperationTypeBaling.Label() != "Balotat" || domain.OperationTypeBaling.Group().Label() != "Recoltare" {
+		t.Error("Balotat e la Recoltare")
+	}
+	if domain.OperationType("mulching").Group() != "" || domain.OperationGroup("x").IsValid() {
+		t.Error("un cod necunoscut nu are grupă")
 	}
 }
 
