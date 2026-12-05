@@ -40,25 +40,37 @@ type ResourceType struct {
 	UpdatedAt   time.Time        `json:"updated_at"`
 }
 
-// Resource — resursa agricolă
-type Resource struct {
-	ID             int64         `json:"id"`
-	Name           string        `json:"name"`
-	ResourceTypeID int64         `json:"resource_type_id"`
-	ResourceType   *ResourceType `json:"resource_type,omitempty"`
-	PricePerUnit   float64       `json:"price_per_unit"`
-	Notes          string        `json:"notes,omitempty"`
-	CreatedAt      time.Time     `json:"created_at"`
-	UpdatedAt      time.Time     `json:"updated_at"`
+// ResourceFilter sunt criteriile de listare, aplicate în SQL: categoria tipului de resursă și un
+// text căutat în nume, tip și unitate. Folosit și de resurse, și de stocuri.
+type ResourceFilter struct {
+	Category string
+	Query    string
 }
 
-// Stock — stocul unei resurse
-type Stock struct {
-	ID              int64     `json:"id"`
-	ResourceID      int64     `json:"resource_id"`
-	Resource        *Resource `json:"resource,omitempty"`
-	Quantity        float64   `json:"quantity"`
-	MinimumQuantity float64   `json:"minimum_quantity"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+// CategoryCount este numărul de rânduri dintr-o categorie de resurse.
+type CategoryCount struct {
+	Category string `json:"category"`
+	Count    int    `json:"count"`
+}
+
+// CategoryCounts însoțește listele filtrate: totalul și repartiția pe categorii, pentru butoanele
+// de filtrare din interfață.
+type CategoryCounts struct {
+	Total      int             `json:"total"`
+	ByCategory []CategoryCount `json:"by_category"`
+}
+
+// Resource — resursa agricolă, cu stocul ei. Quantity se modifică doar prin mișcări de stoc,
+// astfel încât suma mișcărilor unei resurse să fie egală cu stocul ei curent.
+type Resource struct {
+	ID              int64         `json:"id"`
+	Name            string        `json:"name"`
+	ResourceTypeID  int64         `json:"resource_type_id"`
+	ResourceType    *ResourceType `json:"resource_type,omitempty"`
+	PricePerUnit    float64       `json:"price_per_unit"`
+	Quantity        float64       `json:"quantity"`
+	MinimumQuantity float64       `json:"minimum_quantity"`
+	Notes           string        `json:"notes,omitempty"`
+	CreatedAt       time.Time     `json:"created_at"`
+	UpdatedAt       time.Time     `json:"updated_at"`
 }

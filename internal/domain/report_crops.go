@@ -1,0 +1,52 @@
+package domain
+
+// Tipurile rapoartelor pe culturi.
+type ReportCropStat struct {
+	CropID             int64    `json:"crop_id"`
+	CropName           string   `json:"crop_name"`
+	YieldUnit          string   `json:"yield_unit"`
+	FieldsCount        int      `json:"fields_count"`
+	PlantedAreaHa      float64  `json:"planted_area_ha"`
+	ProductionTotal    float64  `json:"production_total"`
+	YieldPerHa         *float64 `json:"yield_per_ha,omitempty"`
+	ExpectedYieldPerHa *float64 `json:"expected_yield_per_ha,omitempty"`
+	EstimatedCost      float64  `json:"estimated_cost"`
+	RealCost           float64  `json:"real_cost"`
+	CostPerHa          *float64 `json:"cost_per_ha,omitempty"`
+}
+
+// ReportSecondaryProduct este un produs secundar al culturii (ex. paie), intrat în stoc manual
+// și legat de cultura pe teren, pe o altă resursă decât cea de recoltă.
+type ReportSecondaryProduct struct {
+	ResourceID   int64   `json:"resource_id"`
+	ResourceName string  `json:"resource_name"`
+	Unit         string  `json:"unit"`
+	Quantity     float64 `json:"quantity"`
+	TotalValue   float64 `json:"total_value"`
+}
+
+type ReportFieldCropRow struct {
+	FieldCrop
+	OperationsCount   int                      `json:"operations_count"`
+	EstimatedCost     float64                  `json:"estimated_cost"`
+	RealCost          float64                  `json:"real_cost"`
+	CostPerHa         *float64                 `json:"cost_per_ha,omitempty"`
+	SecondaryProducts []ReportSecondaryProduct `json:"secondary_products"`
+}
+
+type ReportCropsTotals struct {
+	FieldsCount     int      `json:"fields_count"`
+	PlantedAreaHa   float64  `json:"planted_area_ha"`
+	ProductionTotal float64  `json:"production_total"`
+	YieldPerHa      *float64 `json:"yield_per_ha,omitempty"`
+	EstimatedCost   float64  `json:"estimated_cost"`
+	RealCost        float64  `json:"real_cost"`
+}
+
+type ReportCrops struct {
+	Season  *Season              `json:"season,omitempty"`
+	Seasons []Season             `json:"seasons"`
+	Totals  ReportCropsTotals    `json:"totals"`
+	ByCrop  []ReportCropStat     `json:"by_crop"`
+	Items   []ReportFieldCropRow `json:"items"`
+}

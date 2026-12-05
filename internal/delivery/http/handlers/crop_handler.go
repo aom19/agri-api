@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
 
 	"github.com/gin-gonic/gin"
@@ -23,9 +24,10 @@ func NewCropHandler(service *usecase.CropService, audit *usecase.AuditService) *
 type seasonRequest struct {
 	Name      string `json:"name" binding:"required"`
 	StartDate string `json:"start_date" binding:"required"`
-	EndDate   string `json:"end_date" binding:"required"`
-	IsActive  bool   `json:"is_active"`
-	Notes     string `json:"notes"`
+	// Opțional: lipsă sau null = sezon în curs.
+	EndDate  *string `json:"end_date"`
+	IsActive bool    `json:"is_active"`
+	Notes    string  `json:"notes"`
 }
 
 type cropRequest struct {
@@ -46,15 +48,26 @@ type fieldCropRequest struct {
 	ProductionTotal    *float64 `json:"production_total"`
 	ExpectedYieldPerHa *float64 `json:"expected_yield_per_ha"`
 	Notes              string   `json:"notes"`
+	// Status e folosit doar la creare (implicit open); după aceea se schimbă prin close/reopen.
+	Status   string  `json:"status"`
+	ClosedAt *string `json:"closed_at"`
+}
+
+type closeFieldCropRequest struct {
+	Status          string   `json:"status" binding:"required,oneof=closed compromised"`
+	ClosedAt        string   `json:"closed_at" binding:"required"`
+	ProductionTotal *float64 `json:"production_total"`
+	Notes           *string  `json:"notes"`
 }
 
 func respondCropError(c *gin.Context, err error) {
+	var inUse *repository.InUseError
 	switch {
 	case errors.Is(err, usecase.ErrCropNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, usecase.ErrCropDuplicate):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	case errors.Is(err, usecase.ErrCropInvalid), errors.Is(err, usecase.ErrHarvestNotRecordable):
+	case errors.Is(err, usecase.ErrCropInvalid), errors.Is(err, usecase.ErrHarvestNotRecordable), errors.As(err, &inUse):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -83,15 +96,22 @@ func (h *CropHandler) log(c *gin.Context, entityType string, id int64, action st
 // @Tags         crops
 // @Produce      json
 // @Security     BearerAuth
-// @Success      200 {array} domain.Season
+// @Param        page query int false "Pagina (de la 1); fără ea, lista întreagă ca tablou"
+// @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
+// @Success      200 {object} object{items=[]domain.Season,total=int,page=int,page_size=int} "Cu page: pagina; fără page: tabloul domain.Season"
 // @Router       /seasons [get]
 func (h *CropHandler) GetSeasons(c *gin.Context) {
-	items, err := h.service.GetSeasons()
+	page, err := pageRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	items, total, err := h.service.ListSeasons(page)
 	if err != nil {
 		respondCropError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, items)
+	respondList(c, items, total, page)
 }
 
 // CreateSeason creează un sezon; dacă este marcat activ, celelalte devin inactive.
@@ -179,15 +199,22 @@ func (h *CropHandler) DeleteSeason(c *gin.Context) {
 // @Tags         crops
 // @Produce      json
 // @Security     BearerAuth
-// @Success      200 {array} domain.Crop
+// @Param        page query int false "Pagina (de la 1); fără ea, lista întreagă ca tablou"
+// @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
+// @Success      200 {object} object{items=[]domain.Crop,total=int,page=int,page_size=int} "Cu page: pagina; fără page: tabloul domain.Crop"
 // @Router       /crops [get]
 func (h *CropHandler) GetCrops(c *gin.Context) {
-	items, err := h.service.GetCrops()
+	page, err := pageRequest(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	items, total, err := h.service.ListCrops(page)
 	if err != nil {
 		respondCropError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, items)
+	respondList(c, items, total, page)
 }
 
 // CreateCrop adaugă o cultură în catalog.
@@ -282,10 +309,18 @@ func (h *CropHandler) DeleteCrop(c *gin.Context) {
 // @Param        season_id query int false "Filtru sezon"
 // @Param        crop_id query int false "Filtru cultură"
 // @Param        field_id query string false "Filtru teren"
-// @Success      200 {array} domain.FieldCrop
+// @Param        status query string false "Filtru stare: open, closed, compromised"
+// @Param        q query string false "Caută în numele terenului sau al culturii"
+// @Param        page query int false "Pagina (de la 1); fără ea, lista întreagă ca tablou"
+// @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
+// @Success      200 {object} object{items=[]domain.FieldCrop,total=int,page=int,page_size=int} "Cu page: pagina; fără page: tabloul domain.FieldCrop"
 // @Router       /field-crops [get]
 func (h *CropHandler) ListFieldCrops(c *gin.Context) {
-	filter := domain.FieldCropFilter{FieldID: c.Query("field_id")}
+	search, page, ok := listRequest(c)
+	if !ok {
+		return
+	}
+	filter := domain.FieldCropFilter{Query: search.Query, FieldID: c.Query("field_id"), Status: c.Query("status")}
 	var err error
 	if filter.SeasonID, err = optionalInt64Query(c.Query("season_id")); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "season_id invalid"})
@@ -295,12 +330,12 @@ func (h *CropHandler) ListFieldCrops(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "crop_id invalid"})
 		return
 	}
-	items, err := h.service.ListFieldCrops(filter)
+	items, total, err := h.service.ListFieldCropsPage(filter, page)
 	if err != nil {
 		respondCropError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, items)
+	respondList(c, items, total, page)
 }
 
 func toDomainFieldCrop(req fieldCropRequest) *domain.FieldCrop {
@@ -314,6 +349,8 @@ func toDomainFieldCrop(req fieldCropRequest) *domain.FieldCrop {
 		ProductionTotal:    req.ProductionTotal,
 		ExpectedYieldPerHa: req.ExpectedYieldPerHa,
 		Notes:              req.Notes,
+		Status:             req.Status,
+		ClosedAt:           req.ClosedAt,
 	}
 }
 
@@ -395,6 +432,66 @@ func (h *CropHandler) DeleteFieldCrop(c *gin.Context) {
 	h.log(c, "field_crop", id, "delete", nil)
 }
 
+// CloseFieldCrop închide cultura (recoltată sau compromisă); lucrările deja salvate rămân legate de ea.
+// @Summary      Închidere cultură pe teren
+// @Tags         crops
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path int true "ID cultură pe teren"
+// @Param        payload body closeFieldCropRequest true "Starea finală"
+// @Success      200 {object} domain.FieldCrop
+// @Failure      400 {object} object{error=string}
+// @Failure      404 {object} object{error=string}
+// @Router       /field-crops/{id}/close [post]
+func (h *CropHandler) CloseFieldCrop(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var req closeFieldCropRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	item, err := h.service.CloseFieldCrop(id, domain.FieldCropClose{
+		Status:          req.Status,
+		ClosedAt:        req.ClosedAt,
+		ProductionTotal: req.ProductionTotal,
+		Notes:           req.Notes,
+	})
+	if err != nil {
+		respondCropError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, item)
+	h.log(c, "field_crop", id, "close", map[string]interface{}{"field": item.FieldName, "crop": item.CropName, "status": item.Status, "closed_at": item.ClosedAt, "production_total": item.ProductionTotal})
+}
+
+// ReopenFieldCrop redeschide o cultură închisă, dacă terenul nu are deja alta deschisă.
+// @Summary      Redeschidere cultură pe teren
+// @Tags         crops
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path int true "ID cultură pe teren"
+// @Success      200 {object} domain.FieldCrop
+// @Failure      404 {object} object{error=string}
+// @Failure      409 {object} object{error=string}
+// @Router       /field-crops/{id}/reopen [post]
+func (h *CropHandler) ReopenFieldCrop(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	item, err := h.service.ReopenFieldCrop(id)
+	if err != nil {
+		respondCropError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, item)
+	h.log(c, "field_crop", id, "reopen", map[string]interface{}{"field": item.FieldName, "crop": item.CropName})
+}
+
 type harvestResponse struct {
 	FieldCrop *domain.FieldCrop     `json:"field_crop"`
 	Movement  *domain.StockMovement `json:"movement,omitempty"`
@@ -426,7 +523,7 @@ func (h *CropHandler) RecordHarvest(c *gin.Context) {
 			"crop":           result.FieldCrop.CropName,
 			"field":          result.FieldCrop.FieldName,
 			"quantity_delta": result.Movement.QuantityDelta,
-			"stock_id":       result.Movement.StockID,
+			"resource_id":    result.Movement.ResourceID,
 		})
 	}
 }

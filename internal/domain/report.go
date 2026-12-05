@@ -8,12 +8,16 @@ import (
 // ReportFilter conține filtrele comune tuturor rapoartelor. Intervalul este
 // [From, To) — To este exclusiv (ziua următoare ultimei zile selectate).
 type ReportFilter struct {
-	From            time.Time
-	To              time.Time
-	FieldID         string
-	OperationTypeID int64
-	MachineID       int64
-	OperatorID      int64
+	From          time.Time
+	To            time.Time
+	FieldID       string
+	OperationType OperationType
+	// OperationGroup: doar lucrările grupei.
+	OperationGroup OperationGroup
+	MachineID      int64
+	OperatorID     int64
+	// SeasonID: doar lucrările legate de culturile sezonului. Cu From zero, fără filtru de dată.
+	SeasonID int64
 }
 
 // ReportPeriod descrie intervalul raportat și intervalul anterior de aceeași lungime,
@@ -91,13 +95,16 @@ type ReportNamedValue struct {
 	Value float64 `json:"value"`
 }
 
+// ReportOperationTypeStat este un rând din raportul pe lucrări: o lucrare, cu grupa ei.
 type ReportOperationTypeStat struct {
-	OperationTypeID   int64   `json:"operation_type_id"`
-	OperationTypeName string  `json:"operation_type_name"`
-	Total             int     `json:"total"`
-	Completed         int     `json:"completed"`
-	AreaHa            float64 `json:"area_ha"`
-	EstimatedCost     float64 `json:"estimated_cost"`
+	OperationGroup     OperationGroup `json:"operation_group"`
+	OperationGroupName string         `json:"operation_group_name"`
+	OperationType      OperationType  `json:"operation_type"`
+	OperationTypeName  string         `json:"operation_type_name"`
+	Total              int            `json:"total"`
+	Completed          int            `json:"completed"`
+	AreaHa             float64        `json:"area_ha"`
+	EstimatedCost      float64        `json:"estimated_cost"`
 }
 
 type ReportOperationRow struct {
@@ -196,18 +203,17 @@ type ReportFleet struct {
 }
 
 type ReportOperatorRow struct {
-	ID                  int64    `json:"id"`
-	Name                string   `json:"name"`
-	Status              string   `json:"status"`
-	AllowedMachineTypes []string `json:"allowed_machine_types"`
-	OperationsCount     int      `json:"operations_count"`
-	CompletedCount      int      `json:"completed_count"`
-	InProgressCount     int      `json:"in_progress_count"`
-	PlannedCount        int      `json:"planned_count"`
-	OnTimeCount         int      `json:"on_time_count"`
-	OverdueCount        int      `json:"overdue_count"`
-	PlannedAreaHa       float64  `json:"planned_area_ha"`
-	ActiveAssignments   int      `json:"active_assignments"`
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	Status            string  `json:"status"`
+	OperationsCount   int     `json:"operations_count"`
+	CompletedCount    int     `json:"completed_count"`
+	InProgressCount   int     `json:"in_progress_count"`
+	PlannedCount      int     `json:"planned_count"`
+	OnTimeCount       int     `json:"on_time_count"`
+	OverdueCount      int     `json:"overdue_count"`
+	PlannedAreaHa     float64 `json:"planned_area_ha"`
+	ActiveAssignments int     `json:"active_assignments"`
 }
 
 type ReportOperators struct {
@@ -260,4 +266,39 @@ type ReportStocks struct {
 	ValueByCategory      []ReportNamedValue          `json:"value_by_category"`
 	Items                []ReportStockRow            `json:"items"`
 	EstimatedConsumption []ReportResourceConsumption `json:"estimated_consumption"`
+}
+
+// ReportCompareKind este tipul entităților comparate.
+type ReportCompareKind string
+
+const (
+	ReportCompareOperators ReportCompareKind = "operators"
+	ReportCompareMachines  ReportCompareKind = "machines"
+	ReportCompareSeasons   ReportCompareKind = "seasons"
+)
+
+func (k ReportCompareKind) IsValid() bool {
+	return k == ReportCompareOperators || k == ReportCompareMachines || k == ReportCompareSeasons
+}
+
+// ReportCompareSide este una dintre cele două entități comparate, cu indicatorii ei.
+type ReportCompareSide struct {
+	ID       int64                     `json:"id"`
+	Name     string                    `json:"name"`
+	Metrics  ReportOperationsMetrics   `json:"metrics"`
+	ByType   []ReportOperationTypeStat `json:"by_type"`
+	Timeline []ReportTimeBucket        `json:"timeline,omitempty"`
+	// Doar pentru sezoane: perioada sezonului și producția pe culturi.
+	Season     *Season            `json:"season,omitempty"`
+	CropTotals *ReportCropsTotals `json:"crop_totals,omitempty"`
+	ByCrop     []ReportCropStat   `json:"by_crop,omitempty"`
+}
+
+// ReportCompare pune față în față două entități de același tip. Pentru operatori și mașini,
+// indicatorii sunt din perioada aleasă; pentru sezoane, din tot sezonul.
+type ReportCompare struct {
+	Kind   ReportCompareKind `json:"kind"`
+	Period *ReportPeriod     `json:"period,omitempty"`
+	A      ReportCompareSide `json:"a"`
+	B      ReportCompareSide `json:"b"`
 }

@@ -61,7 +61,6 @@ agri-api/
 │   │   └── logger.go
 │   ├── repository/              # Interfețe pentru accesul la date
 │   │   └── postgres/            # Implementări concrete PostgreSQL
-│   ├── store/                   # Agregator de repository-uri
 │   └── usecase/                 # Logica de business
 │       ├── auth_service.go
 │       ├── profile_service.go   # GetProfile, UpdateProfile, UploadPhoto
@@ -92,7 +91,7 @@ Variabile necesare:
 APP_ENV=development
 
 SERVER_HOST=0.0.0.0
-SERVER_PORT=8080
+SERVER_PORT=8090
 
 DB_HOST=localhost
 DB_PORT=5432
@@ -109,7 +108,7 @@ REDIS_ADDR=localhost:6379
 REDIS_PASSWORD=agri123
 REDIS_DB=0
 
-PUBLIC_URL=http://localhost:8080
+PUBLIC_URL=http://localhost:8090
 OPENWEATHER_API_KEY=your_openweathermap_api_key
 
 LOG_LEVEL=debug
@@ -123,12 +122,19 @@ LOG_LEVEL=debug
 # 1. Pornește PostgreSQL + Redis
 docker compose up -d
 
-# 2. Aplică migrațiile
+# 2. Aplică migrațiile (inclusiv rolurile și permisiunile)
 make migrate-up
 
 # 3. Pornește serverul (cu live reload)
 make run
+
+# 4. Înregistrarea dă mereu rolul viewer; primul admin se numește din linia de comandă
+make admin email=adresa@exemplu.ro
 ```
+
+Serverul ascultă pe portul **8090**. Frontend-ul îl apelează prin proxy-ul Vite (`/api`), deci aplicația
+se poate testa și de pe telefon: din rețeaua locală sau cu `make tunnel` (pașii în `agri-front/README.md`,
+secțiunea „Testare de pe telefon”).
 
 ---
 
@@ -141,9 +147,12 @@ make run
 | `make migrate-down` | Rollback ultima migrație |
 | `make migrate-status` | Afișează versiunea curentă a migrațiilor |
 | `make migrate-create name=nume` | Creează fișiere `.up.sql` și `.down.sql` noi |
+| `make admin email=adresa@exemplu.ro` | Dă rolul admin unui cont existent |
+| `make seed` | Golește și repopulează datele de test: flotă, operatori, resurse cu stoc, terenuri, sezoane, culturi, operațiuni pe teren și mișcări de stoc. Datele lucrărilor sunt relative la ziua rulării |
 | `make lint` | Rulează linter-ul |
 | `make test` | Rulează testele unitare |
 | `make test-cover` | Rulează testele și generează `coverage.out` + `test-report.json` (pentru SonarQube) |
+| `make test-db` | Rulează testele de integrare pe Postgres real, într-o bază `<DB_NAME>_test` recreată la fiecare rulare |
 
 ---
 
@@ -154,18 +163,36 @@ Testele sunt unitare și rulează fără Postgres, Redis sau SMTP:
 ```bash
 make test          # toate testele
 make test-cover    # + coverage.out și test-report.json, citite de SonarQube
-go test ./internal/usecase/ -run TestMachineService   # un singur serviciu
+go test ./internal/usecase/test/ -run TestMachineService   # un singur serviciu
 ```
 
+**Unde stau:** fiecare pachet are testele într-un subfolder `test/` (ex. `internal/usecase/test/`), în pachetul extern `<pachet>_test`. Testele văd deci doar ce e exportat. Funcțiile și câmpurile interne pe care le verifică sunt expuse în `export_for_tests.go` din pachetul testat (`config`, `handlers`, `usecase`). Aplicația nu folosește nimic din aceste fișiere.
+
 **Cum sunt scrise:**
-- Serviciile din `internal/usecase/` primesc mock-uri ale repository-urilor (`internal/usecase/mocks_test.go`): fiecare mock are câmpuri-funcție, iar testul setează doar metodele de care are nevoie.
+- Serviciile din `internal/usecase/` primesc mock-uri ale repository-urilor (`internal/usecase/test/mocks_test.go`): fiecare mock are câmpuri-funcție, iar testul setează doar metodele de care are nevoie.
 - Serviciile care deschid tranzacții (`*sql.DB`) folosesc [go-sqlmock](https://github.com/DATA-DOG/go-sqlmock) pentru `Begin`/`Commit`/`Rollback` și pentru query-urile din `internal/auth/refresh_service.go`.
 - Redis și SMTP sunt înlocuite cu adrese inaccesibile (`127.0.0.1:1`): blacklist-ul și e-mailurile sunt best-effort, deci testele verifică că eroarea e tratată, nu că mesajul a ajuns.
-- Handler-ele HTTP se testează cu `httptest` și `gin` peste servicii construite pe mock-uri (`internal/delivery/http/handlers/*_test.go`); `router_test.go` verifică tabela de rutare.
+- Handler-ele HTTP se testează cu `httptest` și `gin` peste servicii construite pe mock-uri (`internal/delivery/http/handlers/test/`); `internal/delivery/http/test/router_test.go` verifică tabela de rutare.
 
-**Ce nu intră în coverage** (vezi `sonar.coverage.exclusions`): `cmd/` (pornirea aplicației), `internal/db`, `internal/redis` și `internal/repository/postgres` (SQL care are nevoie de o bază reală). Restul e măsurat, inclusiv handler-ele HTTP, care au deocamdată doar câteva teste; adăugarea de teste pentru restul handler-elor e cel mai simplu mod de a crește procentul.
+### Teste de integrare (Postgres real)
+
+SQL-ul din `internal/repository/postgres` se testează pe o bază reală, în `internal/repository/postgres/test/`:
+
+```bash
+make docker-infra   # dacă Postgres nu rulează deja
+make test-db
+```
+
+- Baza `<DB_NAME>_test` (implicit `agri_db_test`) e ștearsă și recreată din `migrations/*.up.sql` la fiecare rulare, deci testele verifică și că migrațiile merg pe o bază nouă. Baza de dezvoltare nu e atinsă: testele refuză orice bază al cărei nume nu se termină în `_test`.
+- Fiecare test golește tabelele de date și își inserează singur datele, direct în SQL.
+- Testele trec prin serviciile reale, nu doar prin repository: mișcările de stoc (inclusiv ieșiri simultane, care verifică blocarea pe rând), recolta în stoc (doar diferența, corecții refuzate fără urme, cereri simultane) și rapoartele Flotă și Operatori.
+- Fără `TEST_DATABASE_URL`, testele sunt sărite, deci `make test` rămâne fără dependențe externe.
+
+**Ce nu intră în coverage** (vezi `sonar.coverage.exclusions`): `cmd/` (pornirea aplicației), `internal/db`, `internal/redis` și `internal/repository/postgres` (SQL care are nevoie de o bază reală; e acoperit de `make test-db`, care nu intră în raportul Sonar). Restul e măsurat, inclusiv handler-ele HTTP, care au deocamdată doar câteva teste; adăugarea de teste pentru restul handler-elor e cel mai simplu mod de a crește procentul.
 
 > `make test` rulează doar pachetele care au fișiere de test. Motivul: toolchain-ul Go 1.25 descărcat automat (`GOTOOLCHAIN=auto`) nu include unealta `covdata`, de care `go test -cover` are nevoie pentru pachetele fără teste. Pachetele fără teste apar oricum în `coverage.out` cu 0%, prin `-coverpkg=./...`.
+>
+> Pentru coverage folosește `make test-cover`, nu `go test -cover`. Testele stau în alt pachet decât codul testat, deci fără `-coverpkg` procentul afișat e al pachetului de test, nu al codului.
 
 ---
 
@@ -262,17 +289,55 @@ Răspunsul include metrici utile pentru hartă și agricultură: temperatură, c
 |---|---|---|
 | GET | `/api/dashboard/cards` | Carduri KPI agregate din baza de date: total mașini, mașini active, total operatori și alocări active din operațiunile pe teren |
 
-Necesită permisiunea `dashboard:read`, acordată implicit rolurilor `admin`, `manager` și `viewer` prin migrația `000030_add_dashboard_read_permission`. Migrațiile `000032_add_operator_dashboard_permissions` și `000033_limit_operator_permissions` creează/asigură rolul `operator` și îi limitează accesul la `dashboard:read` și `field_operations:read`; operațiunile pe teren sunt filtrate în backend după operatorul asociat userului curent.
+Necesită permisiunea `dashboard:read`, pe care o au toate cele 4 roluri. Operatorul vede doar operațiunile pe teren asignate contului lui (filtrate în backend).
 
 Răspunsurile pentru `/api/field-operations` și `/api/field-operations/:id` includ `field_geometry` (GeoJSON Polygon), `machine_status` și `implement_status`, astfel încât operatorii pot vedea conturul terenului și disponibilitatea resurselor lucrării fără permisiuni separate pentru modulele de terenuri, mașini sau echipamente.
 
-Checklistul de plecare este persistat pe operațiunea de teren prin `/api/field-operations/:id/checklist`. Endpointul salvează verificarea stării mașinii, verificarea stării echipamentului, confirmarea terenului/suprafeței și confirmarea instrucțiunilor din note; operatorii primesc permisiunea dedicată `field_operations:checklist` prin migrația `000035_add_field_operation_checklist`. Pornirea lucrării se face prin `/api/field-operations/:id/start`, care validează checklistul și resursele active înainte să schimbe statusul în `in_progress`.
+Pornirea lucrării se face prin `/api/field-operations/:id/start`, care verifică că mașina și echipamentul asignate sunt `active` înainte să schimbe statusul în `in_progress`. Checklistul de plecare cu 4 bife salvate a fost scos (migrația `000049_drop_field_operation_checklist`); în pagină rămâne o singură confirmare, „Am verificat utilajul și terenul”, care nu se salvează.
+
+Regula de compatibilitate are un singur nivel: template-ul operațiunii poate limita tipurile de mașini și de echipamente (`template_machine_types`, `template_implement_types`). La crearea și editarea unei operațiuni pe teren, API-ul răspunde cu 400 dacă mașina sau echipamentul are alt tip decât cele din template; un template fără tipuri, sau o operațiune fără template, acceptă orice. Tabelul `implement_compatibilities` și tipurile de mașini permise operatorilor au fost șterse (migrația `000050_drop_compatibility_duplicates`).
+
+### Roluri și permisiuni
+
+Rolurile sunt fixe și definite într-un singur loc, migrația `000054_fixed_roles_and_permissions`. Din aplicație nu se creează, nu se editează și nu se șterg; API-ul le expune doar la citire (`/api/roles`, `/api/roles/:id/permissions`, `/api/permissions`, cu `roles:read`). Rolul unui cont se schimbă din Utilizatori (`PATCH /api/users/:id/role`, cu `users:write`).
+
+Fiecare modul are `modul:read` și `modul:write`; `write` include crearea, editarea, ștergerea, dezactivarea și reactivarea. Singura excepție e `field_operations:execute` (pornire și finalizare), ca operatorul să-și execute lucrările fără să le poată planifica.
+
+| Rol | Permisiuni |
+|---|---|
+| `admin` | toate (24) |
+| `manager` | toate, mai puțin `users:*`, `roles:read` și `audit:read` |
+| `operator` | `dashboard:read`, `notifications:read`, `crops:read`, `field_operations:read`, `field_operations:execute` |
+| `viewer` | toate `:read`, mai puțin `users:read`, `roles:read` și `audit:read` |
+
+O permisiune nouă cere o migrație nouă, care o adaugă și o dă rolurilor. `TestRBAC_EveryPermissionIsCheckedByARoute` (`make test-db`) verifică după migrații că fiecare permisiune din baza de date e cerută de cel puțin o rută și invers.
+
+### Ștergere
+
+Ce e referit de istoricul lucrărilor se arhivează; restul se șterge definitiv, dar doar cât nu are istoric.
+
+| Ce | Cum se șterge | De ce |
+|---|---|---|
+| Terenuri, mașini, echipamente, template-uri, operațiuni pe teren | Arhivare (`deleted_at`) | Lucrările, mișcările de stoc, rapoartele și jurnalul de audit le păstrează numele |
+| Utilizatori și operatori | Arhivare, care e și dezactivarea; contul se poate reactiva | La fel; e-mailul rămâne al contului |
+| Sezoane, culturi, culturi pe terenuri, resurse (și tipurile de resurse, până la T13) | Definitiv, doar fără istoric; altfel API-ul răspunde 400 cu motivul | Nu au nume de păstrat în istoric, dar istoricul lor nu se pierde |
+
+Un element arhivat dispare din liste și nu mai poate fi ales într-o operațiune nouă sau la schimbarea uneia (400). Excepție: conturile dezactivate rămân în listele Utilizatori și Operatori, marcate inactive, ca să poată fi reactivate. În operațiunile vechi rămâne cu numele; o mașină sau un echipament arhivat apare `inactive`, deci lucrarea nu mai pornește cu el. Codul mașinii sau al echipamentului și numărul cadastral al terenului se pot refolosi după arhivare. O operațiune arhivată își păstrează consumul din stoc.
+
+„Istoric” înseamnă, la ștergerea definitivă:
+
+- sezonul are culturi pe terenuri;
+- cultura e folosită pe terenuri;
+- cultura pe teren are recolta înregistrată în stoc (se corectează producția, nu se șterge cultura); operațiunile legate de o cultură pe teren ștearsă rămân, fără legătură;
+- resursa are mișcări de stoc sau e într-un template.
+
+Baza de date impune regula prin chei străine fără cascadă (migrația `000055_deletion_rule`), iar `deletion_rule_test.go` (`make test-db`) o verifică.
 
 ### Audit și notificări (protejate)
 
 Migrația `000036_create_audit_and_notifications` creează jurnalul de audit, notificările și permisiunile `audit:read` și `notifications:read`. Jurnalul este disponibil pentru admin la `/api/audit-log` și poate fi filtrat după `entity_type`, `entity_id` și `limit`; frontendul îl afișează în pagina `/admin/audit`.
 
-Handler-ele pentru mașini, echipamente, resurse, stocuri, terenuri, operatori, alocări, utilizatori, template-uri și operațiuni pe teren primesc serviciile de audit/notificări din router. Actualizările de status pentru mașini/echipamente/operatori/alocări, nivelurile minime de stoc și pornirea lucrărilor emit notificări persistente și evenimente WebSocket pe `/ws/notifications?token=<jwt>`. Operațiunile de creare, actualizare, ștergere, checklist și start sunt logate în audit cu `actor_id` din tokenul JWT; răspunsul audit include `actor_name` din profilul utilizatorului și `entity_name` pentru denumirea entității afectate, iar schimbările de status salvează tranziția `old_status` -> `status` când statusul anterior este disponibil.
+Handler-ele pentru mașini, echipamente, resurse, mișcări de stoc, terenuri, operatori, alocări, utilizatori, template-uri și operațiuni pe teren primesc serviciile de audit/notificări din router. Actualizările de status pentru mașini/echipamente/operatori/alocări, nivelurile minime de stoc și pornirea lucrărilor emit notificări persistente și evenimente WebSocket pe `/ws/notifications?token=<jwt>`. Operațiunile de creare, actualizare, ștergere și start sunt logate în audit cu `actor_id` din tokenul JWT; răspunsul audit include `actor_name` din profilul utilizatorului și `entity_name` pentru denumirea entității afectate, iar schimbările de status salvează tranziția `old_status` -> `status` când statusul anterior este disponibil.
 
 ### Mașini (protejate)
 

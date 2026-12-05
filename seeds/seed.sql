@@ -1,6 +1,10 @@
--- Curăță datele existente. Toate tabelele sunt golite într-un singur TRUNCATE, fără CASCADE,
--- ca tabelele care se referă între ele (ex. field_operations -> implements) să nu blocheze ștergerea,
--- iar datele care nu sunt populate de acest seed (ex. crops) să rămână neatinse.
+-- Curăță datele existente și repune baza: mașini, echipamente, operatori, resurse cu stocul inițial,
+-- template-uri și terenuri. Sezoanele, culturile pe terenuri, lucrările și consumurile lor vin din
+-- seed-urile pe sezoane (seeds/seasons, `make seed-seasons`), rulate după acesta.
+-- Istoricul meteo nu se repune; îl reface procesul orar al API-ului.
+-- Toate tabelele sunt golite într-un singur TRUNCATE, fără CASCADE, ca tabelele care se referă
+-- între ele (ex. field_operations -> implements) să nu blocheze ștergerea, iar datele care nu sunt
+-- populate de acest seed (ex. crops) să rămână neatinse.
 DO $$
 DECLARE
     tables text;
@@ -8,12 +12,13 @@ BEGIN
     SELECT string_agg(quote_ident(t), ', ')
     INTO tables
     FROM unnest(ARRAY[
-        'field_operations', 'field_crops', 'weather_snapshots', 'stock_movements',
-        'assignments', 'fields', 'operators',
-        'implement_compatibilities', 'implements', 'machines',
+        -- analizele AI (T24) se referă la sezoane și se refac la cerere, deci se golesc odată cu ele
+        'ai_analyses',
+        'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements',
+        'fields',
+        'implements', 'machines',
         'template_resources', 'template_machine_types', 'template_implement_types',
-        'operation_templates', 'operation_types',
-        'stocks'
+        'operation_templates'
     ]) AS t
     WHERE to_regclass('public.' || t) IS NOT NULL;
 
@@ -91,66 +96,61 @@ INSERT INTO implements (
     ('OT-UNIVERSAL-PLATFORM-01', 'IMP-0009', 'other', 'Universal', 'Platform', 2015, NULL, 2500, 'inactive', 'Implement generic pentru utilizari diverse')
 ON CONFLICT DO NOTHING;
 
--- Seed: compatibilități între tipuri de mașini și implementuri
-INSERT INTO implement_compatibilities (machine_type, implement_type) VALUES
-    ('tractor', 'plow'),
-    ('tractor', 'seeder'),
-    ('tractor', 'fertilizer_spreader'),
-    ('tractor', 'sprayer'),
-    ('tractor', 'trailer'),
-    ('combine', 'header'),
-    ('combine', 'trailer'),
-    ('drone', 'sprayer')
-ON CONFLICT DO NOTHING;
+-- Seed: 15 operatori = conturi cu rolul operator + profil. Conturile existente (după e-mail)
+-- nu sunt șterse; cei fără e-mail primesc o adresă tehnică @fara-email.local și niciunul nu are
+-- parolă utilizabilă ('!'), până la resetarea parolei.
+CREATE TEMP TABLE seed_operators (
+    first_name TEXT, last_name TEXT, phone TEXT, email TEXT, active BOOLEAN
+);
 
--- Seed: 15 operatori
-INSERT INTO operators (name, phone, email, status, allowed_machine_types) VALUES
-    ('Alexandru Ionescu', '+37369100001', 'alexandru.ionescu@agri.ro', 'active',   '{tractor,combine}'),
-    ('Mihai Popescu',     '+37369100002', 'mihai.popescu@agri.ro',     'active',   '{tractor}'),
-    ('Gheorghe Dănilă',   '+37369100003', NULL,                        'active',   '{tractor,sprayer}'),
-    ('Ion Constantin',    '+37369100004', NULL,                        'active',   '{tractor,small_truck}'),
-    ('Vasile Marin',      '+37369100005', 'vasile.marin@agri.ro',      'active',   '{combine}'),
-    ('Dumitru Florescu',  '+37369100006', NULL,                        'active',   '{tractor}'),
-    ('Nicolae Stancu',    '+37369100007', 'nicolae.stancu@agri.ro',    'active',   '{tractor,car}'),
-    ('Florin Gheorghiu',  '+37369100008', NULL,                        'active',   '{tractor,small_truck}'),
-    ('Octavian Rus',      '+37369100009', 'octavian.rus@agri.ro',      'active',   '{drone}'),
-    ('Petru Moldovan',    '+37369100010', NULL,                        'active',   '{drone,sprayer}'),
-    ('Andrei Popa',       '+37369100011', NULL,                        'inactive', '{tractor}'),
-    ('Cristian Luca',     '+37369100012', NULL,                        'inactive', '{car,small_truck}'),
-    ('Bogdan Stoica',     '+37369100013', 'bogdan.stoica@agri.ro',     'active',   '{combine,tractor}'),
-    ('Radu Nistor',       '+37369100014', NULL,                        'active',   '{tractor}'),
-    ('Sorin Enache',      '+37369100015', 'sorin.enache@agri.ro',      'active',   '{tractor,sprayer}')
-ON CONFLICT DO NOTHING;
+INSERT INTO seed_operators VALUES
+    ('Alexandru', 'Ionescu',   '+37369100001', 'alexandru.ionescu@agri.ro', TRUE),
+    ('Mihai',     'Popescu',   '+37369100002', 'mihai.popescu@agri.ro',     TRUE),
+    ('Gheorghe',  'Dănilă',    '+37369100003', NULL,                        TRUE),
+    ('Ion',       'Constantin','+37369100004', NULL,                        TRUE),
+    ('Vasile',    'Marin',     '+37369100005', 'vasile.marin@agri.ro',      TRUE),
+    ('Dumitru',   'Florescu',  '+37369100006', NULL,                        TRUE),
+    ('Nicolae',   'Stancu',    '+37369100007', 'nicolae.stancu@agri.ro',    TRUE),
+    ('Florin',    'Gheorghiu', '+37369100008', NULL,                        TRUE),
+    ('Octavian',  'Rus',       '+37369100009', 'octavian.rus@agri.ro',      TRUE),
+    ('Petru',     'Moldovan',  '+37369100010', NULL,                        TRUE),
+    ('Andrei',    'Popa',      '+37369100011', NULL,                        FALSE),
+    ('Cristian',  'Luca',      '+37369100012', NULL,                        FALSE),
+    ('Bogdan',    'Stoica',    '+37369100013', 'bogdan.stoica@agri.ro',     TRUE),
+    ('Radu',      'Nistor',    '+37369100014', NULL,                        TRUE),
+    ('Sorin',     'Enache',    '+37369100015', 'sorin.enache@agri.ro',      TRUE);
 
--- Seed: 15 asignări — referință după nume, nu ID hardcodat
-INSERT INTO assignments (machine_id, operator_id, start_date, end_date, status)
-SELECT
-    m.id,
-    o.id,
-    NOW() - (l.start_days || ' days')::interval,
-    CASE WHEN l.status = 'closed' THEN NOW() - (l.end_days || ' days')::interval ELSE NULL END,
-    l.status
-FROM (
-    VALUES
-        ('MCH-0001', 'Alexandru Ionescu', 30, 25, 'closed'),
-        ('MCH-0002', 'Mihai Popescu', 20, 15, 'closed'),
-        ('MCH-0003', 'Gheorghe Dănilă', 10, NULL, 'active'),
-        ('MCH-0004', 'Ion Constantin', 5, NULL, 'active'),
-        ('MCH-0005', 'Vasile Marin', 60, 50, 'closed'),
-        ('MCH-0006', 'Dumitru Florescu', 45, 40, 'closed'),
-        ('MCH-0007', 'Nicolae Stancu', 3, NULL, 'active'),
-        ('MCH-0008', 'Florin Gheorghiu', 90, 80, 'closed'),
-        ('MCH-0009', 'Octavian Rus', 7, NULL, 'active'),
-        ('MCH-0010', 'Petru Moldovan', 15, 10, 'closed'),
-        ('MCH-0011', 'Bogdan Stoica', 120, 100, 'closed'),
-        ('MCH-0012', 'Radu Nistor', 2, NULL, 'active'),
-        ('MCH-0013', 'Sorin Enache', 50, 45, 'closed'),
-        ('MCH-0014', 'Nicolae Stancu', 1, NULL, 'active'),
-        ('MCH-0015', 'Petru Moldovan', 8, 3, 'closed')
-) AS l(machine_code, operator_name, start_days, end_days, status)
-JOIN machines m ON m.code = l.machine_code
-JOIN operators o ON o.name = l.operator_name
-ON CONFLICT DO NOTHING;
+-- Operatorii fără e-mail care există deja (ex. creați de migrarea 48) sunt regăsiți după telefon.
+UPDATE seed_operators s
+SET email = u.email
+FROM users u
+JOIN roles r ON r.id = u.role_id AND r.code = 'operator'
+JOIN user_profiles up ON up.user_id = u.id
+WHERE s.email IS NULL AND up.phone = s.phone;
+
+UPDATE seed_operators
+SET email = 'operator-' || REGEXP_REPLACE(phone, '\D', '', 'g') || '@fara-email.local'
+WHERE email IS NULL;
+
+-- conturile inserate cu id explicit pot lăsa secvența în urmă
+SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT MAX(id) FROM users), 1));
+
+INSERT INTO users (email, password_hash, role_id, email_confirmed, deleted_at)
+SELECT s.email, '!', (SELECT id FROM roles WHERE code = 'operator'), FALSE, CASE WHEN s.active THEN NULL ELSE NOW() END
+FROM seed_operators s
+ON CONFLICT (email) DO NOTHING;
+
+INSERT INTO user_profiles (user_id, first_name, last_name, phone)
+SELECT u.id, s.first_name, s.last_name, s.phone
+FROM seed_operators s
+JOIN users u ON u.email = s.email
+ON CONFLICT (user_id) DO UPDATE SET
+    first_name = EXCLUDED.first_name,
+    last_name  = EXCLUDED.last_name,
+    phone      = EXCLUDED.phone,
+    updated_at = NOW();
+
+DROP TABLE seed_operators;
 
 -- Seed: tipuri de resurse agricole
 INSERT INTO resource_types (name, category, default_unit) VALUES
@@ -159,72 +159,49 @@ INSERT INTO resource_types (name, category, default_unit) VALUES
     ('Seminte', 'seed', 'kg'),
     ('Pesticid', 'pesticide', 'L'),
     ('Apa', 'water', 'm3'),
-    ('Alte resurse', 'other', 'buc')
+    ('Alte resurse', 'other', 'buc'),
+    ('Recoltă', 'harvest', 't')
 ON CONFLICT DO NOTHING;
 
--- Seed: resurse (consumabile)
-INSERT INTO resources (name, resource_type_id, price_per_unit, notes)
+-- Seed: resurse (consumabile), cu stocul și pragul minim
+INSERT INTO resources (name, resource_type_id, price_per_unit, quantity, minimum_quantity, notes)
 VALUES
-    ('Motorina flota utilaje', 1, 28.95, 'Rezervor principal pentru tractoare si combine'),
-    ('Benzina pentru autoturisme', 1, 31.20, 'Consum pentru vehicule usoare'),
-    ('Uree pentru fertilizare faziala', 2, 7.85, 'Aplicare primavara pe grau'),
-    ('NPK pentru pregatire teren', 2, 6.60, 'Fertilizare de baza inainte de semanat'),
-    ('Samanta grau lot A', 3, 4.75, 'Lot certificat C1'),
-    ('Samanta porumb lot B', 3, 690.00, 'Saci 80.000 boabe'),
-    ('Erbicid camp est', 4, 43.90, 'Tratament post-recoltare'),
-    ('Fungicid lot rapita', 4, 96.50, 'Control boli foliare'),
-    ('Apa sistem pivot 1', 5, 1.35, 'Cost operational mediu'),
-    ('Material absorbant atelier', 6, 18.00, 'Consumabil mentenanta')
+    ('Motorina flota utilaje', 1, 28.95, 12450.0000, 3000.0000, 'Rezervor principal pentru tractoare si combine'),
+    ('Benzina pentru autoturisme', 1, 31.20, 1850.0000, 500.0000, 'Consum pentru vehicule usoare'),
+    ('Uree pentru fertilizare faziala', 2, 7.85, 9200.0000, 2500.0000, 'Aplicare primavara pe grau'),
+    ('NPK pentru pregatire teren', 2, 6.60, 7800.0000, 2000.0000, 'Fertilizare de baza inainte de semanat'),
+    ('Samanta grau lot A', 3, 4.75, 5600.0000, 1500.0000, 'Lot certificat C1'),
+    ('Samanta porumb lot B', 3, 690.00, 140.0000, 40.0000, 'Saci 80.000 boabe'),
+    ('Erbicid camp est', 4, 43.90, 620.0000, 180.0000, 'Tratament post-recoltare'),
+    ('Fungicid lot rapita', 4, 96.50, 240.0000, 80.0000, 'Control boli foliare'),
+    ('Apa sistem pivot 1', 5, 1.35, 48000.0000, 10000.0000, 'Cost operational mediu'),
+    ('Material absorbant atelier', 6, 18.00, 85.0000, 20.0000, 'Consumabil mentenanta')
 ON CONFLICT DO NOTHING;
 
--- Seed: stocuri pentru resurse
-INSERT INTO stocks (resource_id, quantity, minimum_quantity)
-SELECT
-    res.id,
-    s.quantity,
-    s.minimum_quantity
+-- Seed: cantitatea inițială a fiecărei resurse, ca mișcare (stocul se modifică doar prin mișcări)
+INSERT INTO stock_movements (
+    resource_id, movement_type, quantity_delta, resulting_quantity, unit_cost, total_cost, notes, created_at
+)
+SELECT r.id, 'adjustment', r.quantity, r.quantity, r.price_per_unit,
+       r.quantity * r.price_per_unit, 'Stoc inițial', NOW() - INTERVAL '60 days'
+FROM resources r
+WHERE r.quantity <> 0;
+
+-- Seed: template-uri de operatiuni (tipul e unul din cele 6 din domain.OperationType)
+INSERT INTO operation_templates (operation_type, name, description, unit)
+SELECT t.operation_type, t.name, t.description, t.unit
 FROM (
     VALUES
-        ('Motorina flota utilaje', 12450.0000, 3000.0000),
-        ('Benzina pentru autoturisme', 1850.0000, 500.0000),
-        ('Uree pentru fertilizare faziala', 9200.0000, 2500.0000),
-        ('NPK pentru pregatire teren', 7800.0000, 2000.0000),
-        ('Samanta grau lot A', 5600.0000, 1500.0000),
-        ('Samanta porumb lot B', 140.0000, 40.0000),
-        ('Erbicid camp est', 620.0000, 180.0000),
-        ('Fungicid lot rapita', 240.0000, 80.0000),
-        ('Apa sistem pivot 1', 48000.0000, 10000.0000),
-        ('Material absorbant atelier', 85.0000, 20.0000)
-) AS s(resource_name, quantity, minimum_quantity)
-JOIN resources res ON res.name = s.resource_name
-ON CONFLICT DO NOTHING;
-
--- Seed: tipuri de operatiuni agricole
-INSERT INTO operation_types (code, name, description) VALUES
-    ('soil_preparation', 'Pregatire sol', 'Lucrari de pregatire a patului germinativ'),
-    ('seeding', 'Semanat', 'Operatiuni de semanat culturi agricole'),
-    ('fertilization', 'Fertilizare', 'Aplicare fertilizanti solizi sau lichizi'),
-    ('spraying', 'Stropire', 'Tratamente fitosanitare si erbicidare'),
-    ('harvesting', 'Recoltare', 'Operatiuni de recoltare si transport recolta'),
-    ('irrigation', 'Irigare', 'Aplicare apa pentru culturi')
-ON CONFLICT DO NOTHING;
-
--- Seed: template-uri de operatiuni
-INSERT INTO operation_templates (operation_type_id, name, description, unit)
-SELECT ot.id, t.name, t.description, t.unit
-FROM (
-    VALUES
-        ('soil_preparation', 'Arat adanc standard', 'Arat cu tractor si plug reversibil pentru pregatirea solului', 'ha'),
-        ('soil_preparation', 'Pregatire pat germinativ', 'Lucrare cu grapa cu discuri si fertilizare de baza NPK', 'ha'),
+        ('plowing', 'Arat adanc standard', 'Arat cu tractor si plug reversibil pentru pregatirea solului', 'ha'),
+        ('seedbed_preparation', 'Pregatire pat germinativ', 'Lucrare cu grapa cu discuri si fertilizare de baza NPK', 'ha'),
         ('seeding', 'Semanat grau standard', 'Semanat grau cu doza medie pentru teren arabil', 'ha'),
         ('seeding', 'Semanat porumb standard', 'Semanat porumb in randuri cu densitate controlata', 'ha'),
         ('fertilization', 'Fertilizare faziala grau', 'Aplicare uree pe cultura de grau in vegetatie', 'ha'),
-        ('spraying', 'Erbicidare camp est', 'Aplicare erbicid cu pulverizator tractat sau autopropulsat', 'ha'),
-        ('spraying', 'Tratament fungicid rapita', 'Aplicare fungicid pentru boli foliare la rapita', 'ha'),
+        ('herbicide_application', 'Erbicidare camp est', 'Aplicare erbicid cu pulverizator tractat sau autopropulsat', 'ha'),
+        ('crop_treatment', 'Tratament fungicid rapita', 'Aplicare fungicid pentru boli foliare la rapita', 'ha'),
         ('harvesting', 'Recoltare grau', 'Recoltare cereale paioase cu combina si header', 'ha'),
         ('irrigation', 'Irigare pivot', 'Irigare prin sistem pivot cu norma operationala medie', 'ha')
-) AS t(operation_code, name, description, unit)
-JOIN operation_types ot ON ot.code = t.operation_code
+) AS t(operation_type, name, description, unit)
 ON CONFLICT DO NOTHING;
 
 -- Seed: resurse necesare per template
@@ -313,3 +290,39 @@ INSERT INTO fields (name, cadastral_number, area_ha, geometry) VALUES
     ('Gotesti - Tarla Mare', '2925501.001.01', 130.03, '{"type":"Polygon","coordinates":[[[28.149476,46.110885],[28.15028,46.110834],[28.151467,46.110765],[28.153161,46.110673],[28.154106,46.110621],[28.155093,46.110573],[28.156034,46.110509],[28.156499,46.110477],[28.156702,46.110478],[28.156954,46.110503],[28.157655,46.110601],[28.157876,46.110609],[28.158084,46.110595],[28.158273,46.110559],[28.158634,46.110484],[28.158938,46.110453],[28.160159,46.110375],[28.161115,46.110296],[28.161402,46.110255],[28.161537,46.110246],[28.161682,46.110261],[28.161798,46.110294],[28.16192,46.110346],[28.16203,46.110431],[28.162113,46.11055],[28.162172,46.110693],[28.1622,46.11085],[28.162227,46.111204],[28.162249,46.111308],[28.162406,46.111633],[28.162589,46.111981],[28.16274,46.112354],[28.16287,46.112748],[28.163061,46.113147],[28.1631,46.113279],[28.163094,46.113334],[28.163049,46.113393],[28.162967,46.113444],[28.162868,46.113475],[28.162639,46.113479],[28.162409,46.113502],[28.162254,46.113548],[28.162105,46.113621],[28.162033,46.11371],[28.162,46.11382],[28.162017,46.114002],[28.16227,46.115859],[28.162499,46.117352],[28.162595,46.118006],[28.162658,46.118304],[28.162727,46.118771],[28.162797,46.11936],[28.162982,46.120641],[28.16302,46.121115],[28.163073,46.121415],[28.163214,46.122247],[28.16172,46.122324],[28.157669,46.122493],[28.152432,46.122689],[28.150748,46.122761],[28.150553,46.122761],[28.150511,46.122396],[28.150398,46.121781],[28.150262,46.120671],[28.150181,46.119987],[28.150047,46.118851],[28.149971,46.117981],[28.149875,46.11732],[28.149846,46.117202],[28.149955,46.117129],[28.150001,46.117074],[28.150015,46.116965],[28.149986,46.116734],[28.149995,46.116291],[28.149973,46.116068],[28.149854,46.115468],[28.149779,46.115249],[28.149748,46.115161],[28.149737,46.115111],[28.149758,46.115064],[28.149804,46.114981],[28.149835,46.114896],[28.14984,46.114755],[28.149779,46.114172],[28.14967,46.113641],[28.149622,46.11337],[28.149626,46.113056],[28.149632,46.112819],[28.149599,46.112659],[28.149549,46.112517],[28.149559,46.111884],[28.149476,46.110885]]]}'), -- OSM way/1327828168, 130.03 ha
     ('Gotesti - Tarla Est', '2925501.002.01', 92.34, '{"type":"Polygon","coordinates":[[[28.222324,46.136253],[28.216824,46.136477],[28.214528,46.136565],[28.212985,46.136616],[28.212987,46.136876],[28.213037,46.137774],[28.213116,46.138903],[28.213183,46.139885],[28.213223,46.140296],[28.213259,46.140463],[28.213251,46.140624],[28.213252,46.140839],[28.213313,46.141576],[28.213382,46.142294],[28.213435,46.142763],[28.213535,46.143714],[28.213583,46.144264],[28.213652,46.144966],[28.213783,46.146277],[28.213898,46.14735],[28.213958,46.147743],[28.214002,46.147864],[28.214014,46.14788],[28.214251,46.147865],[28.214548,46.147826],[28.215046,46.147791],[28.215907,46.147733],[28.216567,46.147684],[28.217498,46.147628],[28.218675,46.147548],[28.220119,46.147454],[28.221477,46.147364],[28.222861,46.147268],[28.223447,46.147215],[28.223522,46.147198],[28.223566,46.147202],[28.223606,46.147221],[28.223696,46.147209],[28.223704,46.147012],[28.223492,46.145088],[28.223146,46.14244],[28.222408,46.136797],[28.222324,46.136253]]]}'), -- OSM way/1327866531, 92.34 ha
     ('Gotesti - Tarla Vest', '2925501.003.01', 68.47, '{"type":"Polygon","coordinates":[[[28.208236,46.11603],[28.208199,46.115913],[28.207479,46.11598],[28.207062,46.116011],[28.205724,46.116076],[28.20478,46.116101],[28.204437,46.116107],[28.204472,46.116369],[28.204511,46.116863],[28.204514,46.117369],[28.204556,46.117504],[28.204552,46.117569],[28.20451,46.117682],[28.204535,46.117894],[28.204577,46.118304],[28.204609,46.118487],[28.204624,46.118811],[28.204961,46.118818],[28.205437,46.1188],[28.205845,46.122009],[28.205394,46.122028],[28.204939,46.122034],[28.204998,46.122754],[28.205085,46.123735],[28.205195,46.124922],[28.205213,46.125176],[28.205247,46.126089],[28.205312,46.12659],[28.205424,46.127895],[28.205482,46.128468],[28.205591,46.129047],[28.205625,46.129269],[28.205686,46.129985],[28.205803,46.13102],[28.205951,46.132258],[28.206122,46.133811],[28.206226,46.134767],[28.20634,46.136017],[28.206383,46.136544],[28.206377,46.136686],[28.206356,46.136848],[28.206468,46.136787],[28.206879,46.136482],[28.207016,46.136259],[28.207103,46.136164],[28.207224,46.136102],[28.207486,46.135861],[28.207943,46.13539],[28.208517,46.13483],[28.208794,46.134591],[28.209156,46.134364],[28.209548,46.134162],[28.21039,46.133795],[28.210754,46.133611],[28.210656,46.133066],[28.210467,46.131437],[28.210189,46.129687],[28.209935,46.127829],[28.20971,46.125945],[28.209491,46.124549],[28.209367,46.123491],[28.20907,46.121299],[28.208818,46.119393],[28.208679,46.118307],[28.208551,46.117453],[28.208523,46.117207],[28.208493,46.117175],[28.208448,46.117159],[28.208372,46.117153],[28.208136,46.11721],[28.207828,46.117272],[28.207639,46.117316],[28.207474,46.117418],[28.207295,46.117512],[28.206958,46.117693],[28.206906,46.117696],[28.206864,46.1176],[28.206878,46.117566],[28.206964,46.117518],[28.207305,46.117325],[28.207427,46.117268],[28.207795,46.117154],[28.208135,46.117024],[28.208254,46.11697],[28.208318,46.116914],[28.208366,46.11685],[28.208251,46.116256],[28.208236,46.11603]]]}'); -- OSM way/1327866514, 68.47 ha
+
+
+-- ─── Catalogul de culturi ───────────────────────────────────────────────────
+-- migrația 041 le creează deja; aici doar dacă au fost șterse (seed-urile pe sezoane le folosesc)
+-- culorile de pe hartă (/map), aceleași ca în migrația 059 (crop_colors)
+INSERT INTO crops (name, code, category, yield_unit, color) VALUES
+    ('Grâu', 'wheat', 'cereale', 't', '#E3B505'),
+    ('Porumb', 'corn', 'cereale', 't', '#F28C28'),
+    ('Orz', 'barley', 'cereale', 't', '#D8C17A'),
+    ('Floarea-soarelui', 'sunflower', 'oleaginoase', 't', '#B8860B'),
+    ('Rapiță', 'rapeseed', 'oleaginoase', 't', '#B5C934'),
+    ('Soia', 'soy', 'leguminoase', 't', '#6FA35A'),
+    ('Sfeclă de zahăr', 'sugar_beet', 'rădăcinoase', 't', '#A05C7B'),
+    ('Lucernă', 'alfalfa', 'furaje', 't', '#3E8E7E')
+ON CONFLICT (name) DO NOTHING;
+
+-- ─── Mișcări de stoc ─────────────────────────────────────────────────────────
+-- Stocul e suma mișcărilor; cantitatea rezultată se recalculează în ordinea în care au avut loc.
+UPDATE stock_movements sm
+SET resulting_quantity = running.total
+FROM (
+    SELECT id, SUM(quantity_delta) OVER (PARTITION BY resource_id ORDER BY created_at, id) AS total
+    FROM stock_movements
+) running
+WHERE running.id = sm.id;
+
+UPDATE resources r
+SET quantity = COALESCE((SELECT SUM(sm.quantity_delta) FROM stock_movements sm WHERE sm.resource_id = r.id), 0),
+    updated_at = NOW();
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM stock_movements WHERE resulting_quantity < 0) THEN
+        RAISE EXCEPTION 'seed: o mișcare de stoc lasă stocul pe minus';
+    END IF;
+END $$;

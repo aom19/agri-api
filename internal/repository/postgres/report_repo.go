@@ -4,11 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"agri-api/internal/domain"
-
-	"github.com/lib/pq"
 )
 
 type ReportRepo struct {
@@ -25,6 +24,9 @@ const (
 	reportOperationDateExpr = "COALESCE(fo.planned_start_at, fo.created_at)"
 	// Operațiune întârziată: încă activă, dar cu sfârșitul planificat depășit.
 	reportOverdueExpr = "fo.status IN ('planned', 'in_progress') AND fo.planned_end_at IS NOT NULL AND fo.planned_end_at < NOW()"
+	// Alocare activă (alias `fa`): operațiune planificată sau în lucru. Starea de acum, nu a perioadei
+	// raportate, la fel ca „alocări active” din dashboard.
+	reportActiveAllocationExpr = "fa.deleted_at IS NULL AND fa.status IN ('planned', 'in_progress')"
 	// Operațiune finalizată la timp: ultima modificare (finalizarea) nu depășește sfârșitul planificat.
 	reportOnTimeExpr = "fo.status = 'completed' AND (fo.planned_end_at IS NULL OR COALESCE(fo.actual_end_at, fo.updated_at) <= fo.planned_end_at)"
 	// Costul real = valoarea ieșirilor din stoc legate de operațiune.
@@ -64,19 +66,29 @@ func operationsWhere(filter domain.ReportFilter, start int) (string, []interface
 	idx := start
 
 	sb.WriteString("fo.deleted_at IS NULL")
-	fmt.Fprintf(&sb, " AND %s >= $%d AND %s < $%d", reportOperationDateExpr, idx, reportOperationDateExpr, idx+1)
-	args = append(args, filter.From, filter.To)
-	idx += 2
+	if !filter.From.IsZero() {
+		fmt.Fprintf(&sb, " AND %s >= $%d AND %s < $%d", reportOperationDateExpr, idx, reportOperationDateExpr, idx+1)
+		args = append(args, filter.From, filter.To)
+		idx += 2
+	}
+	if filter.SeasonID > 0 {
+		fmt.Fprintf(&sb, " AND fo.field_crop_id IN (SELECT fc.id FROM field_crops fc WHERE fc.season_id = $%d)", idx)
+		args = append(args, filter.SeasonID)
+		idx++
+	}
 
 	if filter.FieldID != "" {
 		fmt.Fprintf(&sb, " AND fo.field_id = $%d", idx)
 		args = append(args, filter.FieldID)
 		idx++
 	}
-	if filter.OperationTypeID > 0 {
-		fmt.Fprintf(&sb, " AND fo.operation_type_id = $%d", idx)
-		args = append(args, filter.OperationTypeID)
+	if filter.OperationType != "" {
+		fmt.Fprintf(&sb, " AND %s = $%d", fieldOperationTypeExpr, idx)
+		args = append(args, filter.OperationType)
 		idx++
+	}
+	if filter.OperationGroup != "" {
+		fmt.Fprintf(&sb, " AND %s IN (%s)", fieldOperationTypeExpr, operationTypesSQLList(filter.OperationGroup.Types()))
 	}
 	if filter.MachineID > 0 {
 		fmt.Fprintf(&sb, " AND fo.machine_id = $%d", idx)
@@ -111,11 +123,11 @@ func (repo *ReportRepo) GetOperationsMetrics(filter domain.ReportFilter) (*domai
 			COUNT(*) FILTER (WHERE fo.status = 'completed' AND fo.actual_start_at IS NOT NULL AND fo.actual_end_at IS NOT NULL),
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(fo.area_completed_ha) FILTER (WHERE fo.status = 'completed'), 0),
-			COALESCE(SUM(fo.fuel_used_l), 0),
+			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(fo.machine_hours), 0),
 			COALESCE(SUM(%s), 0)
 		FROM field_operations fo
-		WHERE %s`, reportOverdueExpr, reportOnTimeExpr, reportEstimatedCostExpr, reportDurationExpr, reportRealCostExpr, where)
+		WHERE %s`, reportOverdueExpr, reportOnTimeExpr, reportEstimatedCostExpr, reportDurationExpr, fuelUsedExpr, reportRealCostExpr, where)
 
 	metrics := &domain.ReportOperationsMetrics{}
 	err := repo.db.QueryRow(query, args...).Scan(
@@ -154,11 +166,11 @@ func (repo *ReportRepo) GetInventorySnapshot() (*domain.ReportInventorySnapshot,
 			(SELECT COUNT(*) FROM machines WHERE deleted_at IS NULL AND asset_status = 'active'),
 			(SELECT COUNT(*) FROM machines WHERE deleted_at IS NULL AND asset_status = 'maintenance')
 				+ (SELECT COUNT(*) FROM implements WHERE deleted_at IS NULL AND status = 'maintenance'),
-			(SELECT COUNT(*) FROM operators WHERE deleted_at IS NULL),
-			(SELECT COUNT(*) FROM operators WHERE deleted_at IS NULL AND status = 'active'),
-			(SELECT COUNT(*) FROM stocks),
-			(SELECT COUNT(*) FROM stocks WHERE minimum_quantity > 0 AND quantity <= minimum_quantity),
-			(SELECT COALESCE(SUM(s.quantity * r.price_per_unit), 0) FROM stocks s JOIN resources r ON r.id = s.resource_id)
+			(SELECT COUNT(*) FROM ` + operatorUsersFrom + `),
+			(SELECT COUNT(*) FROM ` + operatorUsersFrom + ` WHERE u.deleted_at IS NULL),
+			(SELECT COUNT(*) FROM resources),
+			(SELECT COUNT(*) FROM resources WHERE minimum_quantity > 0 AND quantity <= minimum_quantity),
+			(SELECT COALESCE(SUM(quantity * price_per_unit), 0) FROM resources)
 	`
 
 	snapshot := &domain.ReportInventorySnapshot{}
@@ -217,17 +229,16 @@ func (repo *ReportRepo) GetOperationsByType(filter domain.ReportFilter) ([]domai
 	where, args := operationsWhere(filter, 1)
 	query := fmt.Sprintf(`
 		SELECT
-			ot.id,
-			ot.name,
+			%s,
+			%s,
 			COUNT(*),
 			COUNT(*) FILTER (WHERE fo.status = 'completed'),
 			COALESCE(SUM(fo.area_planned_ha), 0),
 			COALESCE(SUM(%s), 0)
 		FROM field_operations fo
-		JOIN operation_types ot ON ot.id = fo.operation_type_id
 		WHERE %s
-		GROUP BY ot.id, ot.name
-		ORDER BY COUNT(*) DESC, ot.name`, reportEstimatedCostExpr, where)
+		GROUP BY 1, 2
+		ORDER BY COUNT(*) DESC, 2`, fieldOperationTypeExpr, fieldOperationTypeNameExpr, reportEstimatedCostExpr, where)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -238,12 +249,39 @@ func (repo *ReportRepo) GetOperationsByType(filter domain.ReportFilter) ([]domai
 	stats := []domain.ReportOperationTypeStat{}
 	for rows.Next() {
 		var stat domain.ReportOperationTypeStat
-		if err := rows.Scan(&stat.OperationTypeID, &stat.OperationTypeName, &stat.Total, &stat.Completed, &stat.AreaHa, &stat.EstimatedCost); err != nil {
+		if err := rows.Scan(&stat.OperationType, &stat.OperationTypeName, &stat.Total, &stat.Completed, &stat.AreaHa, &stat.EstimatedCost); err != nil {
 			return nil, err
 		}
+		stat.OperationGroup = stat.OperationType.Group()
+		stat.OperationGroupName = stat.OperationGroup.Label()
 		stats = append(stats, stat)
 	}
-	return stats, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sortByOperationGroup(stats)
+	return stats, nil
+}
+
+// operationTypesSQLList scrie codurile date ca listă SQL ('a', 'b'). Codurile vin din lista fixă
+// din domain, nu din cerere; o grupă fără lucrări dă o listă care nu potrivește nimic.
+func operationTypesSQLList(types []domain.OperationType) string {
+	if len(types) == 0 {
+		return "NULL"
+	}
+	quoted := make([]string, len(types))
+	for i, t := range types {
+		quoted[i] = "'" + strings.ReplaceAll(string(t), "'", "''") + "'"
+	}
+	return strings.Join(quoted, ", ")
+}
+
+// sortByOperationGroup ordonează rândurile pe grupe, în ordinea lucrărilor dintr-un sezon; în
+// grupă, rămâne ordinea din interogare (cele mai multe operațiuni întâi).
+func sortByOperationGroup(stats []domain.ReportOperationTypeStat) {
+	sort.SliceStable(stats, func(i, j int) bool {
+		return stats[i].OperationGroup.Order() < stats[j].OperationGroup.Order()
+	})
 }
 
 func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) ([]domain.ReportOperationRow, error) {
@@ -254,11 +292,11 @@ func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) 
 			fo.id,
 			fo.field_id,
 			f.name,
-			ot.name,
+			`+fieldOperationTypeNameExpr+`,
 			tpl.name,
 			m.name,
 			i.name,
-			o.name,
+			`+operatorNameExpr+`,
 			fo.planned_start_at,
 			fo.planned_end_at,
 			fo.area_planned_ha,
@@ -269,19 +307,18 @@ func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) 
 			fo.actual_end_at,
 			%s,
 			fo.area_completed_ha,
-			fo.fuel_used_l,
+			%s,
 			fo.machine_hours,
 			%s
 		FROM field_operations fo
 		JOIN fields f ON f.id = fo.field_id
-		JOIN operation_types ot ON ot.id = fo.operation_type_id
 		LEFT JOIN operation_templates tpl ON tpl.id = fo.operation_template_id
 		LEFT JOIN machines m ON m.id = fo.machine_id
 		LEFT JOIN implements i ON i.id = fo.implement_id
-		LEFT JOIN operators o ON o.id = fo.operator_id
+		`+operatorJoin+`
 		WHERE %s
 		ORDER BY %s DESC, fo.id DESC
-		LIMIT $%d`, reportDelayMinutesExpr, reportEstimatedCostExpr, reportDurationExpr, reportRealCostExpr, where, reportOperationDateExpr, len(args))
+		LIMIT $%d`, reportDelayMinutesExpr, reportEstimatedCostExpr, reportDurationExpr, fuelUsedExpr, reportRealCostExpr, where, reportOperationDateExpr, len(args))
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -381,13 +418,13 @@ func (repo *ReportRepo) GetFieldRows(filter domain.ReportFilter) ([]domain.Repor
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(fo.area_completed_ha) FILTER (WHERE fo.status = 'completed'), 0),
-			COALESCE(SUM(fo.fuel_used_l), 0),
+			COALESCE(SUM(%s), 0),
 			MAX(%s)
 		FROM fields f
 		LEFT JOIN field_operations fo ON fo.field_id = f.id AND %s
 		WHERE f.deleted_at IS NULL%s
 		GROUP BY f.id, f.name, f.cadastral_number, f.area_ha, f.geometry
-		ORDER BY COUNT(fo.id) DESC, f.name`, reportEstimatedCostExpr, reportRealCostExpr, reportOperationDateExpr, where, fieldClause)
+		ORDER BY COUNT(fo.id) DESC, f.name`, reportEstimatedCostExpr, reportRealCostExpr, fuelUsedExpr, reportOperationDateExpr, where, fieldClause)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -485,12 +522,12 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 			m.operating_hours,
 			(SELECT COUNT(*) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
 			(SELECT COALESCE(SUM(fo.area_planned_ha), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
-			(SELECT COUNT(*) FROM assignments a WHERE a.machine_id = m.id AND a.status = 'active' AND a.deleted_at IS NULL),
-			(SELECT COALESCE(SUM(fo.fuel_used_l), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
+			(SELECT COUNT(*) FROM field_operations fa WHERE fa.machine_id = m.id AND %[3]s),
+			(SELECT COALESCE(SUM(%[4]s), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s),
 			(SELECT COALESCE(SUM(fo.machine_hours), 0) FROM field_operations fo WHERE fo.machine_id = m.id AND %[1]s)
 		FROM machines m
 		WHERE m.deleted_at IS NULL%[2]s
-		ORDER BY 9 DESC, m.name`, where, machineClause)
+		ORDER BY 9 DESC, m.name`, where, machineClause, reportActiveAllocationExpr, fuelUsedExpr)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -570,14 +607,14 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 	operatorClause := ""
 	if filter.OperatorID > 0 {
 		args = append(args, filter.OperatorID)
-		operatorClause = fmt.Sprintf(" AND o.id = $%d", len(args))
+		operatorClause = fmt.Sprintf(" AND ou.id = $%d", len(args))
 	}
+	// Operatorii sunt conturile cu rolul operator (alias-uri ou/oup, ca operatorJoin).
 	query := fmt.Sprintf(`
 		SELECT
-			o.id,
-			o.name,
-			o.status,
-			o.allowed_machine_types,
+			ou.id,
+			`+operatorNameExpr+`,
+			CASE WHEN ou.deleted_at IS NULL THEN 'active' ELSE 'inactive' END,
 			COUNT(fo.id),
 			COUNT(fo.id) FILTER (WHERE fo.status = 'completed'),
 			COUNT(fo.id) FILTER (WHERE fo.status = 'in_progress'),
@@ -585,12 +622,14 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 			COUNT(fo.id) FILTER (WHERE %s),
 			COUNT(fo.id) FILTER (WHERE %s),
 			COALESCE(SUM(fo.area_planned_ha), 0),
-			(SELECT COUNT(*) FROM assignments a WHERE a.operator_id = o.id AND a.status = 'active' AND a.deleted_at IS NULL)
-		FROM operators o
-		LEFT JOIN field_operations fo ON fo.operator_id = o.id AND %s
-		WHERE o.deleted_at IS NULL%s
-		GROUP BY o.id, o.name, o.status, o.allowed_machine_types
-		ORDER BY COUNT(fo.id) DESC, o.name`, reportOnTimeExpr, reportOverdueExpr, where, operatorClause)
+			(SELECT COUNT(*) FROM field_operations fa WHERE fa.operator_id = ou.id AND %s)
+		FROM users ou
+		JOIN roles our ON our.id = ou.role_id AND our.code = 'operator'
+		LEFT JOIN user_profiles oup ON oup.user_id = ou.id
+		LEFT JOIN field_operations fo ON fo.operator_id = ou.id AND %s
+		WHERE TRUE%s
+		GROUP BY ou.id, ou.email, ou.deleted_at, oup.first_name, oup.last_name
+		ORDER BY COUNT(fo.id) DESC, 2`, reportOnTimeExpr, reportOverdueExpr, reportActiveAllocationExpr, where, operatorClause)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -600,20 +639,13 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 
 	items := []domain.ReportOperatorRow{}
 	for rows.Next() {
-		var (
-			row          domain.ReportOperatorRow
-			allowedTypes pq.StringArray
-		)
+		var row domain.ReportOperatorRow
 		if err := rows.Scan(
-			&row.ID, &row.Name, &row.Status, &allowedTypes,
+			&row.ID, &row.Name, &row.Status,
 			&row.OperationsCount, &row.CompletedCount, &row.InProgressCount, &row.PlannedCount,
 			&row.OnTimeCount, &row.OverdueCount, &row.PlannedAreaHa, &row.ActiveAssignments,
 		); err != nil {
 			return nil, err
-		}
-		row.AllowedMachineTypes = []string(allowedTypes)
-		if row.AllowedMachineTypes == nil {
-			row.AllowedMachineTypes = []string{}
 		}
 		items = append(items, row)
 	}
@@ -623,19 +655,18 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 func (repo *ReportRepo) GetStockRows() ([]domain.ReportStockRow, error) {
 	query := `
 		SELECT
-			s.id,
+			r.id,
 			r.name,
 			rt.category,
 			rt.default_unit,
-			s.quantity,
-			s.minimum_quantity,
+			r.quantity,
+			r.minimum_quantity,
 			r.price_per_unit,
-			s.quantity * r.price_per_unit,
-			(s.minimum_quantity > 0 AND s.quantity <= s.minimum_quantity)
-		FROM stocks s
-		JOIN resources r ON r.id = s.resource_id
+			r.quantity * r.price_per_unit,
+			(r.minimum_quantity > 0 AND r.quantity <= r.minimum_quantity)
+		FROM resources r
 		JOIN resource_types rt ON rt.id = r.resource_type_id
-		ORDER BY (s.minimum_quantity > 0 AND s.quantity <= s.minimum_quantity) DESC, r.name`
+		ORDER BY (r.minimum_quantity > 0 AND r.quantity <= r.minimum_quantity) DESC, r.name`
 
 	rows, err := repo.db.Query(query)
 	if err != nil {
@@ -667,7 +698,7 @@ func (repo *ReportRepo) GetEstimatedConsumption(filter domain.ReportFilter) ([]d
 			rt.default_unit,
 			COALESCE(SUM(tr.quantity_per_unit * COALESCE(fo.area_planned_ha, 0)), 0),
 			COALESCE(SUM(tr.quantity_per_unit * COALESCE(fo.area_planned_ha, 0) * r.price_per_unit), 0),
-			(SELECT SUM(s.quantity) FROM stocks s WHERE s.resource_id = r.id)
+			r.quantity
 		FROM field_operations fo
 		JOIN template_resources tr ON tr.template_id = fo.operation_template_id
 		JOIN resources r ON r.id = tr.resource_id
@@ -686,15 +717,12 @@ func (repo *ReportRepo) GetEstimatedConsumption(filter domain.ReportFilter) ([]d
 	for rows.Next() {
 		var (
 			row   domain.ReportResourceConsumption
-			stock sql.NullFloat64
+			stock float64
 		)
 		if err := rows.Scan(&row.ResourceID, &row.ResourceName, &row.Category, &row.Unit, &row.Quantity, &row.Cost, &stock); err != nil {
 			return nil, err
 		}
-		if stock.Valid {
-			value := stock.Float64
-			row.StockQuantity = &value
-		}
+		row.StockQuantity = &stock
 		items = append(items, row)
 	}
 	return items, rows.Err()
@@ -713,7 +741,7 @@ func nullStringPtr(value sql.NullString) *string {
 func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain.ReportResourceConsumption, error) {
 	args := []interface{}{filter.From, filter.To}
 	entityClause := ""
-	if filter.FieldID != "" || filter.OperationTypeID > 0 || filter.MachineID > 0 || filter.OperatorID > 0 {
+	if filter.FieldID != "" || filter.OperationType != "" || filter.OperationGroup != "" || filter.MachineID > 0 || filter.OperatorID > 0 {
 		where, whereArgs := operationsWhere(filter, 3)
 		args = append(args, whereArgs...)
 		entityClause = fmt.Sprintf(" AND sm.field_operation_id IN (SELECT fo.id FROM field_operations fo WHERE %s)", where)
@@ -726,7 +754,7 @@ func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain
 			rt.default_unit,
 			COALESCE(SUM(-sm.quantity_delta), 0),
 			COALESCE(SUM(sm.total_cost), 0),
-			(SELECT SUM(s.quantity) FROM stocks s WHERE s.resource_id = r.id)
+			r.quantity
 		FROM stock_movements sm
 		JOIN resources r ON r.id = sm.resource_id
 		JOIN resource_types rt ON rt.id = r.resource_type_id
@@ -744,15 +772,12 @@ func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain
 	for rows.Next() {
 		var (
 			row   domain.ReportResourceConsumption
-			stock sql.NullFloat64
+			stock float64
 		)
 		if err := rows.Scan(&row.ResourceID, &row.ResourceName, &row.Category, &row.Unit, &row.Quantity, &row.Cost, &stock); err != nil {
 			return nil, err
 		}
-		if stock.Valid {
-			value := stock.Float64
-			row.StockQuantity = &value
-		}
+		row.StockQuantity = &stock
 		items = append(items, row)
 	}
 	return items, rows.Err()
@@ -790,7 +815,7 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 	query := fmt.Sprintf(`
 		SELECT
 			fc.id, fc.field_id, f.name, f.area_ha,
-			fc.season_id, s.name, to_char(s.start_date, 'YYYY-MM-DD'), to_char(s.end_date, 'YYYY-MM-DD'),
+			fc.season_id, s.name, to_char(s.start_date, 'YYYY-MM-DD'), COALESCE(to_char(s.end_date, 'YYYY-MM-DD'), ''),
 			fc.crop_id, c.name, c.yield_unit,
 			fc.planted_area_ha,
 			to_char(fc.planted_at, 'YYYY-MM-DD'),
@@ -800,7 +825,23 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 			fc.created_at, fc.updated_at,
 			(SELECT COUNT(*) %[1]s),
 			(SELECT COALESCE(SUM(%[2]s), 0) %[1]s),
-			(SELECT COALESCE(SUM(%[3]s), 0) %[1]s)
+			(SELECT COALESCE(SUM(%[3]s), 0) %[1]s),
+			fc.status, to_char(fc.closed_at, 'YYYY-MM-DD'),
+			-- produse secundare: intrări manuale legate de cultură, pe altă resursă decât cea de recoltă
+			(SELECT COALESCE(json_agg(json_build_object(
+				'resource_id', sp.resource_id, 'resource_name', sp.name, 'unit', sp.unit,
+				'quantity', sp.quantity, 'total_value', sp.total_value
+			) ORDER BY sp.name), '[]'::json)
+			 FROM (
+				SELECT sm.resource_id, r.name, rt.default_unit AS unit,
+				       SUM(sm.quantity_delta) AS quantity, COALESCE(SUM(sm.total_cost), 0) AS total_value
+				FROM stock_movements sm
+				JOIN resources r ON r.id = sm.resource_id
+				JOIN resource_types rt ON rt.id = r.resource_type_id
+				WHERE sm.field_crop_id = fc.id AND sm.movement_type = 'in'
+				  AND sm.resource_id IS DISTINCT FROM c.harvest_resource_id
+				GROUP BY sm.resource_id, r.name, rt.default_unit
+			 ) sp)
 		FROM field_crops fc
 		JOIN fields f ON f.id = fc.field_id
 		JOIN seasons s ON s.id = fc.season_id
@@ -826,6 +867,8 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 			expected    sql.NullFloat64
 			recordedQty sql.NullFloat64
 			recordedAt  sql.NullTime
+			closedAt    sql.NullString
+			secondary   []byte
 		)
 		if err := rows.Scan(
 			&row.ID, &row.FieldID, &row.FieldName, &fieldArea,
@@ -834,8 +877,16 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 			&plantedArea, &plantedAt, &harvestedAt, &production, &expected, &row.Notes,
 			&recordedQty, &recordedAt, &row.CreatedAt, &row.UpdatedAt,
 			&row.OperationsCount, &row.EstimatedCost, &row.RealCost,
+			&row.Status, &closedAt, &secondary,
 		); err != nil {
 			return nil, err
+		}
+		row.ClosedAt = nullStringPtr(closedAt)
+		row.SecondaryProducts = []domain.ReportSecondaryProduct{}
+		if len(secondary) > 0 {
+			if err := json.Unmarshal(secondary, &row.SecondaryProducts); err != nil {
+				return nil, err
+			}
 		}
 		row.HarvestRecordedQty = nullFloatPtr(recordedQty)
 		if recordedAt.Valid {
@@ -860,4 +911,26 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 		items = append(items, row)
 	}
 	return items, rows.Err()
+}
+
+func (repo *ReportRepo) GetCompareName(kind domain.ReportCompareKind, id int64) (string, error) {
+	var query string
+	switch kind {
+	case domain.ReportCompareOperators:
+		query = `SELECT ` + operatorNameExpr + `
+			FROM users ou
+			JOIN roles r ON r.id = ou.role_id AND r.code = 'operator'
+			LEFT JOIN user_profiles oup ON oup.user_id = ou.id
+			WHERE ou.id = $1`
+	case domain.ReportCompareMachines:
+		query = `SELECT name FROM machines WHERE id = $1`
+	default:
+		return "", fmt.Errorf("tip de comparație fără nume: %s", kind)
+	}
+	var name string
+	err := repo.db.QueryRow(query, id).Scan(&name)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return name, err
 }

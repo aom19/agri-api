@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 type FieldOperationRepo struct {
@@ -18,15 +20,53 @@ func NewFieldOperationRepo(db *sql.DB) *FieldOperationRepo {
 	return &FieldOperationRepo{db: db}
 }
 
-const fieldOperationBaseSelect = `
+// fuelUsedExpr este combustibilul consumat de o operațiune (alias `fo`): ieșirile din stoc pe
+// resurse de combustibil legate de ea. Este singura sursă pentru combustibil, folosită și de
+// rapoarte, deci cifrele raportate sunt aceleași cu cele scăzute din stoc. NULL când nu există.
+const fuelUsedExpr = `(
+		SELECT SUM(-fsm.quantity_delta)
+		FROM stock_movements fsm
+		JOIN resources fr ON fr.id = fsm.resource_id
+		JOIN resource_types frt ON frt.id = fr.resource_type_id
+		WHERE fsm.field_operation_id = fo.id AND fsm.movement_type = 'out' AND frt.category = 'fuel'
+	)`
+
+// fieldOperationTypeExpr este tipul efectiv al unei operațiuni (alias `fo`): al template-ului
+// când are unul, altfel tipul propriu. Este singura sursă pentru tip, folosită și de rapoarte.
+const fieldOperationTypeExpr = `COALESCE(
+		(SELECT fot.operation_type FROM operation_templates fot WHERE fot.id = fo.operation_template_id),
+		fo.operation_type
+	)`
+
+// fieldOperationTypeNameExpr este numele afișat al tipului efectiv.
+var fieldOperationTypeNameExpr = operationTypeNameExpr(fieldOperationTypeExpr)
+
+// operationTypeNameExpr traduce în SQL codul de tip dat în numele lui din domain.
+func operationTypeNameExpr(typeExpr string) string {
+	var sb strings.Builder
+	sb.WriteString("CASE " + typeExpr)
+	for _, t := range domain.OperationTypes {
+		fmt.Fprintf(&sb, " WHEN '%s' THEN '%s'", t, strings.ReplaceAll(t.Label(), "'", "''"))
+	}
+	sb.WriteString(" ELSE " + typeExpr + " END")
+	return sb.String()
+}
+
+// archivedAsInactive afișează o mașină sau un echipament șters (arhivat) ca inactiv: rămâne în
+// istoricul lucrării, dar lucrarea nu mai poate porni cu el.
+func archivedAsInactive(alias, column string) string {
+	return fmt.Sprintf("CASE WHEN %[1]s.deleted_at IS NULL THEN %[1]s.%[2]s ELSE 'inactive' END", alias, column)
+}
+
+var fieldOperationBaseSelect = `
 	SELECT
 		fo.id,
 		fo.field_id, f.name, f.geometry,
-		fo.operation_type_id, ot.code, ot.name,
+		` + fieldOperationTypeExpr + `, ` + fieldOperationTypeNameExpr + `,
 		fo.operation_template_id, t.name,
-		fo.machine_id, m.name, m.asset_status,
-		fo.implement_id, imp.name, imp.status,
-		fo.operator_id, op.name,
+		fo.machine_id, m.name, ` + archivedAsInactive("m", "asset_status") + `,
+		fo.implement_id, imp.name, ` + archivedAsInactive("imp", "status") + `,
+		fo.operator_id, ` + operatorNameExpr + `,
 		fo.planned_start_at,
 		fo.planned_end_at,
 		fo.area_planned_ha,
@@ -36,23 +76,22 @@ const fieldOperationBaseSelect = `
 		fo.actual_start_at,
 		fo.actual_end_at,
 		fo.area_completed_ha,
-		fo.fuel_used_l,
+		` + fuelUsedExpr + `,
 		fo.machine_hours,
 		fo.completion_notes,
-		fo.check_machine_status,
-		fo.check_implement_status,
-		fo.check_field_area,
-		fo.check_notes_confirmed,
-		fo.checklist_updated_at,
+		` + savedOperationConflictsExpr + `,
 		fo.created_at,
 		fo.updated_at
+	` + fieldOperationFrom
+
+// fieldOperationFrom sunt tabelele lucrării, comune listei și numărătorilor pe status.
+const fieldOperationFrom = `
 	FROM field_operations fo
 	JOIN fields f              ON f.id  = fo.field_id
-	JOIN operation_types ot    ON ot.id = fo.operation_type_id
 	LEFT JOIN operation_templates t ON t.id  = fo.operation_template_id
 	LEFT JOIN machines m       ON m.id  = fo.machine_id
 	LEFT JOIN implements imp   ON imp.id = fo.implement_id
-	LEFT JOIN operators op     ON op.id = fo.operator_id
+	` + operatorJoin + `
 	LEFT JOIN field_crops fc   ON fc.id = fo.field_crop_id
 	LEFT JOIN crops cr         ON cr.id = fc.crop_id
 	LEFT JOIN seasons se       ON se.id = fc.season_id
@@ -63,11 +102,11 @@ func scanFieldOperationRow(row interface {
 	Scan(dest ...interface{}) error
 }) (*dto.FieldOperationResponse, error) {
 	var r dto.FieldOperationResponse
-	var fieldGeometry []byte
+	var fieldGeometry, conflicts []byte
 	if err := row.Scan(
 		&r.ID,
 		&r.FieldID, &r.FieldName, &fieldGeometry,
-		&r.OperationTypeID, &r.OperationTypeCode, &r.OperationTypeName,
+		&r.OperationType, &r.OperationTypeName,
 		&r.OperationTemplateID, &r.OperationTemplate,
 		&r.MachineID, &r.MachineName, &r.MachineStatus,
 		&r.ImplementID, &r.ImplementName, &r.ImplementStatus,
@@ -84,17 +123,18 @@ func scanFieldOperationRow(row interface {
 		&r.FuelUsedL,
 		&r.MachineHours,
 		&r.CompletionNotes,
-		&r.Checklist.MachineStatus,
-		&r.Checklist.ImplementStatus,
-		&r.Checklist.FieldArea,
-		&r.Checklist.NotesConfirmed,
-		&r.Checklist.UpdatedAt,
+		&conflicts,
 		&r.CreatedAt,
 		&r.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
 	r.FieldGeometry = fieldGeometry
+	decoded, err := decodeConflicts(conflicts)
+	if err != nil {
+		return nil, err
+	}
+	r.Conflicts = decoded
 	if r.ActualStartAt != nil && r.ActualEndAt != nil && r.ActualEndAt.After(*r.ActualStartAt) {
 		minutes := int64(r.ActualEndAt.Sub(*r.ActualStartAt).Minutes())
 		r.ActualDurationMin = &minutes
@@ -103,73 +143,107 @@ func scanFieldOperationRow(row interface {
 }
 
 func (repo *FieldOperationRepo) GetAll(filter repository.FieldOperationFilter) ([]dto.FieldOperationResponse, error) {
-	query := fieldOperationBaseSelect
-	var args []interface{}
-	i := 1
+	items, _, err := repo.List(filter, nil)
+	return items, err
+}
 
-	if filter.Status != "" {
-		query += fmt.Sprintf(" AND fo.status = $%d", i)
-		args = append(args, filter.Status)
-		i++
+// List întoarce lucrările filtrate, cele mai recente primele; cu page, doar pagina cerută și totalul.
+// fieldOperationOrderBy: ordonarea listei; implicit cele mai recente primele. id-ul la final
+// păstrează ordinea stabilă între pagini.
+var fieldOperationOrderBy = map[repository.FieldOperationSort]string{
+	repository.FieldOperationSortRecent:      "COALESCE(fo.planned_start_at, fo.created_at) DESC, fo.id DESC",
+	repository.FieldOperationSortPlannedAsc:  "fo.planned_start_at ASC NULLS LAST, fo.id ASC",
+	repository.FieldOperationSortPlannedDesc: "fo.planned_start_at DESC NULLS LAST, fo.id DESC",
+	repository.FieldOperationSortAreaAsc:     "fo.area_planned_ha ASC NULLS LAST, fo.id ASC",
+	repository.FieldOperationSortAreaDesc:    "fo.area_planned_ha DESC NULLS LAST, fo.id DESC",
+	repository.FieldOperationSortFieldAsc:    "f.name ASC, fo.planned_start_at DESC NULLS LAST, fo.id DESC",
+	repository.FieldOperationSortFieldDesc:   "f.name DESC, fo.planned_start_at DESC NULLS LAST, fo.id DESC",
+}
+
+// fieldOperationWhere sunt condițiile filtrului (fiecare începe cu AND), cu parametrii lor.
+// Cu withStatus false, statusurile sunt ignorate: numărătorile pe status le folosesc pe celelalte.
+func fieldOperationWhere(filter repository.FieldOperationFilter, withStatus bool) (string, []interface{}) {
+	var where strings.Builder
+	var args []interface{}
+	add := func(clause string, value interface{}) {
+		args = append(args, value)
+		fmt.Fprintf(&where, clause, len(args))
+	}
+	if withStatus && filter.Status != "" {
+		add(" AND fo.status = $%d", filter.Status)
+	}
+	if withStatus && len(filter.Statuses) > 0 {
+		add(" AND fo.status = ANY($%d)", pq.Array(filter.Statuses))
 	}
 	if strings.TrimSpace(filter.FieldID) != "" {
-		query += fmt.Sprintf(" AND fo.field_id = $%d", i)
-		args = append(args, filter.FieldID)
-		i++
+		add(" AND fo.field_id = $%d", filter.FieldID)
 	}
-	if filter.OperationTypeID != "" {
-		query += fmt.Sprintf(" AND fo.operation_type_id = $%d", i)
-		args = append(args, filter.OperationTypeID)
-		i++
+	if filter.OperationType != "" {
+		add(" AND "+fieldOperationTypeExpr+" = $%d", filter.OperationType)
+	}
+	if filter.OperationGroup != "" {
+		types := domain.OperationGroup(filter.OperationGroup).Types()
+		codes := make([]string, len(types))
+		for i, t := range types {
+			codes[i] = string(t)
+		}
+		add(" AND "+fieldOperationTypeExpr+" = ANY($%d)", pq.Array(codes))
 	}
 	if filter.MachineID != "" {
-		query += fmt.Sprintf(" AND fo.machine_id = $%d", i)
-		args = append(args, filter.MachineID)
-		i++
+		add(" AND fo.machine_id = $%d", filter.MachineID)
 	}
 	if filter.OperatorID != "" {
-		query += fmt.Sprintf(" AND fo.operator_id = $%d", i)
-		args = append(args, filter.OperatorID)
-		i++
+		add(" AND fo.operator_id = $%d", filter.OperatorID)
 	}
 	if filter.AssignedUserID > 0 {
-		query += fmt.Sprintf(`
-			AND EXISTS (
-				SELECT 1
-				FROM users u
-				JOIN operators assigned_op ON (
-					assigned_op.user_id = u.id
-					OR (
-						assigned_op.user_id IS NULL
-						AND assigned_op.email IS NOT NULL
-						AND LOWER(assigned_op.email) = LOWER(u.email)
-					)
-				)
-				WHERE u.id = $%d
-				  AND assigned_op.deleted_at IS NULL
-				  AND assigned_op.id = fo.operator_id
-			)`, i)
-		args = append(args, filter.AssignedUserID)
-		i++
+		add(" AND fo.operator_id = $%d", filter.AssignedUserID)
 	}
+	if filter.PlannedFrom != nil {
+		add(" AND fo.planned_start_at >= $%d", *filter.PlannedFrom)
+	}
+	if filter.PlannedTo != nil {
+		add(" AND fo.planned_start_at < $%d", *filter.PlannedTo)
+	}
+	where.WriteString(textSearchClause(filter.Search, &args,
+		"f.name", "t.name", "m.name", "imp.name", operatorNameExpr, "cr.name", "fo.notes"))
+	return where.String(), args
+}
 
-	query += " ORDER BY COALESCE(fo.planned_start_at, fo.created_at) DESC, fo.id DESC"
+// List întoarce lucrările filtrate, ordonate după filter.Sort; cu page, doar pagina cerută și totalul.
+func (repo *FieldOperationRepo) List(filter repository.FieldOperationFilter, page *domain.PageRequest) ([]dto.FieldOperationResponse, int, error) {
+	where, args := fieldOperationWhere(filter, true)
+	orderBy, ok := fieldOperationOrderBy[filter.Sort]
+	if !ok {
+		orderBy = fieldOperationOrderBy[repository.FieldOperationSortRecent]
+	}
+	return listPage(repo.db, fieldOperationBaseSelect+where, args, orderBy, page,
+		func(rows *sql.Rows) (dto.FieldOperationResponse, error) {
+			item, err := scanFieldOperationRow(rows)
+			if err != nil {
+				return dto.FieldOperationResponse{}, err
+			}
+			return *item, nil
+		})
+}
 
-	rows, err := repo.db.Query(query, args...)
+// CountByStatus numără lucrările filtrului pe fiecare status (statusurile din filtru sunt ignorate).
+func (repo *FieldOperationRepo) CountByStatus(filter repository.FieldOperationFilter) (map[string]int, error) {
+	where, args := fieldOperationWhere(filter, false)
+	rows, err := repo.db.Query("SELECT fo.status, COUNT(*)"+fieldOperationFrom+where+" GROUP BY fo.status", args...)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-
-	result := make([]dto.FieldOperationResponse, 0)
+	defer rows.Close()
+	counts := map[string]int{}
 	for rows.Next() {
-		item, err := scanFieldOperationRow(rows)
-		if err != nil {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
 			return nil, err
 		}
-		result = append(result, *item)
+		counts[status] = count
 	}
-	return result, rows.Err()
+	return counts, rows.Err()
 }
 
 func (repo *FieldOperationRepo) GetByID(id int64) (*dto.FieldOperationResponse, error) {
@@ -186,24 +260,7 @@ func (repo *FieldOperationRepo) GetByID(id int64) (*dto.FieldOperationResponse, 
 }
 
 func (repo *FieldOperationRepo) GetByIDForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error) {
-	query := fieldOperationBaseSelect + `
-		AND fo.id = $1
-		AND EXISTS (
-			SELECT 1
-			FROM users u
-			JOIN operators assigned_op ON (
-				assigned_op.user_id = u.id
-				OR (
-					assigned_op.user_id IS NULL
-					AND assigned_op.email IS NOT NULL
-					AND LOWER(assigned_op.email) = LOWER(u.email)
-				)
-			)
-			WHERE u.id = $2
-			  AND assigned_op.deleted_at IS NULL
-			  AND assigned_op.id = fo.operator_id
-		)
-	`
+	query := fieldOperationBaseSelect + " AND fo.id = $1 AND fo.operator_id = $2"
 	row := repo.db.QueryRow(query, id, userID)
 	item, err := scanFieldOperationRow(row)
 	if err == sql.ErrNoRows {
@@ -218,25 +275,17 @@ func (repo *FieldOperationRepo) GetByIDForAssignedUser(id int64, userID int64) (
 func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
 	query := `
 		INSERT INTO field_operations (
-			field_id, operation_type_id, operation_template_id,
+			field_id, operation_type, operation_template_id,
 			machine_id, implement_id, operator_id,
 			planned_start_at, planned_end_at, area_planned_ha,
 			notes, status, field_crop_id
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, COALESCE($12, (
-				SELECT fc.id
-				FROM field_crops fc
-				JOIN seasons s ON s.id = fc.season_id
-				WHERE fc.field_id = $1
-				  AND COALESCE($7, NOW()) >= s.start_date
-				  AND COALESCE($7, NOW()) < s.end_date + INTERVAL '1 day'
-				ORDER BY s.is_active DESC, s.start_date DESC
-				LIMIT 1
-			)))
+		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11,
+			CASE WHEN $13 THEN NULL ELSE COALESCE($12, (` + openFieldCropExpr + `)) END)
 		RETURNING id, created_at, updated_at
 	`
 	return repo.db.QueryRow(query,
 		op.FieldID,
-		op.OperationTypeID,
+		op.OperationType,
 		op.OperationTemplateID,
 		op.MachineID,
 		op.ImplementID,
@@ -247,14 +296,19 @@ func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
 		op.Notes,
 		op.Status,
 		op.FieldCropID,
+		op.FieldCropNone,
 	).Scan(&op.ID, &op.CreatedAt, &op.UpdatedAt)
 }
+
+// openFieldCropExpr este cultura deschisă a terenului ($1): cel mult una, prin indexul unic
+// parțial. Lucrarea se leagă de ea când nu primește explicit o cultură.
+const openFieldCropExpr = `SELECT fc.id FROM field_crops fc WHERE fc.field_id = $1 AND fc.status = 'open'`
 
 func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) error {
 	query := `
 		UPDATE field_operations SET
 			field_id              = $1,
-			operation_type_id     = $2,
+			operation_type        = NULLIF($2, ''),
 			operation_template_id = $3,
 			machine_id            = $4,
 			implement_id          = $5,
@@ -264,16 +318,12 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 			area_planned_ha       = $9,
 			notes                 = $10,
 			status                = $11::text,
-			field_crop_id         = COALESCE($13, (
-				SELECT fc.id
-				FROM field_crops fc
-				JOIN seasons s ON s.id = fc.season_id
-				WHERE fc.field_id = $1
-				  AND COALESCE($7, NOW()) >= s.start_date
-				  AND COALESCE($7, NOW()) < s.end_date + INTERVAL '1 day'
-				ORDER BY s.is_active DESC, s.start_date DESC
-				LIMIT 1
-			)),
+			field_crop_id         = CASE
+				WHEN $14 THEN NULL
+				-- fără cultură explicită: păstrează legătura dacă terenul nu s-a schimbat,
+				-- altfel cultura deschisă a noului teren
+				ELSE COALESCE($13, CASE WHEN field_id = $1 THEN field_crop_id END, (` + openFieldCropExpr + `))
+			END,
 			actual_start_at       = CASE
 				WHEN $11::text IN ('in_progress', 'completed') AND actual_start_at IS NULL THEN COALESCE(planned_start_at, NOW())
 				ELSE actual_start_at
@@ -292,7 +342,7 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 	`
 	_, err := repo.db.Exec(query,
 		op.FieldID,
-		op.OperationTypeID,
+		op.OperationType,
 		op.OperationTemplateID,
 		op.MachineID,
 		op.ImplementID,
@@ -304,28 +354,7 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 		op.Status,
 		id,
 		op.FieldCropID,
-	)
-	return err
-}
-
-func (repo *FieldOperationRepo) UpdateChecklist(id int64, checklist domain.FieldOperationChecklist) error {
-	query := `
-		UPDATE field_operations SET
-			check_machine_status   = $1,
-			check_implement_status = $2,
-			check_field_area       = $3,
-			check_notes_confirmed  = $4,
-			checklist_updated_at   = NOW(),
-			updated_at             = NOW()
-		WHERE id = $5 AND deleted_at IS NULL
-	`
-	_, err := repo.db.Exec(
-		query,
-		checklist.MachineStatus,
-		checklist.ImplementStatus,
-		checklist.FieldArea,
-		checklist.NotesConfirmed,
-		id,
+		op.FieldCropNone,
 	)
 	return err
 }
@@ -348,35 +377,21 @@ func (repo *FieldOperationRepo) Delete(id int64) error {
 }
 
 // GetOverdueInProgress returnează operațiunile în lucru care au depășit sfârșitul planificat
-// și nu au fost încă notificate. Utilizatorul operatorului este rezolvat din operators.user_id
-// sau, ca fallback, după e-mail (aceeași regulă ca la filtrarea pe utilizatorul asignat).
+// și nu au fost încă notificate. Operatorul este chiar utilizatorul care primește notificarea.
 func (repo *FieldOperationRepo) GetOverdueInProgress(now time.Time) ([]dto.OverdueFieldOperation, error) {
 	query := `
 		SELECT
 			fo.id,
 			f.name,
-			ot.name,
+			` + fieldOperationTypeNameExpr + `,
 			fo.operator_id,
-			op.name,
-			COALESCE(
-				op.user_id,
-				(
-					SELECT u.id
-					FROM users u
-					WHERE u.deleted_at IS NULL
-					  AND op.email IS NOT NULL
-					  AND btrim(op.email) <> ''
-					  AND LOWER(u.email) = LOWER(op.email)
-					ORDER BY u.id
-					LIMIT 1
-				)
-			),
+			` + operatorNameExpr + `,
+			CASE WHEN ou.deleted_at IS NULL THEN ou.id END,
 			fo.planned_start_at,
 			fo.planned_end_at
 		FROM field_operations fo
 		JOIN fields f           ON f.id  = fo.field_id
-		JOIN operation_types ot ON ot.id = fo.operation_type_id
-		LEFT JOIN operators op  ON op.id = fo.operator_id
+		` + operatorJoin + `
 		WHERE fo.deleted_at IS NULL
 		  AND fo.status = $1
 		  AND fo.planned_end_at IS NOT NULL
@@ -442,17 +457,15 @@ func (repo *FieldOperationRepo) Complete(tx *sql.Tx, id int64, completion domain
 			actual_start_at   = COALESCE(actual_start_at, planned_start_at, $2),
 			actual_end_at     = $2,
 			area_completed_ha = COALESCE($3, area_completed_ha, area_planned_ha),
-			fuel_used_l       = COALESCE($4, fuel_used_l),
-			machine_hours     = COALESCE($5, machine_hours),
-			completion_notes  = $6,
+			machine_hours     = COALESCE($4, machine_hours),
+			completion_notes  = $5,
 			updated_at        = NOW()
-		WHERE id = $7 AND deleted_at IS NULL
+		WHERE id = $6 AND deleted_at IS NULL
 	`
 	_, err := tx.Exec(query,
 		domain.FieldOperationStatusCompleted,
 		at,
 		completion.AreaCompletedHa,
-		completion.FuelUsedL,
 		completion.MachineHours,
 		completion.Notes,
 		id,
@@ -460,11 +473,60 @@ func (repo *FieldOperationRepo) Complete(tx *sql.Tx, id int64, completion domain
 	return err
 }
 
+func (repo *FieldOperationRepo) GetAssetCompatibility(templateID int64, machineID, implementID *int64) (*domain.AssetCompatibility, error) {
+	var c domain.AssetCompatibility
+	err := repo.db.QueryRow(`
+		SELECT
+			ARRAY(SELECT machine_type FROM template_machine_types WHERE template_id = $1 ORDER BY machine_type),
+			ARRAY(SELECT implement_type FROM template_implement_types WHERE template_id = $1 ORDER BY implement_type),
+			COALESCE((SELECT type FROM machines WHERE id = $2), ''),
+			COALESCE((SELECT type FROM implements WHERE id = $3), '')`,
+		templateID, machineID, implementID,
+	).Scan(pq.Array(&c.TemplateMachineTypes), pq.Array(&c.TemplateImplementTypes), &c.MachineType, &c.ImplementType)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (repo *FieldOperationRepo) ArchivedReferences(op *domain.FieldOperation) ([]string, error) {
+	rows, err := repo.db.Query(`
+		SELECT 'terenul' FROM fields WHERE id::text = $1 AND deleted_at IS NOT NULL
+		UNION ALL SELECT 'template-ul' FROM operation_templates WHERE id = $2 AND deleted_at IS NOT NULL
+		UNION ALL SELECT 'mașina' FROM machines WHERE id = $3 AND deleted_at IS NOT NULL
+		UNION ALL SELECT 'echipamentul' FROM implements WHERE id = $4 AND deleted_at IS NOT NULL
+		UNION ALL SELECT 'operatorul' FROM users WHERE id = $5 AND deleted_at IS NOT NULL`,
+		op.FieldID, op.OperationTemplateID, op.MachineID, op.ImplementID, op.OperatorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var archived []string
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return nil, err
+		}
+		archived = append(archived, label)
+	}
+	return archived, rows.Err()
+}
+
+func (repo *FieldOperationRepo) GetTemplateOperationType(templateID int64) (domain.OperationType, error) {
+	var t domain.OperationType
+	err := repo.db.QueryRow(`SELECT operation_type FROM operation_templates WHERE id = $1`, templateID).Scan(&t)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return t, err
+}
+
 func (repo *FieldOperationRepo) GetTemplateResources(templateID int64) ([]domain.TemplateResourceUsage, error) {
 	rows, err := repo.db.Query(`
-		SELECT tr.resource_id, r.name, tr.quantity_per_unit, r.price_per_unit
+		SELECT tr.resource_id, r.name, rt.category, rt.default_unit, tr.quantity_per_unit, r.price_per_unit
 		FROM template_resources tr
 		JOIN resources r ON r.id = tr.resource_id
+		JOIN resource_types rt ON rt.id = r.resource_type_id
 		WHERE tr.template_id = $1
 		ORDER BY r.name`, templateID)
 	if err != nil {
@@ -475,7 +537,7 @@ func (repo *FieldOperationRepo) GetTemplateResources(templateID int64) ([]domain
 	items := []domain.TemplateResourceUsage{}
 	for rows.Next() {
 		var item domain.TemplateResourceUsage
-		if err := rows.Scan(&item.ResourceID, &item.ResourceName, &item.QuantityPerUnit, &item.PricePerUnit); err != nil {
+		if err := rows.Scan(&item.ResourceID, &item.ResourceName, &item.Category, &item.Unit, &item.QuantityPerUnit, &item.PricePerUnit); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

@@ -11,12 +11,14 @@ import (
 
 // ReportQuery sunt filtrele brute primite din query string.
 type ReportQuery struct {
-	From            string
-	To              string
-	FieldID         string
-	OperationTypeID int64
-	MachineID       int64
-	OperatorID      int64
+	From          string
+	To            string
+	FieldID       string
+	OperationType string
+	// OperationGroup: toate lucrările unei grupe (de ex. Recoltare = recoltat, cosit, balotat...).
+	OperationGroup string
+	MachineID      int64
+	OperatorID     int64
 }
 
 var ErrInvalidReportPeriod = errors.New("interval invalid: folosește formatul YYYY-MM-DD, cu data de început înaintea celei de sfârșit (maxim 3 ani)")
@@ -70,12 +72,13 @@ func (service *ReportService) resolvePeriod(query ReportQuery) (domain.ReportFil
 	}
 
 	filter := domain.ReportFilter{
-		From:            fromDate,
-		To:              toDate.AddDate(0, 0, 1),
-		FieldID:         query.FieldID,
-		OperationTypeID: query.OperationTypeID,
-		MachineID:       query.MachineID,
-		OperatorID:      query.OperatorID,
+		From:           fromDate,
+		To:             toDate.AddDate(0, 0, 1),
+		FieldID:        query.FieldID,
+		OperationType:  domain.OperationType(query.OperationType),
+		OperationGroup: domain.OperationGroup(query.OperationGroup),
+		MachineID:      query.MachineID,
+		OperatorID:     query.OperatorID,
 	}
 	previousFrom := fromDate.AddDate(0, 0, -spanDays)
 	period := domain.ReportPeriod{
@@ -170,6 +173,27 @@ func (service *ReportService) GetOperations(query ReportQuery) (*domain.ReportOp
 		},
 		Items: items,
 	}, nil
+}
+
+// GetOperatorOperations este raportul operațiunilor unui singur operator (contul curent): filtrul pe
+// operator e impus aici, indiferent de ce cere clientul, iar costurile — informație de management —
+// nu sunt incluse.
+func (service *ReportService) GetOperatorOperations(userID int64, query ReportQuery) (*domain.ReportOperations, error) {
+	query.OperatorID = userID
+	report, err := service.GetOperations(query)
+	if err != nil {
+		return nil, err
+	}
+	report.Metrics.EstimatedCost = 0
+	report.Metrics.RealCost = 0
+	for i := range report.ByType {
+		report.ByType[i].EstimatedCost = 0
+	}
+	for i := range report.Items {
+		report.Items[i].EstimatedCost = 0
+		report.Items[i].RealCost = 0
+	}
+	return report, nil
 }
 
 // fillTimeline completează intervalele fără operațiuni cu valori zero, ca axa

@@ -33,6 +33,10 @@ type Config struct {
 	RedisPassword string
 	RedisDB       int
 
+	// Cache-ul Redis pentru rutele de citire
+	CacheEnabled bool
+	CacheTTL     string
+
 	SMTPHost     string
 	SMTPPort     int
 	SMTPUser     string
@@ -42,13 +46,18 @@ type Config struct {
 	PublicURL         string
 	OpenWeatherAPIKey string
 
+	// Cheia pentru analiza AI (T24). Goală: SDK-ul caută profilul din `ant auth login`.
+	AnthropicAPIKey string
+
 	// Intervalul la care se verifică operațiunile pe teren care au depășit timpul estimat de lucru
 	FieldOperationOverdueCheckInterval string
 
 	// Intervalul la care se salvează observațiile meteo pentru terenuri ("0" dezactivează)
 	WeatherSnapshotInterval string
-	// Intervalul la care se verifică abonamentele la rapoartele pe e-mail
-	ReportDigestCheckInterval string
+
+	// Contul de administrator creat la pornire dacă instalarea nu are niciunul (T23).
+	AdminEmail    string
+	AdminPassword string
 }
 
 func LoadConfig() *Config {
@@ -58,10 +67,12 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
+		AdminEmail:        getEnv("ADMIN_EMAIL", ""),
+		AdminPassword:     getEnv("ADMIN_PASSWORD", ""),
 		AppName:           getEnv("APP_NAME", "agri-api"),
 		AppEnv:            getEnv("APP_ENV", "development"),
 		ServerHost:        getEnv("SERVER_HOST", "0.0.0.0"),
-		ServerPort:        getEnv("SERVER_PORT", "8080"),
+		ServerPort:        getEnv("SERVER_PORT", "8090"),
 		ClientOrigin:      getEnv("CLIENT_ORIGIN", "http://localhost:3000"),
 		DBHost:            getEnv("DB_HOST", "localhost"),
 		DBPort:            getEnv("DB_PORT", "5432"),
@@ -76,17 +87,19 @@ func LoadConfig() *Config {
 		RedisAddr:         getEnv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword:     getEnv("REDIS_PASSWORD", ""),
 		RedisDB:           getEnvInt("REDIS_DB", 0),
+		CacheEnabled:      getEnv("CACHE_ENABLED", "true") != "false",
+		CacheTTL:          getEnv("CACHE_TTL", "5m"),
 		SMTPHost:          getEnv("SMTP_HOST", "localhost"),
 		SMTPPort:          getEnvInt("SMTP_PORT", 1025),
 		SMTPUser:          getEnv("SMTP_USER", ""),
 		SMTPPassword:      getEnv("SMTP_PASSWORD", ""),
 		SMTPFrom:          getEnv("SMTP_FROM", "noreply@agri-manager.local"),
-		PublicURL:         getEnv("PUBLIC_URL", "http://localhost:8080"),
+		PublicURL:         getEnv("PUBLIC_URL", "http://localhost:8090"),
 		OpenWeatherAPIKey: getEnv("OPENWEATHER_API_KEY", ""),
+		AnthropicAPIKey:   getEnv("ANTHROPIC_API_KEY", ""),
 
 		FieldOperationOverdueCheckInterval: getEnv("FIELD_OPERATION_OVERDUE_CHECK_INTERVAL", "1m"),
 		WeatherSnapshotInterval:            getEnv("WEATHER_SNAPSHOT_INTERVAL", "1h"),
-		ReportDigestCheckInterval:          getEnv("REPORT_DIGEST_CHECK_INTERVAL", "1m"),
 	}
 }
 

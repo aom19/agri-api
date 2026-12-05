@@ -46,17 +46,17 @@ type CreateMachineRequest struct {
 	WorkingHours       *float64           `json:"working_hours"`
 }
 type UpdateMachineRequest struct {
-	Name               string               `json:"name" binding:"required"`
-	Code               string               `json:"code" binding:"required"`
-	Type               domain.MachineType   `json:"type" binding:"required"`
-	Brand              string               `json:"brand"`
-	Model              string               `json:"model"`
-	Year               *int                 `json:"year"`
-	RegistrationNumber string               `json:"registration_number"`
-	FuelType           *domain.FuelType     `json:"fuel_type"`
-	Status             domain.MachineStatus `json:"status" binding:"required"`
-	Notes              string               `json:"notes"`
-	WorkingHours       *float64             `json:"working_hours"`
+	Name               string             `json:"name" binding:"required"`
+	Code               string             `json:"code" binding:"required"`
+	Type               domain.MachineType `json:"type" binding:"required"`
+	Brand              string             `json:"brand"`
+	Model              string             `json:"model"`
+	Year               *int               `json:"year"`
+	RegistrationNumber string             `json:"registration_number"`
+	FuelType           *domain.FuelType   `json:"fuel_type"`
+	Status             domain.AssetStatus `json:"status" binding:"required"`
+	Notes              string             `json:"notes"`
+	WorkingHours       *float64           `json:"working_hours"`
 }
 
 // Create creează o mașină nouă
@@ -99,16 +99,23 @@ func (h *MachineHandler) Create(c *gin.Context) {
 // @Tags         machines
 // @Produce      json
 // @Security     BearerAuth
-// @Success      200 {array} domain.Machine
+// @Param        q query string false "Căutare text"
+// @Param        page query int false "Pagina (de la 1); fără ea, lista întreagă ca tablou"
+// @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
+// @Success      200 {object} object{items=[]domain.Machine,total=int,page=int,page_size=int} "Cu page: pagina; fără page: tabloul domain.Machine"
+// @Failure      400 {object} object{error=string}
 // @Router       /machines [get]
 func (h *MachineHandler) GetAll(c *gin.Context) {
-	machines, err := h.service.GetMachines()
-
+	filter, page, ok := listRequest(c)
+	if !ok {
+		return
+	}
+	machines, total, err := h.service.ListMachines(filter, page)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, machines)
+	respondList(c, machines, total, page)
 }
 
 // GetByID returnează o mașină după ID

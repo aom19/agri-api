@@ -2,13 +2,13 @@ package repository
 
 import (
 	"database/sql"
-	"time"
 
 	"agri-api/internal/domain"
 )
 
 type CropRepository interface {
 	GetSeasons() ([]domain.Season, error)
+	ListSeasons(page *domain.PageRequest) ([]domain.Season, int, error)
 	GetSeasonByID(id int64) (*domain.Season, error)
 	GetActiveOrLatestSeason() (*domain.Season, error)
 	CreateSeason(season *domain.Season) error
@@ -16,21 +16,27 @@ type CropRepository interface {
 	DeleteSeason(id int64) error
 
 	GetCrops() ([]domain.Crop, error)
+	ListCrops(page *domain.PageRequest) ([]domain.Crop, int, error)
 	GetCropByID(id int64) (*domain.Crop, error)
 	CreateCrop(crop *domain.Crop) error
 	UpdateCrop(id int64, crop *domain.Crop) error
 	DeleteCrop(id int64) error
 
 	ListFieldCrops(filter domain.FieldCropFilter) ([]domain.FieldCrop, error)
+	ListFieldCropsPage(filter domain.FieldCropFilter, page *domain.PageRequest) ([]domain.FieldCrop, int, error)
 	GetFieldCropByID(id int64) (*domain.FieldCrop, error)
 	CreateFieldCrop(item *domain.FieldCrop) error
 	UpdateFieldCrop(id int64, item *domain.FieldCrop) error
 	DeleteFieldCrop(id int64) error
 
-	// Legături cu operațiunile și recolta.
-	RelinkOperations(seasonID int64) error
+	// Cultura deschisă pe teren: cel mult una; lucrările noi merg implicit la ea.
+	GetOpenFieldCrop(fieldID string) (*domain.FieldCrop, error)
+	CloseFieldCrop(id int64, input domain.FieldCropClose) error
+	ReopenFieldCrop(id int64) error
+
+	// Recolta.
+	LockFieldCropHarvest(tx *sql.Tx, fieldCropID int64) (production *float64, recorded float64, err error)
 	EnsureHarvestResource(tx *sql.Tx, crop *domain.Crop) (int64, error)
-	EnsureStock(tx *sql.Tx, resourceID int64) error
 	MarkHarvestRecorded(tx *sql.Tx, fieldCropID int64, quantity float64) error
 }
 
@@ -39,12 +45,4 @@ type WeatherSnapshotRepository interface {
 	GetDailyAggregates(filter domain.ReportFilter) ([]domain.WeatherDailyAggregate, error)
 	GetLatestPerField() ([]domain.WeatherSnapshot, error)
 	CountInPeriod(filter domain.ReportFilter) (int, int, error)
-}
-
-type ReportSubscriptionRepository interface {
-	GetByUser(userID int64) (*domain.ReportSubscription, error)
-	Upsert(subscription *domain.ReportSubscription) error
-	Deactivate(userID int64) error
-	ListActiveRecipients() ([]domain.ReportSubscriptionRecipient, error)
-	MarkSent(id int64, at time.Time) error
 }

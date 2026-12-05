@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"agri-api/internal/ai"
 	"agri-api/internal/auth"
 	"agri-api/internal/config"
 	"agri-api/internal/db"
@@ -13,7 +14,6 @@ import (
 	"agri-api/internal/logger"
 	redisclient "agri-api/internal/redis"
 	"agri-api/internal/repository/postgres"
-	"agri-api/internal/store"
 	"agri-api/internal/usecase"
 
 	_ "agri-api/docs"
@@ -24,7 +24,7 @@ import (
 // @title           Agri API
 // @version         1.0
 // @description     API REST pentru managementul mașinilor agricole, operatorilor și asignărilor.
-// @host            localhost:8080
+// @host            localhost:8090
 // @BasePath        /api
 // @securityDefinitions.apikey BearerAuth
 // @in header
@@ -73,23 +73,20 @@ func main() {
 	// 2.2 Creează repository-urile pentru resurse și serviciul aferent
 	resourceTypeRepo := postgres.NewResourceTypeRepo(sqlDB)
 	resourceRepo := postgres.NewResourceRepo(sqlDB)
-	resourceService := usecase.NewResourceService(resourceTypeRepo, resourceRepo)
-	stockRepo := postgres.NewStockRepo(sqlDB)
-	stockService := usecase.NewStockService(stockRepo, resourceRepo)
+	stockMovementRepo := postgres.NewStockMovementRepo(sqlDB)
+	resourceService := usecase.NewResourceService(sqlDB, resourceTypeRepo, resourceRepo, stockMovementRepo)
 
 	// 2.3 Creează repository-ul pentru terenuri și serviciul aferent
 	fieldRepo := postgres.NewFieldRepo(sqlDB)
 	fieldService := usecase.NewFieldService(fieldRepo)
 
 	// 2.4 Creează repository-urile pentru operațiuni și serviciul aferent
-	operationTypeRepo := postgres.NewOperationTypeRepo(sqlDB)
 	operationTemplateRepo := postgres.NewOperationTemplateRepo(sqlDB)
-	operationService := usecase.NewOperationService(operationTypeRepo, operationTemplateRepo)
+	operationService := usecase.NewOperationService(operationTemplateRepo)
 
 	// 2.4.1 Repository și serviciul pentru operațiuni pe teren
 	fieldOperationRepo := postgres.NewFieldOperationRepo(sqlDB)
 	fieldOperationService := usecase.NewFieldOperationService(fieldOperationRepo)
-	stockMovementRepo := postgres.NewStockMovementRepo(sqlDB)
 	stockMovementService := usecase.NewStockMovementService(sqlDB, stockMovementRepo)
 	fieldOperationCompletionService := usecase.NewFieldOperationCompletionService(sqlDB, fieldOperationRepo, stockMovementRepo)
 
@@ -114,17 +111,16 @@ func main() {
 	)
 	go overdueMonitor.Start(context.Background())
 
-	// 2.5 Repository pentru compatibilitățile utilaj ↔ echipament
-	implementCompatibilityRepo := postgres.NewImplementCompatibilityRepo(sqlDB)
 	dashboardRepo := postgres.NewDashboardRepo(sqlDB)
 	dashboardService := usecase.NewDashboardService(dashboardRepo, auditRepo)
 	reportRepo := postgres.NewReportRepo(sqlDB)
 	cropRepo := postgres.NewCropRepo(sqlDB)
 	cropService := usecase.NewCropService(cropRepo, fieldRepo, sqlDB, stockMovementRepo)
 	weatherSnapshotRepo := postgres.NewWeatherSnapshotRepo(sqlDB)
-	reportSubscriptionRepo := postgres.NewReportSubscriptionRepo(sqlDB)
 	reportService := usecase.NewReportService(reportRepo).WithCrops(cropRepo).WithWeather(weatherSnapshotRepo)
 	weatherService := usecase.NewWeatherService(cfg.OpenWeatherAPIKey)
+	mapService := usecase.NewMapService(postgres.NewMapRepo(sqlDB), cropRepo)
+	aiAnalysisService := usecase.NewAiAnalysisService(postgres.NewAiAnalysisRepo(sqlDB), cropRepo, ai.NewClaudeAnalyzer(cfg.AnthropicAPIKey))
 
 	// 2.7 Monitor: salvează periodic observațiile meteo pentru terenuri (istoric meteo în rapoarte)
 	if cfg.WeatherSnapshotInterval != "0" {
@@ -136,9 +132,21 @@ func main() {
 		go weatherSnapshotMonitor.Start(context.Background())
 	}
 
-	// 3. Inițializează store-ul cu toate repository-urile și serviciul de asignări
-	appStore := store.NewInitialiedStore(sqlDB)
-	assigmentService := usecase.NewAssigmentService(appStore)
+	// 3. Repository-urile pentru conturi, roluri și permisiuni
+	userRepo := postgres.NewUserRepo(sqlDB)
+	rbacRepo := postgres.NewRBACRepo(sqlDB)
+
+	// 3.1 Garantează că instalarea are un administrator (ADMIN_EMAIL / ADMIN_PASSWORD)
+	switch bootstrap, err := usecase.BootstrapAdmin(userRepo, rbacRepo, cfg.AdminEmail, cfg.AdminPassword); {
+	case err != nil:
+		log.Fatalf("Admin bootstrap failed: %v", err)
+	case bootstrap != nil && bootstrap.Created:
+		log.Infof("Admin account created: %s (password change required at first login)", bootstrap.Email)
+	case bootstrap != nil && bootstrap.Promoted:
+		log.Infof("Existing account promoted to admin: %s", bootstrap.Email)
+	case cfg.AdminEmail == "":
+		log.Warn("ADMIN_EMAIL is not set: no admin account will be created on a fresh database")
+	}
 
 	// 4. Inițializează serviciile de autentificare
 	accessTTL, err := time.ParseDuration(cfg.AccessTokenTTL)
@@ -169,21 +177,16 @@ func main() {
 		log,
 	)
 
-	// 5.1 Rapoarte programate pe e-mail (abonamente zilnice/săptămânale/lunare)
-	digestInterval, err := time.ParseDuration(cfg.ReportDigestCheckInterval)
-	if err != nil || digestInterval <= 0 {
-		digestInterval = time.Minute
-	}
-	reportDigestService := usecase.NewReportDigestService(reportSubscriptionRepo, reportService, emailService, cfg.ClientOrigin, log, digestInterval)
-	go reportDigestService.Start(context.Background())
+	// 5.1 Sumarul din Rapoarte, trimis pe e-mail la cerere („Trimite pe e-mail”)
+	reportEmailService := usecase.NewReportEmailService(reportService, emailService, cfg.ClientOrigin)
 
-	authService := usecase.NewAuthService(appStore, jwtService, refreshRepo, blacklist, emailService, cfg.ClientOrigin)
-	rbacService := usecase.NewRBACService(appStore, jwtService, refreshRepo, blacklist)
-	userService := usecase.NewUserService(appStore)
+	authService := usecase.NewAuthService(userRepo, rbacRepo, jwtService, refreshRepo, blacklist, emailService, cfg.ClientOrigin)
+	rbacService := usecase.NewRBACService(rbacRepo, rbacRepo, userRepo, jwtService, refreshRepo, blacklist)
+	userService := usecase.NewUserService(userRepo, rbacRepo)
 
 	// 6. Profile service
 	uploadDir := "uploads/avatars"
-	profileService := usecase.NewProfileService(appStore, uploadDir, cfg.PublicURL)
+	profileService := usecase.NewProfileService(userRepo, uploadDir, cfg.PublicURL)
 
 	// Configurează serverul HTTP Gin fără middleware implicit
 	server := gin.New()
@@ -212,29 +215,28 @@ func main() {
 		Log:                             log,
 		MachineService:                  machineService,
 		ResourceService:                 resourceService,
-		StockService:                    stockService,
 		ImplementService:                implementService,
 		OperatorService:                 operatorService,
 		FieldService:                    fieldService,
-		AssignmentService:               assigmentService,
 		OperationService:                operationService,
 		FieldOperationService:           fieldOperationService,
 		DashboardService:                dashboardService,
 		ReportService:                   reportService,
 		StockMovementService:            stockMovementService,
 		CropService:                     cropService,
-		ReportDigestService:             reportDigestService,
+		ReportEmailService:              reportEmailService,
 		FieldOperationCompletionService: fieldOperationCompletionService,
 		WeatherService:                  weatherService,
 		AuditService:                    auditService,
+		MapService:                      mapService,
+		AiAnalysisService:               aiAnalysisService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,
-		ImplementCompatibilityRepo:      implementCompatibilityRepo,
 		AuthService:                     authService,
 		ProfileService:                  profileService,
 		RBACService:                     rbacService,
 		UserService:                     userService,
-		PermissionRepo:                  appStore.PermissionRepo,
+		PermissionRepo:                  rbacRepo,
 		UploadDir:                       uploadDir,
 		JWTService:                      jwtService,
 		Blacklist:                       blacklist,
