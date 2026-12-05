@@ -214,46 +214,7 @@ func (m *implementRepoMock) Deactivate(id int64) error {
 }
 func (m *implementRepoMock) DB() *sql.DB { return nil }
 
-// ─── Resource types / resources ──────────────────────────────────────────────
-
-type resourceTypeRepoMock struct {
-	getAll  func() ([]domain.ResourceType, error)
-	getByID func(int64) (*domain.ResourceType, error)
-	create  func(*domain.ResourceType) error
-	update  func(int64, *domain.ResourceType) error
-	delete  func(int64) error
-}
-
-func (m *resourceTypeRepoMock) GetAll() ([]domain.ResourceType, error) {
-	if m.getAll != nil {
-		return m.getAll()
-	}
-	return nil, nil
-}
-func (m *resourceTypeRepoMock) GetByID(id int64) (*domain.ResourceType, error) {
-	if m.getByID != nil {
-		return m.getByID(id)
-	}
-	return nil, nil
-}
-func (m *resourceTypeRepoMock) Create(x *domain.ResourceType) error {
-	if m.create != nil {
-		return m.create(x)
-	}
-	return nil
-}
-func (m *resourceTypeRepoMock) Update(id int64, x *domain.ResourceType) error {
-	if m.update != nil {
-		return m.update(id, x)
-	}
-	return nil
-}
-func (m *resourceTypeRepoMock) Delete(id int64) error {
-	if m.delete != nil {
-		return m.delete(id)
-	}
-	return nil
-}
+// ─── Resources ───────────────────────────────────────────────────────────────
 
 type resourceRepoMock struct {
 	getAll  func() ([]domain.Resource, error)

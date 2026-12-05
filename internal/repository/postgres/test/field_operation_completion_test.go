@@ -69,7 +69,7 @@ func TestCompletion_EstimateMatchesTemplateConsumption(t *testing.T) {
 	db := requireDB(t)
 	field := insertField(t, db, "Lot estimare")
 	resourceID := insertStock(t, db, "Uree", 500, 0, 2)
-	if _, err := db.Exec(`UPDATE resource_types SET category = 'fertilizer', default_unit = 'kg'`); err != nil {
+	if _, err := db.Exec(`UPDATE resources SET category = 'fertilizer', unit = 'kg'`); err != nil {
 		t.Fatal(err)
 	}
 	templateID := insertID(t, db, `INSERT INTO operation_templates (name, operation_type) VALUES ('Fertilizare uree', 'fertilization') RETURNING id`)

@@ -42,7 +42,8 @@ var auditSelect = `
 				m.name,
 				i.name,
 				f.name,
-				rt.name,
+				-- tipurile de resurse nu mai există (T49); intrările vechi își păstrează numele din changes
+				CASE WHEN al.entity_type = 'resource_type' THEN al.changes->>'name' END,
 				r.name,
 				sr.name,
 				CASE WHEN ou.id IS NOT NULL THEN ` + operatorNameExpr + ` END,
@@ -63,7 +64,6 @@ var auditSelect = `
 		LEFT JOIN machines m ON al.entity_type = 'machine' AND m.id::text = al.entity_id
 		LEFT JOIN implements i ON al.entity_type = 'implement' AND i.id::text = al.entity_id
 		LEFT JOIN fields f ON al.entity_type = 'field' AND f.id::text = al.entity_id
-		LEFT JOIN resource_types rt ON al.entity_type = 'resource_type' AND rt.id::text = al.entity_id
 		LEFT JOIN resources r ON al.entity_type = 'resource' AND r.id::text = al.entity_id
 		LEFT JOIN resources sr ON al.entity_type = 'stock' AND sr.id::text = al.entity_id
 		LEFT JOIN users ou ON al.entity_type = 'operator' AND ou.id::text = al.entity_id

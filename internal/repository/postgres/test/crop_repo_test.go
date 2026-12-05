@@ -75,11 +75,11 @@ func TestRecordHarvest_MovesOnlyTheDifference(t *testing.T) {
 	if result.Movement == nil || result.Movement.MovementType != domain.StockMovementIn || result.Movement.QuantityDelta != 40 {
 		t.Fatalf("prima înregistrare trebuie să fie o intrare de 40: %+v", result.Movement)
 	}
-	// resursa de recoltă e creată automat, cu tipul „harvest” în unitatea culturii
+	// resursa de recoltă e creată automat, în categoria „harvest” și în unitatea culturii
 	var resourceName, category, unit string
 	err = db.QueryRow(`
-		SELECT r.name, rt.category, rt.default_unit
-		FROM crops c JOIN resources r ON r.id = c.harvest_resource_id JOIN resource_types rt ON rt.id = r.resource_type_id
+		SELECT r.name, r.category, r.unit
+		FROM crops c JOIN resources r ON r.id = c.harvest_resource_id
 		WHERE c.id = $1`, cropID).Scan(&resourceName, &category, &unit)
 	if err != nil {
 		t.Fatal(err)
@@ -192,8 +192,8 @@ func TestRecordHarvest_ConcurrentCallsRecordOnce(t *testing.T) {
 	err := db.QueryRow(`
 		SELECT COUNT(DISTINCT r.id), COUNT(sm.id), COALESCE(SUM(sm.quantity_delta), 0)
 		FROM resources r
-		JOIN resource_types rt ON rt.id = r.resource_type_id AND rt.category = 'harvest'
-		LEFT JOIN stock_movements sm ON sm.resource_id = r.id`).Scan(&resources, &movements, &total)
+		LEFT JOIN stock_movements sm ON sm.resource_id = r.id
+		WHERE r.category = 'harvest'`).Scan(&resources, &movements, &total)
 	if err != nil {
 		t.Fatal(err)
 	}

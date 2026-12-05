@@ -489,25 +489,12 @@ func (repo *CropRepo) EnsureHarvestResource(tx *sql.Tx, crop *domain.Crop) (int6
 	if unit == "" {
 		unit = "t"
 	}
-	var typeID int64
-	err := tx.QueryRow(`SELECT id FROM resource_types WHERE category = 'harvest' AND default_unit = $1 ORDER BY id LIMIT 1`, unit).Scan(&typeID)
-	if err == sql.ErrNoRows {
-		typeName := "Recoltă"
-		if unit != "t" {
-			typeName = fmt.Sprintf("Recoltă (%s)", unit)
-		}
-		err = tx.QueryRow(`INSERT INTO resource_types (name, category, default_unit) VALUES ($1, 'harvest', $2) RETURNING id`, typeName, unit).Scan(&typeID)
-	}
-	if err != nil {
-		return 0, err
-	}
-
 	var resourceID int64
 	if err := tx.QueryRow(`
-		INSERT INTO resources (name, resource_type_id, price_per_unit, notes)
-		VALUES ($1, $2, 0, $3)
+		INSERT INTO resources (name, category, unit, price_per_unit, notes)
+		VALUES ($1, 'harvest', $2, 0, $3)
 		RETURNING id`,
-		"Recoltă "+crop.Name, typeID, "Creată automat la înregistrarea recoltei. Setează prețul unitar pentru valoarea stocului.",
+		"Recoltă "+crop.Name, unit, "Creată automat la înregistrarea recoltei. Setează prețul unitar pentru valoarea stocului.",
 	).Scan(&resourceID); err != nil {
 		return 0, err
 	}

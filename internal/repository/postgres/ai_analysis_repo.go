@@ -21,7 +21,7 @@ const aiSeasonWorksFrom = `
 	JOIN field_crops fc ON fc.id = fo.field_crop_id
 	WHERE fc.season_id = $1 AND fo.deleted_at IS NULL AND fo.status = 'completed'`
 
-// Categoriile de resurse analizate (resource_types.category); recolta și „altele” nu sunt consumuri.
+// Categoriile de resurse analizate (resources.category); recolta și „altele” nu sunt consumuri.
 const aiAnalysedCategories = `('fuel', 'fertilizer', 'seed', 'pesticide', 'water')`
 
 func (repo *AiAnalysisRepo) GetSeasonRows(seasonID int64) (*domain.AiSeasonRows, error) {
@@ -79,15 +79,14 @@ func (repo *AiAnalysisRepo) fieldCrops(seasonID int64) ([]domain.AiFieldCropRow,
 // consumption este consumul real: ieșirile din stoc ale lucrărilor finalizate, pe categorie.
 func (repo *AiAnalysisRepo) consumption(seasonID int64) ([]domain.AiConsumptionRow, error) {
 	rows, err := repo.db.Query(`
-		SELECT fo.field_crop_id, rt.category, rt.default_unit, SUM(-sm.quantity_delta), COALESCE(SUM(sm.total_cost), 0)
+		SELECT fo.field_crop_id, r.category, r.unit, SUM(-sm.quantity_delta), COALESCE(SUM(sm.total_cost), 0)
 		FROM stock_movements sm
 		JOIN field_operations fo ON fo.id = sm.field_operation_id
 		JOIN field_crops fc      ON fc.id = fo.field_crop_id
 		JOIN resources r         ON r.id = sm.resource_id
-		JOIN resource_types rt   ON rt.id = r.resource_type_id
 		WHERE fc.season_id = $1 AND fo.deleted_at IS NULL AND fo.status = 'completed'
-		  AND sm.movement_type = 'out' AND rt.category IN `+aiAnalysedCategories+`
-		GROUP BY fo.field_crop_id, rt.category, rt.default_unit`, seasonID)
+		  AND sm.movement_type = 'out' AND r.category IN `+aiAnalysedCategories+`
+		GROUP BY fo.field_crop_id, r.category, r.unit`, seasonID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,21 +115,19 @@ func (repo *AiAnalysisRepo) norms(seasonID int64) ([]domain.AiNormRow, error) {
 			`+aiSeasonWorksFrom+`
 			  AND EXISTS (SELECT 1 FROM operation_templates t WHERE t.id = fo.operation_template_id AND t.unit = 'ha')
 		), norm AS (
-			SELECT op.id, op.field_crop_id, rt.category, rt.default_unit AS unit, SUM(tr.quantity_per_unit * op.area) AS qty
+			SELECT op.id, op.field_crop_id, r.category, r.unit AS unit, SUM(tr.quantity_per_unit * op.area) AS qty
 			FROM op
 			JOIN template_resources tr ON tr.template_id = op.operation_template_id
 			JOIN resources r           ON r.id = tr.resource_id
-			JOIN resource_types rt     ON rt.id = r.resource_type_id
-			WHERE rt.category IN `+aiAnalysedCategories+`
-			GROUP BY op.id, op.field_crop_id, rt.category, rt.default_unit
+			WHERE r.category IN `+aiAnalysedCategories+`
+			GROUP BY op.id, op.field_crop_id, r.category, r.unit
 		), actual AS (
-			SELECT sm.field_operation_id AS id, rt.category, rt.default_unit AS unit,
+			SELECT sm.field_operation_id AS id, r.category, r.unit AS unit,
 				SUM(-sm.quantity_delta) AS qty, COALESCE(SUM(sm.total_cost), 0) AS cost
 			FROM stock_movements sm
 			JOIN resources r       ON r.id = sm.resource_id
-			JOIN resource_types rt ON rt.id = r.resource_type_id
 			WHERE sm.movement_type = 'out' AND sm.field_operation_id IN (SELECT id FROM op)
-			GROUP BY sm.field_operation_id, rt.category, rt.default_unit
+			GROUP BY sm.field_operation_id, r.category, r.unit
 		)
 		SELECT norm.field_crop_id, norm.category, norm.unit,
 			SUM(norm.qty), COALESCE(SUM(actual.qty), 0), COALESCE(SUM(actual.cost), 0)

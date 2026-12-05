@@ -22,9 +22,8 @@ func NewStockMovementRepo(db *sql.DB) *StockMovementRepo {
 func (repo *StockMovementRepo) LockStock(tx *sql.Tx, resourceID int64) (*repository.StockLock, error) {
 	lock := &repository.StockLock{}
 	err := tx.QueryRow(`
-		SELECT r.id, r.name, r.quantity, r.minimum_quantity, r.price_per_unit, rt.category
+		SELECT r.id, r.name, r.quantity, r.minimum_quantity, r.price_per_unit, r.category
 		FROM resources r
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		WHERE r.id = $1
 		FOR UPDATE OF r`, resourceID,
 	).Scan(&lock.ResourceID, &lock.ResourceName, &lock.Quantity, &lock.Minimum, &lock.PriceUnit, &lock.Category)
@@ -101,7 +100,7 @@ func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page 
 	}
 	query := `
 		SELECT
-			sm.id, sm.resource_id, r.name, rt.category, rt.default_unit,
+			sm.id, sm.resource_id, r.name, r.category, r.unit,
 			sm.field_operation_id,
 			CASE
 				WHEN fo.id IS NOT NULL THEN CONCAT_WS(' - ', ` + fieldOperationTypeNameExpr + `, f.name)
@@ -118,7 +117,6 @@ func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page 
 			sm.created_at
 		FROM stock_movements sm
 		JOIN resources r ON r.id = sm.resource_id
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id
 		LEFT JOIN fields f ON f.id = fo.field_id
 		LEFT JOIN users au ON au.id = sm.actor_id
@@ -159,10 +157,9 @@ func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page 
 
 func (repo *StockMovementRepo) ListFuelStocks() ([]domain.FuelStock, error) {
 	rows, err := repo.db.Query(`
-		SELECT r.id, r.name, rt.default_unit, r.quantity
+		SELECT r.id, r.name, r.unit, r.quantity
 		FROM resources r
-		JOIN resource_types rt ON rt.id = r.resource_type_id
-		WHERE rt.category = 'fuel'
+		WHERE r.category = 'fuel'
 		ORDER BY r.name`)
 	if err != nil {
 		return nil, err

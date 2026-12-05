@@ -71,10 +71,9 @@ func main() {
 	implementService := usecase.NewImplementService(implementRepo)
 
 	// 2.2 Creează repository-urile pentru resurse și serviciul aferent
-	resourceTypeRepo := postgres.NewResourceTypeRepo(sqlDB)
 	resourceRepo := postgres.NewResourceRepo(sqlDB)
 	stockMovementRepo := postgres.NewStockMovementRepo(sqlDB)
-	resourceService := usecase.NewResourceService(sqlDB, resourceTypeRepo, resourceRepo, stockMovementRepo)
+	resourceService := usecase.NewResourceService(sqlDB, resourceRepo, stockMovementRepo)
 
 	// 2.3 Creează repository-ul pentru terenuri și serviciul aferent
 	fieldRepo := postgres.NewFieldRepo(sqlDB)

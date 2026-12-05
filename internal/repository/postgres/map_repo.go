@@ -226,12 +226,11 @@ func (repo *MapRepo) ListFieldWorks(fieldID string, limit int) ([]domain.MapFiel
 
 	// Consumurile = ieșirile din stoc ale lucrării, aceeași sursă ca stocul și rapoartele.
 	resRows, err := repo.db.Query(`
-		SELECT sm.field_operation_id, r.id, r.name, -SUM(sm.quantity_delta), rt.default_unit, SUM(sm.total_cost)
+		SELECT sm.field_operation_id, r.id, r.name, -SUM(sm.quantity_delta), r.unit, SUM(sm.total_cost)
 		FROM stock_movements sm
 		JOIN resources r       ON r.id = sm.resource_id
-		JOIN resource_types rt ON rt.id = r.resource_type_id
 		WHERE sm.movement_type = 'out' AND sm.field_operation_id = ANY($1)
-		GROUP BY sm.field_operation_id, r.id, r.name, rt.default_unit
+		GROUP BY sm.field_operation_id, r.id, r.name, r.unit
 		ORDER BY r.name`, pq.Array(ids))
 	if err != nil {
 		return nil, err

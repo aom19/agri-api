@@ -48,7 +48,7 @@ const (
 	AiCategoryWater      AiConsumptionCategory = "apa"
 )
 
-// AiCategoryOfResource traduce categoria resursei (resource_types.category) în categoria analizei;
+// AiCategoryOfResource traduce categoria resursei (resources.category) în categoria analizei;
 // false pentru resursele care nu sunt consumuri analizate (recoltă, altele).
 func AiCategoryOfResource(category string) (AiConsumptionCategory, bool) {
 	switch category {

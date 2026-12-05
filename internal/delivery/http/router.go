@@ -186,11 +186,6 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 		handlers.WithResourceAudit(deps.AuditService),
 		handlers.WithResourceNotif(deps.NotificationService),
 	)
-	api.GET("/resource-types", perm(permResourcesRead), resourceHandler.GetAllResourceTypes)
-	api.GET("/resource-types/:id", perm(permResourcesRead), resourceHandler.GetResourceTypeByID)
-	api.POST("/resource-types", perm(permResourcesWrite), resourceHandler.CreateResourceType)
-	api.PATCH("/resource-types/:id", perm(permResourcesWrite), resourceHandler.UpdateResourceType)
-	api.DELETE("/resource-types/:id", perm(permResourcesWrite), resourceHandler.DeleteResourceType)
 
 	api.GET("/resources", perm(permResourcesRead), resourceHandler.GetAllResources)
 	api.GET("/resources/category-counts", perm(permResourcesRead), resourceHandler.GetResourceCategoryCounts)

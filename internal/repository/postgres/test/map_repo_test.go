@@ -165,7 +165,7 @@ func TestMapRepo_StageOperationsAndFieldWorks(t *testing.T) {
 		t.Fatalf("detaliile lucrării: %+v", work)
 	}
 	if len(work.Resources) != 2 || work.Resources[0].ResourceName != "Azotat" || work.Resources[0].Quantity != 50 ||
-		work.Resources[1].Unit != "l" || work.Resources[1].Cost == nil || *work.Resources[1].Cost != 140 {
+		work.Resources[1].Unit != "L" || work.Resources[1].Cost == nil || *work.Resources[1].Cost != 140 {
 		t.Errorf("resursele consumate: %+v", work.Resources)
 	}
 	if limited, _ := repo.ListFieldWorks(north, 2); len(limited) != 2 || limited[0].Type != domain.OperationTypeSpraying {

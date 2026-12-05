@@ -7,15 +7,14 @@ import (
 	"agri-api/internal/repository/postgres"
 )
 
-// Filtrarea resurselor se face în SQL: după categoria tipului și după text (nume, tip, unitate),
+// Filtrarea resurselor se face în SQL: după categorie și după text (nume, categorie, unitate),
 // iar numărătoarea pe categorii acoperă toate rândurile, nu doar lista filtrată.
 func TestResourceListFilters(t *testing.T) {
 	db := requireDB(t)
-	insertStock(t, db, "Motorină (test)", 100, 0, 7) // tip 'fuel', unitate l
+	insertStock(t, db, "Motorină (test)", 100, 0, 7) // categoria fuel, unitate L
 	insertStock(t, db, "Benzină", 50, 0, 8)          // tot fuel
-	seedType := insertID(t, db, `INSERT INTO resource_types (name, category, default_unit) VALUES ('Semințe', 'seed', 'kg') RETURNING id`)
 	for _, name := range []string{"Sămânță grâu", "Sămânță porumb"} {
-		if _, err := db.Exec(`INSERT INTO resources (name, resource_type_id, price_per_unit) VALUES ($1, $2, 4.75)`, name, seedType); err != nil {
+		if _, err := db.Exec(`INSERT INTO resources (name, category, unit, price_per_unit) VALUES ($1, 'seed', 'kg', 4.75)`, name); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -30,8 +29,8 @@ func TestResourceListFilters(t *testing.T) {
 	if err != nil || len(seeds) != 2 {
 		t.Errorf("categoria seed: %v, %d", err, len(seeds))
 	}
-	// textul caută în nume, tip și unitate, fără să țină cont de majuscule
-	for query, want := range map[string]int{"GRÂU": 1, "semințe": 2, "kg": 2, "nimic": 0} {
+	// textul caută în nume, categorie (codul și eticheta românească) și unitate, fără majuscule
+	for query, want := range map[string]int{"GRÂU": 1, "semințe": 2, "seed": 2, "kg": 2, "combustibil": 2, "nimic": 0} {
 		got, err := resources.List(domain.ResourceFilter{Query: query})
 		if err != nil || len(got) != want {
 			t.Errorf("text %q: %v, %d (aștept %d)", query, err, len(got), want)
