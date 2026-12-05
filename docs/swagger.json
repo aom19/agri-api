@@ -4362,6 +4362,12 @@
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "description": "Doar resursele cu stocul la sau sub minim (ordonate după cât de jos sunt)",
+                        "name": "below_minimum",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Pagina (de la 1); fără ea, lista întreagă ca tablou",
                         "name": "page",
@@ -4431,6 +4437,86 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/domain.CategoryCounts"
+                        }
+                    }
+                }
+            }
+        },
+        "/resources/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "resources"
+                ],
+                "summary": "Rezumatul stocurilor",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.StockSummary"
+                        }
+                    }
+                }
+            }
+        },
+        "/resources/{id}/history": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stocks"
+                ],
+                "summary": "Evoluția stocului unei resurse",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID-ul resursei",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "De la (YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Până la (YYYY-MM-DD, inclusiv)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.StockHistory"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 }
@@ -4674,6 +4760,12 @@
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Resurse, id-uri separate prin virgulă",
+                        "name": "resource_ids",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "Filtru operațiune pe teren",
                         "name": "field_operation_id",
@@ -4683,6 +4775,36 @@
                         "type": "string",
                         "description": "Motive, separate prin virgulă (purchase, sale, consumption, return, refuel, harvest, inventory)",
                         "name": "reason",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Categoria resursei",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Operatorul lucrării de la care vine mișcarea",
+                        "name": "operator_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Utilajul lucrării de la care vine mișcarea",
+                        "name": "machine_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Furnizorul sau clientul (exact)",
+                        "name": "counterparty",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Cine a înregistrat mișcarea",
+                        "name": "actor_id",
                         "in": "query"
                     },
                     {
@@ -4822,6 +4944,209 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/stock-movements/batch": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Achiziție sau vânzare cu mai multe linii; data, partenerul și numărul documentului sunt comune. Ori intră toate liniile, ori niciuna.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stocks"
+                ],
+                "summary": "Document cu mai multe produse",
+                "parameters": [
+                    {
+                        "description": "Documentul",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.createStockBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.StockMovement"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/stock-movements/filter-options": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stocks"
+                ],
+                "summary": "Opțiunile filtrelor de mișcări",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Motive, separate prin virgulă (ex. purchase pentru furnizori)",
+                        "name": "reason",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.StockMovementFilterOptions"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/stock-movements/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "stocks"
+                ],
+                "summary": "Totalurile mișcărilor de stoc",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Resurse, id-uri separate prin virgulă",
+                        "name": "resource_ids",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Motive, separate prin virgulă",
+                        "name": "reason",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Categoria resursei",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Operatorul lucrării",
+                        "name": "operator_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Utilajul lucrării",
+                        "name": "machine_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Furnizorul sau clientul",
+                        "name": "counterparty",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Cine a înregistrat mișcarea",
+                        "name": "actor_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data operațiunii de la (YYYY-MM-DD)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Data operațiunii până la (YYYY-MM-DD, inclusiv)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.StockMovementSummary"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "type": "object",
                             "properties": {
@@ -6078,6 +6403,17 @@
                 }
             }
         },
+        "domain.NamedOption": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "domain.OperationGroup": {
             "type": "string",
             "enum": [
@@ -7258,6 +7594,12 @@
                 "id": {
                     "type": "integer"
                 },
+                "in_progress_quantity": {
+                    "type": "number"
+                },
+                "last_purchase_price": {
+                    "type": "number"
+                },
                 "minimum_quantity": {
                     "type": "number"
                 },
@@ -7272,6 +7614,10 @@
                     "type": "number"
                 },
                 "quantity": {
+                    "type": "number"
+                },
+                "stock_value": {
+                    "description": "Calculate din mișcări: valoarea stocului la prețul mediu, ultimul preț de achiziție și\ncantitatea dată la lucrări aflate în curs (consumată minus returnată).",
                     "type": "number"
                 },
                 "unit": {
@@ -7333,6 +7679,50 @@
                 }
             }
         },
+        "domain.StockHistory": {
+            "type": "object",
+            "properties": {
+                "opening": {
+                    "$ref": "#/definitions/domain.StockHistoryPoint"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.StockHistoryPoint"
+                    }
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "domain.StockHistoryPoint": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "average_price": {
+                    "type": "number"
+                },
+                "operation_date": {
+                    "type": "string"
+                },
+                "purchase_price": {
+                    "description": "PurchasePrice: prețul de cumpărare, doar la achiziții (nu la anularea lor).",
+                    "type": "number"
+                },
+                "quantity": {
+                    "type": "number"
+                },
+                "quantity_delta": {
+                    "type": "number"
+                },
+                "reason": {
+                    "$ref": "#/definitions/domain.StockMovementReason"
+                }
+            }
+        },
         "domain.StockMovement": {
             "type": "object",
             "properties": {
@@ -7372,6 +7762,12 @@
                 "id": {
                     "type": "integer"
                 },
+                "machine_id": {
+                    "type": "integer"
+                },
+                "machine_name": {
+                    "type": "string"
+                },
                 "movement_type": {
                     "$ref": "#/definitions/domain.StockMovementType"
                 },
@@ -7380,6 +7776,17 @@
                 },
                 "operation_date": {
                     "type": "string"
+                },
+                "operator_id": {
+                    "description": "OperatorID / MachineID: operatorul și utilajul lucrării de la care vine mișcarea.",
+                    "type": "integer"
+                },
+                "operator_name": {
+                    "type": "string"
+                },
+                "previous_average_price": {
+                    "description": "PreviousAveragePrice e prețul mediu dinaintea mișcării (pentru „7,20 → 7,40” la achiziții).",
+                    "type": "number"
                 },
                 "quantity_delta": {
                     "type": "number"
@@ -7421,6 +7828,23 @@
                 }
             }
         },
+        "domain.StockMovementFilterOptions": {
+            "type": "object",
+            "properties": {
+                "actors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.NamedOption"
+                    }
+                },
+                "counterparties": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "domain.StockMovementReason": {
             "type": "string",
             "enum": [
@@ -7442,6 +7866,44 @@
                 "ReasonInventory"
             ]
         },
+        "domain.StockMovementSummary": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "document_count": {
+                    "type": "integer"
+                },
+                "document_total": {
+                    "type": "number"
+                },
+                "in_quantity": {
+                    "type": "number"
+                },
+                "in_value": {
+                    "type": "number"
+                },
+                "out_quantity": {
+                    "type": "number"
+                },
+                "out_value": {
+                    "type": "number"
+                },
+                "top_counterparty": {
+                    "type": "string"
+                },
+                "top_counterparty_total": {
+                    "type": "number"
+                },
+                "units": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "domain.StockMovementType": {
             "type": "string",
             "enum": [
@@ -7454,6 +7916,26 @@
                 "StockMovementOut",
                 "StockMovementAdjustment"
             ]
+        },
+        "domain.StockSummary": {
+            "type": "object",
+            "properties": {
+                "below_minimum_count": {
+                    "type": "integer"
+                },
+                "in_progress_value": {
+                    "description": "InProgressValue: valoarea materialelor date la lucrări în curs, nereturnate încă.",
+                    "type": "number"
+                },
+                "month_purchases": {
+                    "description": "MonthPurchases: totalul achizițiilor din luna curentă (după data documentului).",
+                    "type": "number"
+                },
+                "total_value": {
+                    "description": "TotalValue: valoarea întregului stoc, la prețul mediu.",
+                    "type": "number"
+                }
+            }
         },
         "domain.TemplateResource": {
             "type": "object",
@@ -8088,6 +8570,61 @@
                     }
                 },
                 "operation": {}
+            }
+        },
+        "handlers.createStockBatchLine": {
+            "type": "object",
+            "required": [
+                "resource_id"
+            ],
+            "properties": {
+                "notes": {
+                    "type": "string"
+                },
+                "quantity": {
+                    "type": "number"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "unit_price": {
+                    "type": "number"
+                }
+            }
+        },
+        "handlers.createStockBatchRequest": {
+            "type": "object",
+            "required": [
+                "lines",
+                "reason"
+            ],
+            "properties": {
+                "counterparty": {
+                    "type": "string"
+                },
+                "document_number": {
+                    "type": "string"
+                },
+                "lines": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/handlers.createStockBatchLine"
+                    }
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "operation_date": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string",
+                    "enum": [
+                        "purchase",
+                        "sale"
+                    ]
+                }
             }
         },
         "handlers.createStockMovementRequest": {

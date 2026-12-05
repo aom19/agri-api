@@ -224,8 +224,15 @@ type resourceRepoMock struct {
 	create  func(*domain.Resource) error
 	update  func(int64, *domain.Resource) error
 	delete  func(int64) error
+	summary func() (*domain.StockSummary, error)
 }
 
+func (m *resourceRepoMock) Summary() (*domain.StockSummary, error) {
+	if m.summary != nil {
+		return m.summary()
+	}
+	return &domain.StockSummary{}, nil
+}
 func (m *resourceRepoMock) GetAll() ([]domain.Resource, error) {
 	if m.getAll != nil {
 		return m.getAll()
@@ -869,6 +876,15 @@ func (m *stockMovementRepoMock) List(f domain.StockMovementFilter) ([]domain.Sto
 		return m.list(f)
 	}
 	return nil, nil
+}
+func (m *stockMovementRepoMock) Summary(domain.StockMovementFilter) (*domain.StockMovementSummary, error) {
+	return &domain.StockMovementSummary{}, nil
+}
+func (m *stockMovementRepoMock) FilterOptions([]domain.StockMovementReason) (*domain.StockMovementFilterOptions, error) {
+	return &domain.StockMovementFilterOptions{}, nil
+}
+func (m *stockMovementRepoMock) History(int64, *time.Time, *time.Time, int) (*domain.StockHistory, error) {
+	return &domain.StockHistory{}, nil
 }
 func (m *stockMovementRepoMock) ListFuelStocks() ([]domain.FuelStock, error) {
 	if m.listFuelStocks != nil {

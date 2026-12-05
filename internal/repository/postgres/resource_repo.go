@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/lib/pq"
 	"strings"
@@ -18,22 +19,44 @@ func NewResourceRepo(db *sql.DB) *ResourceRepo {
 	return &ResourceRepo{db: db}
 }
 
+// resourceInProgressExpr e cantitatea dată la lucrări aflate în curs și nereturnată încă:
+// consumul minus returul, pe lucrările cu statusul in_progress.
+const resourceInProgressExpr = `COALESCE((
+		SELECT -SUM(ip.quantity_delta)
+		FROM stock_movements ip
+		JOIN field_operations ipo ON ipo.id = ip.field_operation_id AND ipo.status = 'in_progress'
+		WHERE ip.resource_id = r.id AND ip.reason IN ('consumption', 'return')
+	), 0)`
+
+// resourceSelect citește resursa cu valoarea stocului, ultimul preț de achiziție (fără anulări)
+// și cantitatea aflată la lucrări în curs.
 const resourceSelect = `
 	SELECT r.id, r.name, r.category, r.unit, r.price_per_unit, r.quantity, r.minimum_quantity,
-	       COALESCE(r.notes, ''), r.created_at, r.updated_at
+	       COALESCE(r.notes, ''), r.created_at, r.updated_at,
+	       ROUND(r.quantity * r.price_per_unit, 2),
+	       (SELECT lp.document_unit_price FROM stock_movements lp
+	        WHERE lp.resource_id = r.id AND lp.reason = 'purchase' AND lp.movement_type = 'in' AND lp.reversal_of_id IS NULL
+	          AND NOT EXISTS (SELECT 1 FROM stock_movements rv WHERE rv.reversal_of_id = lp.id)
+	        ORDER BY lp.operation_date DESC, lp.created_at DESC, lp.id DESC LIMIT 1),
+	       ` + resourceInProgressExpr + `
 	FROM resources r`
 
 func scanResource(scanner interface {
 	Scan(...any) error
 }) (domain.Resource, error) {
-	var res domain.Resource
+	var (
+		res       domain.Resource
+		lastPrice sql.NullFloat64
+	)
 	err := scanner.Scan(
 		&res.ID, &res.Name, &res.Category, &res.Unit, &res.PricePerUnit, &res.Quantity, &res.MinimumQuantity,
 		&res.Notes, &res.CreatedAt, &res.UpdatedAt,
+		&res.StockValue, &lastPrice, &res.InProgressQuantity,
 	)
 	if err != nil {
 		return domain.Resource{}, err
 	}
+	res.LastPurchasePrice = nullFloatPtr(lastPrice)
 	return res, nil
 }
 
@@ -65,6 +88,9 @@ func resourceFilterClause(filter domain.ResourceFilter, args *[]interface{}) str
 		n := len(*args)
 		clauses = append(clauses, fmt.Sprintf("(r.name ILIKE $%d OR r.unit ILIKE $%d OR r.category ILIKE $%d OR %s ILIKE $%d)", n, n, n, resourceCategoryLabelExpr, n))
 	}
+	if filter.BelowMinimum {
+		clauses = append(clauses, "r.minimum_quantity > 0 AND r.quantity <= r.minimum_quantity")
+	}
 	return strings.Join(clauses, " AND ")
 }
 
@@ -77,9 +103,47 @@ func (r *ResourceRepo) List(filter domain.ResourceFilter) ([]domain.Resource, er
 func (r *ResourceRepo) ListPage(filter domain.ResourceFilter, page *domain.PageRequest) ([]domain.Resource, int, error) {
 	args := []interface{}{}
 	where := resourceFilterClause(filter, &args)
-	return listPage(r.db, resourceSelect+` WHERE `+where, args, "r.name, r.id", page, func(rows *sql.Rows) (domain.Resource, error) {
+	orderBy := "r.name, r.id"
+	if filter.BelowMinimum {
+		// cele mai golite primele: epuizate, apoi cât mai departe sub minim
+		orderBy = "r.quantity / NULLIF(r.minimum_quantity, 0), r.name, r.id"
+	}
+	return listPage(r.db, resourceSelect+` WHERE `+where, args, orderBy, page, func(rows *sql.Rows) (domain.Resource, error) {
 		return scanResource(rows)
 	})
+}
+
+// Summary calculează cifrele paginii Stocuri; luna curentă e cea din fusul orar al fermei.
+func (r *ResourceRepo) Summary() (*domain.StockSummary, error) {
+	summary := &domain.StockSummary{}
+	err := r.db.QueryRow(`
+		SELECT
+			COALESCE(SUM(r.quantity * r.price_per_unit), 0),
+			COUNT(*) FILTER (WHERE r.minimum_quantity > 0 AND r.quantity <= r.minimum_quantity),
+			COALESCE((
+				SELECT SUM(CASE WHEN ip.quantity_delta < 0 THEN ip.total_cost ELSE -ip.total_cost END)
+				FROM stock_movements ip
+				JOIN field_operations ipo ON ipo.id = ip.field_operation_id AND ipo.status = 'in_progress'
+				WHERE ip.reason IN ('consumption', 'return')
+			), 0),
+			COALESCE((
+				SELECT SUM(mp.document_total) FROM stock_movements mp
+				WHERE mp.reason = 'purchase'
+				  AND mp.operation_date >= date_trunc('month', NOW() AT TIME ZONE 'Europe/Chisinau')::date
+			), 0)
+		FROM resources r`,
+	).Scan(&summary.TotalValue, &summary.BelowMinimumCount, &summary.InProgressValue, &summary.MonthPurchases)
+	if err != nil {
+		return nil, err
+	}
+	summary.TotalValue = roundMoney(summary.TotalValue)
+	summary.InProgressValue = roundMoney(summary.InProgressValue)
+	summary.MonthPurchases = roundMoney(summary.MonthPurchases)
+	return summary, nil
+}
+
+func roundMoney(value float64) float64 {
+	return math.Round(value*100) / 100
 }
 
 func (r *ResourceRepo) CountByCategory() (*domain.CategoryCounts, error) {

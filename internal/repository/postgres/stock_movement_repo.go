@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -106,7 +107,7 @@ func (repo *StockMovementRepo) List(filter domain.StockMovementFilter) ([]domain
 }
 
 // stockMovementSelect citește mișcarea cu numele resursei, eticheta lucrării sau a culturii,
-// autorul și anularea ei, dacă există.
+// operatorul și utilajul lucrării, autorul, prețul mediu de dinainte și anularea ei, dacă există.
 var stockMovementSelect = `
 		SELECT
 			sm.id, sm.resource_id, r.name, r.category, r.unit,
@@ -126,19 +127,25 @@ var stockMovementSelect = `
 			sm.notes, sm.actor_id,
 			-- numele din profil sau, fără profil completat, e-mailul contului
 			COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', up.first_name, up.last_name)), ''), au.email),
-			sm.created_at
+			sm.created_at,
+			fo.operator_id, ` + operatorNameExpr + `, fo.machine_id, m.name,
+			-- prețul mediu de dinainte: cel lăsat de mișcarea anterioară a resursei
+			(SELECT prev.resulting_average_price FROM stock_movements prev
+			 WHERE prev.resource_id = sm.resource_id AND (prev.created_at, prev.id) < (sm.created_at, sm.id)
+			 ORDER BY prev.created_at DESC, prev.id DESC LIMIT 1)
 		FROM stock_movements sm
 		JOIN resources r ON r.id = sm.resource_id
 		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id
-		LEFT JOIN fields f ON f.id = fo.field_id
+		LEFT JOIN fields f ON f.id = fo.field_id` + operatorJoin + `
+		LEFT JOIN machines m ON m.id = fo.machine_id
 		LEFT JOIN users au ON au.id = sm.actor_id
 		LEFT JOIN user_profiles up ON up.user_id = sm.actor_id
 		LEFT JOIN field_crops hc ON hc.id = sm.field_crop_id
 		LEFT JOIN crops hcr ON hcr.id = hc.crop_id
 		LEFT JOIN fields hf ON hf.id = hc.field_id`
 
-// ListPage întoarce mișcările filtrate, cele mai noi primele; cu page, doar pagina cerută și totalul.
-func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error) {
+// stockMovementWhere construiește filtrul comun pentru jurnal, totaluri și opțiunile de filtru.
+func stockMovementWhere(filter domain.StockMovementFilter) (string, []interface{}) {
 	var where strings.Builder
 	where.WriteString("1=1")
 	args := []interface{}{}
@@ -148,6 +155,9 @@ func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page 
 	}
 	if filter.ResourceID > 0 {
 		add("sm.resource_id = $%d", filter.ResourceID)
+	}
+	if len(filter.ResourceIDs) > 0 {
+		add("sm.resource_id = ANY($%d)", pq.Array(filter.ResourceIDs))
 	}
 	if filter.FieldOperationID > 0 {
 		add("sm.field_operation_id = $%d", filter.FieldOperationID)
@@ -159,15 +169,220 @@ func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page 
 		}
 		add("sm.reason = ANY($%d)", pq.Array(reasons))
 	}
+	if filter.Category != "" {
+		add("r.category = $%d", filter.Category)
+	}
+	if filter.OperatorID > 0 {
+		add("fo.operator_id = $%d", filter.OperatorID)
+	}
+	if filter.MachineID > 0 {
+		add("fo.machine_id = $%d", filter.MachineID)
+	}
+	if filter.Counterparty != "" {
+		add("sm.counterparty = $%d", filter.Counterparty)
+	}
+	if filter.ActorID > 0 {
+		add("sm.actor_id = $%d", filter.ActorID)
+	}
 	if filter.From != nil {
 		add("sm.operation_date >= $%d::date", filter.From.Format("2006-01-02"))
 	}
 	if filter.To != nil {
 		add("sm.operation_date < $%d::date", filter.To.Format("2006-01-02"))
 	}
+	return where.String(), args
+}
+
+// stockMovementFrom sunt tabelele de care au nevoie filtrele (fără coloanele jurnalului).
+const stockMovementFrom = `
+		FROM stock_movements sm
+		JOIN resources r ON r.id = sm.resource_id
+		LEFT JOIN field_operations fo ON fo.id = sm.field_operation_id`
+
+// ListPage întoarce mișcările filtrate, cele mai recente primele (după data din document, apoi
+// după înregistrare); cu page, doar pagina cerută și totalul.
+func (repo *StockMovementRepo) ListPage(filter domain.StockMovementFilter, page *domain.PageRequest) ([]domain.StockMovement, int, error) {
+	where, args := stockMovementWhere(filter)
 	query := stockMovementSelect + `
-		WHERE ` + where.String()
-	return listPage(repo.db, query, args, "sm.created_at DESC, sm.id DESC", page, scanStockMovement)
+		WHERE ` + where
+	return listPage(repo.db, query, args, "sm.operation_date DESC, sm.created_at DESC, sm.id DESC", page, scanStockMovement)
+}
+
+// Summary adună mișcările care trec de filtru. Un document se numără o dată (același număr,
+// partener și dată), fără anulări și fără documentele anulate; partenerul principal e cel cu
+// cel mai mare total din documente.
+func (repo *StockMovementRepo) Summary(filter domain.StockMovementFilter) (*domain.StockMovementSummary, error) {
+	where, args := stockMovementWhere(filter)
+	summary := &domain.StockMovementSummary{Units: []string{}}
+	var units pq.StringArray
+	err := repo.db.QueryRow(`
+		SELECT COUNT(*),
+		       COALESCE(ARRAY_AGG(DISTINCT r.unit) FILTER (WHERE r.unit IS NOT NULL), '{}'),
+		       COALESCE(SUM(sm.quantity_delta) FILTER (WHERE sm.quantity_delta > 0), 0),
+		       COALESCE(-SUM(sm.quantity_delta) FILTER (WHERE sm.quantity_delta < 0), 0),
+		       COALESCE(SUM(sm.total_cost) FILTER (WHERE sm.quantity_delta > 0), 0),
+		       COALESCE(SUM(sm.total_cost) FILTER (WHERE sm.quantity_delta < 0), 0),
+		       COALESCE(SUM(sm.document_total), 0),
+		       COUNT(DISTINCT CASE
+		           WHEN sm.document_total IS NOT NULL AND sm.reversal_of_id IS NULL
+		                AND NOT EXISTS (SELECT 1 FROM stock_movements rev WHERE rev.reversal_of_id = sm.id)
+		           THEN CASE WHEN sm.document_number <> ''
+		                     THEN sm.document_number || '|' || sm.counterparty || '|' || sm.operation_date
+		                     ELSE 'id:' || sm.id END
+		       END)`+stockMovementFrom+`
+		WHERE `+where, args...,
+	).Scan(&summary.Count, &units, &summary.InQuantity, &summary.OutQuantity,
+		&summary.InValue, &summary.OutValue, &summary.DocumentTotal, &summary.DocumentCount)
+	if err != nil {
+		return nil, err
+	}
+	summary.Units = []string(units)
+	summary.InQuantity = roundQuantity(summary.InQuantity)
+	summary.OutQuantity = roundQuantity(summary.OutQuantity)
+	summary.InValue = roundMoney(summary.InValue)
+	summary.OutValue = roundMoney(summary.OutValue)
+	summary.DocumentTotal = roundMoney(summary.DocumentTotal)
+
+	err = repo.db.QueryRow(`
+		SELECT sm.counterparty, SUM(sm.document_total)`+stockMovementFrom+`
+		WHERE `+where+` AND sm.counterparty <> '' AND sm.document_total IS NOT NULL
+		GROUP BY sm.counterparty
+		HAVING SUM(sm.document_total) > 0
+		ORDER BY SUM(sm.document_total) DESC, sm.counterparty
+		LIMIT 1`, args...,
+	).Scan(&summary.TopCounterparty, &summary.TopCounterpartyTotal)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	summary.TopCounterpartyTotal = roundMoney(summary.TopCounterpartyTotal)
+	return summary, nil
+}
+
+func roundQuantity(value float64) float64 {
+	return math.Round(value*10000) / 10000
+}
+
+// FilterOptions întoarce partenerii și autorii folosiți deja pe motivele date (toate, fără motiv).
+func (repo *StockMovementRepo) FilterOptions(reasons []domain.StockMovementReason) (*domain.StockMovementFilterOptions, error) {
+	where, args := stockMovementWhere(domain.StockMovementFilter{Reasons: reasons})
+	options := &domain.StockMovementFilterOptions{Counterparties: []string{}, Actors: []domain.NamedOption{}}
+	rows, err := repo.db.Query(`
+		SELECT DISTINCT sm.counterparty`+stockMovementFrom+`
+		WHERE `+where+` AND sm.counterparty <> ''
+		ORDER BY sm.counterparty`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		options.Counterparties = append(options.Counterparties, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	actors, err := repo.db.Query(`
+		SELECT au.id, COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', up.first_name, up.last_name)), ''), au.email) AS name
+		FROM users au
+		LEFT JOIN user_profiles up ON up.user_id = au.id
+		WHERE au.id IN (SELECT sm.actor_id`+stockMovementFrom+` WHERE `+where+` AND sm.actor_id IS NOT NULL)
+		ORDER BY name, au.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = actors.Close() }()
+	for actors.Next() {
+		var option domain.NamedOption
+		if err := actors.Scan(&option.ID, &option.Name); err != nil {
+			return nil, err
+		}
+		options.Actors = append(options.Actors, option)
+	}
+	return options, actors.Err()
+}
+
+// History întoarce starea stocului după fiecare mișcare din perioadă (cel mult limit puncte,
+// cele mai vechi primele) și starea de dinaintea perioadei. Ordinea e cea a înregistrării,
+// aceeași în care s-au calculat stocul și prețul mediu rezultate.
+func (repo *StockMovementRepo) History(resourceID int64, from, to *time.Time, limit int) (*domain.StockHistory, error) {
+	history := &domain.StockHistory{Points: []domain.StockHistoryPoint{}}
+	var conditions []string
+	args := []interface{}{resourceID}
+	if from != nil {
+		args = append(args, from.Format("2006-01-02"))
+		conditions = append(conditions, fmt.Sprintf("sm.operation_date >= $%d::date", len(args)))
+	}
+	if to != nil {
+		args = append(args, to.Format("2006-01-02"))
+		conditions = append(conditions, fmt.Sprintf("sm.operation_date < $%d::date", len(args)))
+	}
+	period := ""
+	if len(conditions) > 0 {
+		period = " AND " + strings.Join(conditions, " AND ")
+	}
+	args = append(args, limit+1)
+	rows, err := repo.db.Query(`
+		SELECT sm.created_at, sm.operation_date, sm.reason, sm.quantity_delta, sm.resulting_quantity,
+		       sm.resulting_average_price,
+		       CASE WHEN sm.reason = 'purchase' AND sm.reversal_of_id IS NULL THEN sm.document_unit_price END
+		FROM stock_movements sm
+		WHERE sm.resource_id = $1`+period+`
+		ORDER BY sm.created_at, sm.id
+		LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		point, err := scanHistoryPoint(rows)
+		if err != nil {
+			return nil, err
+		}
+		history.Points = append(history.Points, point)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(history.Points) > limit {
+		history.Points = history.Points[:limit]
+		history.Truncated = true
+	}
+
+	if from != nil {
+		opening, err := scanHistoryPoint(repo.db.QueryRow(`
+			SELECT sm.created_at, sm.operation_date, sm.reason, sm.quantity_delta, sm.resulting_quantity,
+			       sm.resulting_average_price, NULL::numeric
+			FROM stock_movements sm
+			WHERE sm.resource_id = $1 AND sm.operation_date < $2::date
+			ORDER BY sm.created_at DESC, sm.id DESC
+			LIMIT 1`, resourceID, from.Format("2006-01-02")))
+		if err == nil {
+			history.Opening = &opening
+		} else if err != sql.ErrNoRows {
+			return nil, err
+		}
+	}
+	return history, nil
+}
+
+func scanHistoryPoint(row interface{ Scan(...interface{}) error }) (domain.StockHistoryPoint, error) {
+	var (
+		point    domain.StockHistoryPoint
+		day      time.Time
+		average  sql.NullFloat64
+		purchase sql.NullFloat64
+	)
+	if err := row.Scan(&point.At, &day, &point.Reason, &point.QuantityDelta, &point.Quantity, &average, &purchase); err != nil {
+		return point, err
+	}
+	point.OperationDate = day.Format("2006-01-02")
+	point.AveragePrice = nullFloatPtr(average)
+	point.PurchasePrice = nullFloatPtr(purchase)
+	return point, nil
 }
 
 func scanStockMovements(rows *sql.Rows, err error) ([]domain.StockMovement, error) {
@@ -197,6 +412,9 @@ func scanStockMovement(rows *sql.Rows) (domain.StockMovement, error) {
 		documentPrice sql.NullFloat64
 		documentTotal sql.NullFloat64
 		actorName     sql.NullString
+		operatorName  sql.NullString
+		machineName   sql.NullString
+		previous      sql.NullFloat64
 	)
 	if err := rows.Scan(
 		&item.ID, &item.ResourceID, &item.ResourceName, &item.Category, &item.Unit,
@@ -206,6 +424,7 @@ func scanStockMovement(rows *sql.Rows) (domain.StockMovement, error) {
 		&item.Counterparty, &item.DocumentNumber, &documentPrice, &documentTotal,
 		&item.ReversalOfID, &item.ReversedByID,
 		&item.Notes, &item.ActorID, &actorName, &item.CreatedAt,
+		&item.OperatorID, &operatorName, &item.MachineID, &machineName, &previous,
 	); err != nil {
 		return item, err
 	}
@@ -213,6 +432,9 @@ func scanStockMovement(rows *sql.Rows) (domain.StockMovement, error) {
 	item.OperationDate = operationDate.Format("2006-01-02")
 	item.FieldOperationLabel = nullStringPtr(opLabel)
 	item.ActorName = nullStringPtr(actorName)
+	item.OperatorName = nullStringPtr(operatorName)
+	item.MachineName = nullStringPtr(machineName)
+	item.PreviousAveragePrice = nullFloatPtr(previous)
 	item.UnitCost = nullFloatPtr(unitCost)
 	item.TotalCost = nullFloatPtr(totalCost)
 	item.ResultingAveragePrice = nullFloatPtr(average)

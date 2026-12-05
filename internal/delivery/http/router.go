@@ -189,6 +189,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 
 	api.GET("/resources", perm(permResourcesRead), resourceHandler.GetAllResources)
 	api.GET("/resources/category-counts", perm(permResourcesRead), resourceHandler.GetResourceCategoryCounts)
+	api.GET("/resources/summary", perm(permResourcesRead), resourceHandler.GetStockSummary)
 	api.GET("/resources/:id", perm(permResourcesRead), resourceHandler.GetResourceByID)
 	api.POST("/resources", perm(permResourcesWrite), resourceHandler.CreateResource)
 	api.PATCH("/resources/:id", perm(permResourcesWrite), resourceHandler.UpdateResource)
@@ -197,7 +198,11 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	// Stocul face parte din resursă și se modifică doar prin mișcări.
 	stockMovementHandler := handlers.NewStockMovementHandler(deps.StockMovementService, deps.AuditService, deps.NotificationService)
 	api.GET("/stock-movements", perm(permResourcesRead), stockMovementHandler.List)
+	api.GET("/stock-movements/summary", perm(permResourcesRead), stockMovementHandler.Summary)
+	api.GET("/stock-movements/filter-options", perm(permResourcesRead), stockMovementHandler.FilterOptions)
+	api.GET("/resources/:id/history", perm(permResourcesRead), stockMovementHandler.History)
 	api.POST("/stock-movements", perm(permResourcesWrite), stockMovementHandler.Create)
+	api.POST("/stock-movements/batch", perm(permResourcesWrite), stockMovementHandler.CreateBatch)
 	api.POST("/stock-movements/:id/reverse", perm(permResourcesWrite), stockMovementHandler.Reverse)
 
 	// ─── Implements ──────────────────────────────────────────────────────────
