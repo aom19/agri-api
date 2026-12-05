@@ -5872,6 +5872,12 @@ const docTemplate = `{
                 "fields_count": {
                     "type": "integer"
                 },
+                "group": {
+                    "$ref": "#/definitions/domain.OperationGroup"
+                },
+                "group_label": {
+                    "type": "string"
+                },
                 "in_progress_count": {
                     "type": "integer"
                 },

@@ -196,28 +196,48 @@ func TestMapService_GetWorks(t *testing.T) {
 	if res.Type != "FeatureCollection" || len(res.Features) != 4 || res.Features[0].Type != "Feature" {
 		t.Fatalf("FeatureCollection invalid: %+v", res)
 	}
-	// legenda: toate lucrările, în ordinea lucrărilor, și cele fără terenuri
-	if len(res.Summary) != len(domain.OperationTypes) {
-		t.Fatalf("legenda trebuie să aibă toate etapele: %+v", res.Summary)
+	// legenda: doar lucrările de pe hartă, în ordinea sezonului (semănat înaintea recoltatului),
+	// fiecare cu grupa ei; terenul doar cu lucrare planificată nu intră în legendă
+	if len(res.Summary) != 2 {
+		t.Fatalf("legenda are doar lucrările prezente: %+v", res.Summary)
 	}
-	counts := map[domain.OperationType]domain.MapStageSummary{}
-	for i, row := range res.Summary {
-		if row.Stage != domain.OperationTypes[i] || row.Color != usecase.StageColor(row.Stage) {
-			t.Errorf("rândul %d: %+v", i, row)
-		}
-		counts[row.Stage] = row
+	seeding, harvest := res.Summary[0], res.Summary[1]
+	if seeding.Stage != domain.OperationTypeSeeding || seeding.FieldsCount != 1 || seeding.Group != domain.OperationGroupSeeding {
+		t.Errorf("semănat: %+v", seeding)
 	}
-	harvest := counts[domain.OperationTypeHarvesting]
-	if harvest.FieldsCount != 2 || harvest.InProgressCount != 1 || harvest.TotalAreaHa != 15 || harvest.Label != "Recoltat" {
+	if harvest.Stage != domain.OperationTypeHarvesting || harvest.FieldsCount != 2 || harvest.InProgressCount != 1 ||
+		harvest.TotalAreaHa != 15 || harvest.Label != "Recoltat" || harvest.GroupLabel != "Recoltare" ||
+		harvest.Color != usecase.StageColor(domain.OperationTypeHarvesting) {
 		t.Errorf("recoltare: %+v", harvest)
-	}
-	if counts[domain.OperationTypeSeeding].FieldsCount != 1 || counts[domain.OperationTypeSpraying].FieldsCount != 0 {
-		t.Errorf("semănat 1, stropire 0: %+v", res.Summary)
 	}
 	// terenul doar cu lucrare planificată nu are încă etapă, dar are următoarea lucrare
 	d := res.Features[3].Properties
 	if d.Stage != nil || d.NextWorkType == nil || res.FieldsWithoutWorks != 1 || res.FieldsWithoutWorksAreaHa != 1 {
 		t.Errorf("teren fără lucrări efectuate: %+v (fără lucrări: %d)", d, res.FieldsWithoutWorks)
+	}
+}
+
+// T57, „Gata când”: un teren cosit și unul balotat au culori diferite și rânduri separate în
+// legendă, ambele sub grupa Recoltare.
+func TestMapService_GetWorks_MowingAndBalingSeparate(t *testing.T) {
+	repo := &mapRepoMock{
+		fields: []domain.MapField{mapField("a", 10), mapField("b", 5)},
+		stageOps: []domain.MapStageOperation{
+			{FieldID: "a", Status: domain.FieldOperationStatusCompleted, Type: domain.OperationTypeMowing, Date: mapAt(-2)},
+			{FieldID: "b", Status: domain.FieldOperationStatusCompleted, Type: domain.OperationTypeBaling, Date: mapAt(-1)},
+		},
+	}
+	res, err := usecase.NewMapService(repo, &cropRepoMock{}).WithClock(func() time.Time { return mapNow }).GetWorks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := res.Features[0].Properties, res.Features[1].Properties
+	if a.StageColor == nil || b.StageColor == nil || *a.StageColor == *b.StageColor {
+		t.Errorf("cosit și balotat au culori diferite: %v / %v", a.StageColor, b.StageColor)
+	}
+	if len(res.Summary) != 2 || res.Summary[0].Label != "Cosit" || res.Summary[1].Label != "Balotat" ||
+		res.Summary[0].GroupLabel != "Recoltare" || res.Summary[1].GroupLabel != "Recoltare" {
+		t.Errorf("legenda: %+v", res.Summary)
 	}
 }
 

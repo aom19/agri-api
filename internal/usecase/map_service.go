@@ -221,6 +221,24 @@ func (s *MapService) GetCrops(seasonID int64) (*domain.MapCropsResponse, error) 
 	return response, nil
 }
 
+// orderStageSummary pune rândurile legendei în ordinea lucrărilor dintr-un sezon (pe grupe, ca
+// domain.OperationTypes); un cod necunoscut vine la sfârșit.
+func orderStageSummary(summary map[domain.OperationType]*domain.MapStageSummary) []domain.MapStageSummary {
+	rows := make([]domain.MapStageSummary, 0, len(summary))
+	for _, stage := range domain.OperationTypes {
+		if entry, ok := summary[stage]; ok {
+			rows = append(rows, *entry)
+			delete(summary, stage)
+		}
+	}
+	unknown := make([]domain.MapStageSummary, 0, len(summary))
+	for _, entry := range summary {
+		unknown = append(unknown, *entry)
+	}
+	sort.Slice(unknown, func(i, j int) bool { return unknown[i].Stage < unknown[j].Stage })
+	return append(rows, unknown...)
+}
+
 // ─── Harta lucrărilor: etapa curentă ─────────────────────────────────────────
 
 // StageColor este culoarea unui tip de operațiune pe hartă.
@@ -274,15 +292,6 @@ func DeriveFieldStage(props domain.MapWorkProperties, ops []domain.MapStageOpera
 	return props
 }
 
-// indexStageSummary leagă fiecare etapă de rândul ei din legendă (pointerii se refac după append).
-func indexStageSummary(rows []domain.MapStageSummary) map[domain.OperationType]*domain.MapStageSummary {
-	index := make(map[domain.OperationType]*domain.MapStageSummary, len(rows))
-	for i := range rows {
-		index[rows[i].Stage] = &rows[i]
-	}
-	return index
-}
-
 // GetWorks colorează terenurile după etapa în care se află acum (tipul operațiunii).
 func (s *MapService) GetWorks() (*domain.MapWorksResponse, error) {
 	fields, err := s.repo.ListFields()
@@ -302,15 +311,10 @@ func (s *MapService) GetWorks() (*domain.MapWorksResponse, error) {
 	response := &domain.MapWorksResponse{
 		Type:     domain.GeoJSONFeatureCollection,
 		Features: make([]domain.MapWorkFeature, 0, len(fields)),
-		Summary:  make([]domain.MapStageSummary, 0, len(domain.OperationTypes)),
+		Summary:  []domain.MapStageSummary{},
 	}
-	// legenda cuprinde toate etapele, în ordinea firească a lucrărilor, și pe cele fără terenuri
-	for _, stage := range domain.OperationTypes {
-		response.Summary = append(response.Summary, domain.MapStageSummary{
-			Stage: stage, Label: stage.Label(), Color: StageColor(stage),
-		})
-	}
-	summary := indexStageSummary(response.Summary)
+	// legenda: doar lucrările care sunt etapa unui teren de pe hartă; ordinea vine la final
+	summary := map[domain.OperationType]*domain.MapStageSummary{}
 	for _, field := range fields {
 		props := DeriveFieldStage(
 			domain.MapWorkProperties{FieldID: field.ID, Name: field.Name, AreaHa: field.AreaHa},
@@ -322,10 +326,14 @@ func (s *MapService) GetWorks() (*domain.MapWorksResponse, error) {
 			}
 		} else {
 			entry := summary[*props.Stage]
-			if entry == nil { // cod necunoscut, în afara listei de lucrări
-				response.Summary = append(response.Summary, domain.MapStageSummary{Stage: *props.Stage, Label: *props.StageLabel, Color: *props.StageColor})
-				summary = indexStageSummary(response.Summary)
-				entry = summary[*props.Stage]
+			if entry == nil {
+				stage := *props.Stage
+				group := stage.Group()
+				entry = &domain.MapStageSummary{
+					Stage: stage, Label: *props.StageLabel, Color: *props.StageColor,
+					Group: group, GroupLabel: group.Label(),
+				}
+				summary[stage] = entry
 			}
 			entry.FieldsCount++
 			if props.StageStatus == domain.MapStageInProgress {
@@ -340,6 +348,7 @@ func (s *MapService) GetWorks() (*domain.MapWorksResponse, error) {
 		})
 	}
 
+	response.Summary = orderStageSummary(summary)
 	return response, nil
 }
 

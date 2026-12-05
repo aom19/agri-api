@@ -127,14 +127,16 @@ type MapWorkProperties struct {
 	NextWorkDate  *time.Time     `json:"next_work_date"`
 }
 
-// MapStageSummary este un rând din legenda hărții lucrărilor: un tip de operațiune.
+// MapStageSummary este un rând din legenda hărții lucrărilor: o lucrare, cu grupa ei.
 type MapStageSummary struct {
-	Stage           OperationType `json:"stage"`
-	Label           string        `json:"label"`
-	Color           string        `json:"color"`
-	FieldsCount     int           `json:"fields_count"`
-	InProgressCount int           `json:"in_progress_count"`
-	TotalAreaHa     float64       `json:"total_area_ha"`
+	Stage           OperationType  `json:"stage"`
+	Label           string         `json:"label"`
+	Group           OperationGroup `json:"group"`
+	GroupLabel      string         `json:"group_label"`
+	Color           string         `json:"color"`
+	FieldsCount     int            `json:"fields_count"`
+	InProgressCount int            `json:"in_progress_count"`
+	TotalAreaHa     float64        `json:"total_area_ha"`
 }
 
 type MapWorksResponse struct {
