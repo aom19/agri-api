@@ -1,0 +1,193 @@
+package usecase
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"agri-api/internal/domain"
+	"agri-api/internal/dto"
+	"agri-api/internal/repository"
+)
+
+var (
+	ErrInvalidWorkSession  = errors.New("invalid work session")
+	ErrWorkSessionNotFound = errors.New("Ziua de lucru nu există")
+)
+
+// WorkSessionError explică de ce o zi de lucru nu poate fi oprită sau corectată.
+type WorkSessionError struct{ Message string }
+
+func (e *WorkSessionError) Error() string        { return e.Message }
+func (e *WorkSessionError) Is(target error) bool { return target == ErrInvalidWorkSession }
+
+// AutoCloseGrace: o zi de lucru uitată deschisă se închide la sfârșitul programului, dar abia la
+// două ore după, ca operatorul care mai lucrează puțin peste program să apuce „Opresc pentru azi”.
+const AutoCloseGrace = 2 * time.Hour
+
+// WorkSessionService ține zilele de lucru ale lucrărilor (T60): „Opresc pentru azi” cu progresul,
+// lista zilelor, corectarea orelor de către manager și închiderea zilelor uitate deschise.
+type WorkSessionService struct {
+	db       *sql.DB
+	sessions repository.WorkSessionRepository
+	ops      repository.FieldOperationRepository
+	now      func() time.Time
+}
+
+func NewWorkSessionService(db *sql.DB, sessions repository.WorkSessionRepository, ops repository.FieldOperationRepository) *WorkSessionService {
+	return &WorkSessionService{db: db, sessions: sessions, ops: ops, now: time.Now}
+}
+
+// WithClock înlocuiește ceasul (pentru teste).
+func (s *WorkSessionService) WithClock(now func() time.Time) *WorkSessionService {
+	s.now = now
+	return s
+}
+
+// operation citește lucrarea; cu assignedUser, doar dacă operatorul e într-un echipaj al ei, iar
+// cu mainOnly, doar dacă e în echipajul principal.
+func (s *WorkSessionService) operation(id int64, assignedUser *int64, mainOnly bool) (*dto.FieldOperationResponse, error) {
+	var op *dto.FieldOperationResponse
+	var err error
+	if assignedUser != nil {
+		op, err = s.ops.GetByIDForAssignedUser(id, *assignedUser)
+	} else {
+		op, err = s.ops.GetByID(id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if op == nil {
+		return nil, ErrFieldOperationNotFound
+	}
+	if assignedUser != nil && mainOnly {
+		if err := ensureMainOperator(op, *assignedUser); err != nil {
+			return nil, err
+		}
+	}
+	return op, nil
+}
+
+// Stop închide ziua de lucru cu progresul ales („Opresc pentru azi”). Lucrarea rămâne în lucru.
+// Progresul nu scade și nu ajunge la 100%: lucrarea terminată se finalizează. Dacă ziua s-a închis
+// deja singură, progresul se pune pe ea.
+func (s *WorkSessionService) Stop(id int64, progress int, actorID *int64, assignedUser *int64) (*dto.FieldOperationResponse, error) {
+	op, err := s.operation(id, assignedUser, true)
+	if err != nil {
+		return nil, err
+	}
+	if op.Status != string(domain.FieldOperationStatusInProgress) {
+		return nil, &WorkSessionError{"Lucrarea nu este în lucru"}
+	}
+	if progress < 0 || progress >= 100 {
+		return nil, &WorkSessionError{"Progresul trebuie să fie între 0 și 99%; pentru 100% folosește „Am terminat”"}
+	}
+	if progress < op.ProgressPercent {
+		return nil, &WorkSessionError{fmt.Sprintf("Progresul nu poate scădea: lucrarea era deja la %d%%", op.ProgressPercent)}
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	open, err := s.sessions.LockOpen(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if open != nil {
+		if err := s.sessions.Close(tx, open.ID, s.now(), &progress, actorID, false); err != nil {
+			return nil, err
+		}
+	} else {
+		last, err := s.sessions.LockLast(tx, id)
+		if err != nil {
+			return nil, err
+		}
+		if last == nil {
+			return nil, &WorkSessionError{"Lucrarea nu are nicio zi de lucru; apasă întâi „Încep lucrul”"}
+		}
+		if err := s.sessions.SetProgress(tx, last.ID, progress, actorID); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.sessions.SetOperationProgress(tx, id, progress); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.ops.GetByID(id)
+}
+
+// List întoarce zilele de lucru ale lucrării, în ordine.
+func (s *WorkSessionService) List(id int64, assignedUser *int64) ([]domain.WorkSession, error) {
+	if _, err := s.operation(id, assignedUser, false); err != nil {
+		return nil, err
+	}
+	return s.sessions.List(id)
+}
+
+// Review corectează orele unei zile de lucru închise (de obicei una închisă singură) și o scoate
+// din „de verificat”.
+func (s *WorkSessionService) Review(id, sessionID int64, startedAt, endedAt time.Time) (*domain.WorkSession, error) {
+	session, err := s.sessions.GetByID(id, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session == nil {
+		return nil, ErrWorkSessionNotFound
+	}
+	if session.EndedAt == nil {
+		return nil, &WorkSessionError{"Ziua de lucru e încă deschisă; se închide din „Opresc pentru azi”"}
+	}
+	if !endedAt.After(startedAt) {
+		return nil, &WorkSessionError{"Sfârșitul trebuie să fie după început"}
+	}
+	if endedAt.After(s.now().Add(5 * time.Minute)) {
+		return nil, &WorkSessionError{"Sfârșitul nu poate fi în viitor"}
+	}
+	if endedAt.Sub(startedAt) > 24*time.Hour {
+		return nil, &WorkSessionError{"O zi de lucru nu poate depăși 24 de ore"}
+	}
+	if err := s.sessions.Review(sessionID, startedAt, endedAt); err != nil {
+		return nil, err
+	}
+	return s.sessions.GetByID(id, sessionID)
+}
+
+// AutoClose închide zilele de lucru uitate deschise după sfârșitul programului (plus AutoCloseGrace)
+// și le marchează „de verificat”; ora de sfârșit este sfârșitul programului. Întoarce zilele închise.
+func (s *WorkSessionService) AutoClose() ([]domain.OpenWorkSession, error) {
+	open, err := s.sessions.ListOpen()
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	closed := []domain.OpenWorkSession{}
+	for _, session := range open {
+		closeAt := session.CloseAt()
+		if now.Before(closeAt.Add(AutoCloseGrace)) {
+			continue
+		}
+		if err := s.closeAuto(session.ID, closeAt); err != nil {
+			return closed, err
+		}
+		closed = append(closed, session)
+	}
+	return closed, nil
+}
+
+func (s *WorkSessionService) closeAuto(sessionID int64, at time.Time) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.sessions.Close(tx, sessionID, at, nil, nil, true); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

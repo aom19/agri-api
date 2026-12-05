@@ -923,6 +923,10 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/domain.OperatorStatus'
+      work_hours_per_day:
+        description: 'WorkHoursPerDay: programul operatorului în ore pe zi (T60);
+          lipsă = programul fermei.'
+        type: number
     type: object
   domain.OperatorStatus:
     enum:
@@ -2062,6 +2066,31 @@ definitions:
       wind_speed_kmh:
         type: number
     type: object
+  domain.WorkSession:
+    properties:
+      auto_closed:
+        description: 'AutoClosed: închisă singură la sfârșitul programului; NeedsReview:
+          orele sunt de verificat.'
+        type: boolean
+      ended_at:
+        type: string
+      ended_by_name:
+        type: string
+      field_operation_id:
+        type: integer
+      hours:
+        type: number
+      id:
+        type: integer
+      needs_review:
+        type: boolean
+      progress_percent:
+        type: integer
+      started_at:
+        type: string
+      started_by_name:
+        type: string
+    type: object
   dto.FieldOperationConflict:
     properties:
       end_at:
@@ -2086,6 +2115,11 @@ definitions:
         type: string
       status:
         type: string
+      working:
+        description: |-
+          Working: la cealaltă lucrare se lucrează acum (ziua de lucru deschisă); doar atunci
+          blochează pornirea (T60).
+        type: boolean
     type: object
   dto.FieldOperationCrewResponse:
     properties:
@@ -2167,7 +2201,11 @@ definitions:
         type: string
       machine_status:
         type: string
+      multi_day:
+        type: boolean
       notes:
+        type: string
+      open_session_started_at:
         type: string
       operation_template_id:
         type: integer
@@ -2183,10 +2221,25 @@ definitions:
         type: integer
       operator_name:
         type: string
+      overdue_hours:
+        description: |-
+          OverdueHours: cu cât orele lucrate depășesc timpul estimat; 0 dacă nu e depășită. Se
+          socotește din orele lucrate, nu pe ceas: noaptea dintre zile nu face lucrarea depășită.
+        type: number
       planned_end_at:
         type: string
       planned_start_at:
         type: string
+      planned_work_days:
+        type: integer
+      planned_work_hours:
+        type: number
+      progress_percent:
+        description: |-
+          Zile de lucru (T60). ProgressPercent: cât e gata, din „Opresc pentru azi”. WorkHoursPerDay:
+          programul operatorului principal (al lui sau al fermei). PlannedWorkHours: timpul estimat din
+          planificare, fără nopți; PlannedWorkDays și MultiDay spun dacă lucrarea ține mai multe zile.
+        type: integer
       refueled_today_l:
         description: |-
           RefueledTodayL: litrii alimentați azi utilajului principal (T59), informativ pentru
@@ -2194,6 +2247,8 @@ definitions:
         type: number
       season_name:
         type: string
+      sessions_to_review:
+        type: integer
       status:
         type: string
       support_crews:
@@ -2204,6 +2259,13 @@ definitions:
         type: array
       updated_at:
         type: string
+      work_hours_per_day:
+        type: number
+      worked_hours:
+        description: |-
+          WorkedHours: suma zilelor de lucru, inclusiv cea deschisă până acum. OpenSessionStartedAt:
+          ziua de lucru în curs (null = nimeni nu lucrează acum). SessionsToReview: zile închise singure.
+        type: number
     type: object
   dto.SharedResource:
     properties:
@@ -2295,6 +2357,9 @@ definitions:
         type: string
       phone:
         type: string
+      work_hours_per_day:
+        description: 'WorkHoursPerDay: programul în ore pe zi; lipsă = programul fermei.'
+        type: number
     required:
     - first_name
     type: object
@@ -2374,6 +2439,9 @@ definitions:
         type: string
       phone:
         type: string
+      work_hours_per_day:
+        description: 'WorkHoursPerDay: programul în ore pe zi; lipsă = programul fermei.'
+        type: number
     required:
     - first_name
     type: object
@@ -2580,6 +2648,13 @@ definitions:
       notes:
         type: string
     type: object
+  handlers.reviewSessionRequest:
+    properties:
+      ended_at:
+        type: string
+      started_at:
+        type: string
+    type: object
   handlers.seasonRequest:
     properties:
       end_date:
@@ -2596,6 +2671,11 @@ definitions:
     required:
     - name
     - start_date
+    type: object
+  handlers.stopWorkRequest:
+    properties:
+      progress_percent:
+        type: integer
     type: object
 host: localhost:8090
 info:
@@ -3743,6 +3823,124 @@ paths:
       security:
       - BearerAuth: []
       summary: Estimare consum la finalizare
+      tags:
+      - field-operations
+  /field-operations/{id}/sessions:
+    get:
+      parameters:
+      - description: ID lucrare
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.WorkSession'
+            type: array
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Zilele de lucru ale lucrării
+      tags:
+      - field-operations
+  /field-operations/{id}/sessions/{sessionId}:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID lucrare
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: ID zi de lucru
+        in: path
+        name: sessionId
+        required: true
+        type: integer
+      - description: Începutul și sfârșitul corecte
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.reviewSessionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.WorkSession'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Corectare zi de lucru
+      tags:
+      - field-operations
+  /field-operations/{id}/stop:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID lucrare
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Cât e gata din lucrare (0–99%)
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.stopWorkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dto.FieldOperationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Opresc pentru azi
       tags:
       - field-operations
   /field-operations/conflicts:

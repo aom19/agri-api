@@ -26,17 +26,20 @@ type CreateOperatorRequest struct {
 	Phone     string `json:"phone"`
 	Email     string `json:"email" binding:"omitempty,email"`
 	Notes     string `json:"notes"`
+	// WorkHoursPerDay: programul în ore pe zi; lipsă = programul fermei.
+	WorkHoursPerDay *float64 `json:"work_hours_per_day"`
 }
 
 type UpdateOperatorRequest = CreateOperatorRequest
 
 func (req CreateOperatorRequest) toOperator() *domain.Operator {
 	return &domain.Operator{
-		FirstName: req.FirstName,
-		LastName:  req.LastName,
-		Phone:     req.Phone,
-		Email:     req.Email,
-		Notes:     req.Notes,
+		FirstName:       req.FirstName,
+		LastName:        req.LastName,
+		Phone:           req.Phone,
+		Email:           req.Email,
+		Notes:           req.Notes,
+		WorkHoursPerDay: req.WorkHoursPerDay,
 	}
 }
 

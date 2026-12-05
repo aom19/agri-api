@@ -104,8 +104,9 @@ func (r *fieldOpRepoFake) Update(id int64, op *domain.FieldOperation) error {
 	r.items[id] = &updated
 	return nil
 }
-func (r *fieldOpRepoFake) MarkStarted(id int64, _ time.Time) error {
+func (r *fieldOpRepoFake) MarkStarted(id int64, at time.Time, _ *int64) error {
 	r.items[id].Status = "in_progress"
+	r.items[id].OpenSessionStartedAt = &at
 	return nil
 }
 func (r *fieldOpRepoFake) Delete(id int64) error {

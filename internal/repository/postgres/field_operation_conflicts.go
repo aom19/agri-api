@@ -57,13 +57,16 @@ func sharedResourcesExpr(t conflictTarget) string {
 }
 
 // conflictsJSONExpr întoarce, ca tablou JSON, celelalte lucrări care împart o resursă cu ținta.
-// Cu onlyInProgress, doar cele în lucru, indiferent de interval (ele blochează pornirea).
+// Cu onlyInProgress, doar cele la care se lucrează acum (în lucru, cu ziua de lucru deschisă),
+// indiferent de interval: ele blochează pornirea. O lucrare pe mai multe zile, oprită pentru azi,
+// nu ține utilajele ocupate.
 func conflictsJSONExpr(t conflictTarget, onlyInProgress bool) string {
 	scope := "o2.status IN ('planned', 'in_progress')" +
 		" AND " + busyStartExpr("o2") + " < " + t.end +
 		" AND " + t.start + " < " + busyEndExpr("o2")
 	if onlyInProgress {
-		scope = "o2.status = 'in_progress'"
+		scope = "o2.status = 'in_progress' AND EXISTS (SELECT 1 FROM field_operation_sessions w2" +
+			" WHERE w2.field_operation_id = o2.id AND w2.ended_at IS NULL)"
 	}
 	return `COALESCE((
 		SELECT json_agg(json_build_object(
@@ -71,6 +74,8 @@ func conflictsJSONExpr(t conflictTarget, onlyInProgress bool) string {
 			'field_name', f2.name,
 			'operation_type_name', ` + otherOperationTypeNameExpr + `,
 			'status', o2.status,
+			'working', EXISTS (SELECT 1 FROM field_operation_sessions w3
+				WHERE w3.field_operation_id = o2.id AND w3.ended_at IS NULL),
 			'start_at', ` + busyStartExpr("o2") + `,
 			'end_at', ` + busyEndExpr("o2") + `,
 			'resources', shared.kinds,

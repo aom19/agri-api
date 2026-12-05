@@ -587,7 +587,7 @@ func (h *FieldOperationHandler) Start(c *gin.Context) {
 		}
 		item, err = h.service.StartForAssignedUser(id, userID)
 	} else {
-		item, err = h.service.Start(id)
+		item, err = h.service.Start(id, currentActorID(c))
 	}
 	if err != nil {
 		c.JSON(fieldOperationErrorStatus(err), gin.H{"error": err.Error()})

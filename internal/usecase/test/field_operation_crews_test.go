@@ -127,7 +127,7 @@ func TestFieldOperationService_SupportOperatorCannotStart(t *testing.T) {
 
 	current = harvestWithTransport()
 	current.SupportCrews[0].MachineStatus = ptr("maintenance")
-	if _, err := svc.Start(1); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
+	if _, err := svc.Start(1, nil); !errors.Is(err, usecase.ErrFieldOperationResourcesUnavailable) {
 		t.Errorf("tractorul de transport în service: %v", err)
 	}
 

@@ -111,6 +111,11 @@ func main() {
 	)
 	go overdueMonitor.Start(context.Background())
 
+	// T60: zilele de lucru uitate deschise se închid singure la sfârșitul programului
+	workSessionService := usecase.NewWorkSessionService(sqlDB, postgres.NewWorkSessionRepo(sqlDB), fieldOperationRepo)
+	go usecase.NewWorkSessionMonitor(workSessionService, notificationService, auditService, log, overdueInterval).
+		Start(context.Background())
+
 	dashboardRepo := postgres.NewDashboardRepo(sqlDB)
 	dashboardService := usecase.NewDashboardService(dashboardRepo, auditRepo)
 	reportRepo := postgres.NewReportRepo(sqlDB)
@@ -233,6 +238,7 @@ func main() {
 		AiAnalysisService:               aiAnalysisService,
 		SettingsService:                 settingsService,
 		RefuelService:                   refuelService,
+		WorkSessionService:              workSessionService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,
 		AuthService:                     authService,

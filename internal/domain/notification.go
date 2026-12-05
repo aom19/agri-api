@@ -15,6 +15,8 @@ const (
 	NotifOperationAssigned NotificationType = "operation_assigned"
 	// NotifOperationUnassigned îi spune operatorului că o lucrare a fost dată altcuiva.
 	NotifOperationUnassigned NotificationType = "operation_unassigned"
+	// NotifWorkSessionAutoClosed: o zi de lucru uitată deschisă s-a închis singură (T60).
+	NotifWorkSessionAutoClosed NotificationType = "work_session_auto_closed"
 )
 
 type Notification struct {

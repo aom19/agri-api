@@ -17,7 +17,7 @@ type OverdueMonitorLogger interface {
 }
 
 // FieldOperationOverdueMonitor verifică periodic operațiunile pe teren aflate în lucru
-// care au depășit sfârșitul planificat (timpul estimat de lucru) și notifică
+// ale căror ore lucrate au depășit timpul estimat de lucru (T60) și notifică
 // administratorii/managerii și operatorul asignat. O operațiune este notificată o singură
 // dată; marcajul se resetează automat dacă sfârșitul planificat este modificat.
 type FieldOperationOverdueMonitor struct {
@@ -100,7 +100,7 @@ func (m *FieldOperationOverdueMonitor) RunOnce(now time.Time) (int, error) {
 
 func (m *FieldOperationOverdueMonitor) notifyOverdue(op dto.OverdueFieldOperation, now time.Time) error {
 	entityID := strconv.FormatInt(op.ID, 10)
-	exceededBy := now.Sub(op.PlannedEndAt)
+	exceededBy := hoursDuration(op.WorkedHours - op.PlannedWorkHours)
 
 	if m.notif != nil {
 		// toți operatorii lucrării, din toate echipajele: transportul rămâne și el mai mult pe teren
@@ -120,6 +120,8 @@ func (m *FieldOperationOverdueMonitor) notifyOverdue(op dto.OverdueFieldOperatio
 		m.audit.Log("field_operation", entityID, "overdue", nil, map[string]interface{}{
 			"status":              string(domain.FieldOperationStatusInProgress),
 			"planned_end_at":      op.PlannedEndAt,
+			"planned_work_hours":  op.PlannedWorkHours,
+			"worked_hours":        op.WorkedHours,
 			"exceeded_by_minutes": int(exceededBy / time.Minute),
 		})
 	}
@@ -131,14 +133,17 @@ func buildOverdueMessage(op dto.OverdueFieldOperation, exceededBy time.Duration)
 	if op.OperatorName != nil && *op.OperatorName != "" {
 		operatorName = *op.OperatorName
 	}
-
-	if op.PlannedStartAt != nil && op.PlannedEndAt.After(*op.PlannedStartAt) {
+	estimated := hoursDuration(op.PlannedWorkHours)
+	if estimated <= 0 && op.PlannedStartAt != nil && op.PlannedEndAt.After(*op.PlannedStartAt) {
+		estimated = op.PlannedEndAt.Sub(*op.PlannedStartAt)
+	}
+	if estimated > 0 {
 		return fmt.Sprintf(
 			"Lucrarea „%s” pe terenul „%s” a depășit cu %s timpul estimat de lucru de %s. Operator: %s.",
 			op.OperationTypeName,
 			op.FieldName,
 			FormatWorkDuration(exceededBy),
-			FormatWorkDuration(op.PlannedEndAt.Sub(*op.PlannedStartAt)),
+			FormatWorkDuration(estimated),
 			operatorName,
 		)
 	}
@@ -149,6 +154,11 @@ func buildOverdueMessage(op dto.OverdueFieldOperation, exceededBy time.Duration)
 		FormatWorkDuration(exceededBy),
 		operatorName,
 	)
+}
+
+// hoursDuration transformă ore (cu zecimale) în durată.
+func hoursDuration(hours float64) time.Duration {
+	return time.Duration(hours * float64(time.Hour))
 }
 
 // FormatWorkDuration afișează o durată doar în ore și minute (fără zile), ex: "26 h 30 min".

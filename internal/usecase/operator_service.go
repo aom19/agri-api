@@ -103,6 +103,9 @@ func validateOperator(operator *domain.Operator) error {
 	if operator == nil || strings.TrimSpace(operator.FirstName) == "" {
 		return errors.Join(ErrOperatorInvalid, errors.New("prenumele este obligatoriu"))
 	}
+	if operator.WorkHoursPerDay != nil && (*operator.WorkHoursPerDay < 0.5 || *operator.WorkHoursPerDay > 16) {
+		return errors.Join(ErrOperatorInvalid, errors.New("programul trebuie să fie între 0,5 și 16 ore pe zi"))
+	}
 	if domain.IsPlaceholderEmail(operator.Email) {
 		return errors.Join(ErrOperatorInvalid, errors.New("adresa de e-mail nu este validă"))
 	}
