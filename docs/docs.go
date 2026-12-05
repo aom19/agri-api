@@ -6177,12 +6177,6 @@ const docTemplate = `{
                 "area_ha": {
                     "type": "number"
                 },
-                "fuel_resources": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/domain.FuelStock"
-                    }
-                },
                 "items": {
                     "type": "array",
                     "items": {
@@ -6602,23 +6596,6 @@ const docTemplate = `{
                 "FieldOperationStatusCompleted",
                 "FieldOperationStatusCanceled"
             ]
-        },
-        "domain.FuelStock": {
-            "type": "object",
-            "properties": {
-                "quantity": {
-                    "type": "number"
-                },
-                "resource_id": {
-                    "type": "integer"
-                },
-                "resource_name": {
-                    "type": "string"
-                },
-                "unit": {
-                    "type": "string"
-                }
-            }
         },
         "domain.FuelType": {
             "type": "string",
@@ -7346,6 +7323,10 @@ const docTemplate = `{
                 "notes": {
                     "type": "string"
                 },
+                "provisional": {
+                    "description": "T62: Provisional = ultima alimentare a utilajului, împărțită pe lucrări doar provizoriu;\nUnallocated = utilajul n-a lucrat până la alimentarea următoare, litrii nu sunt pe nicio lucrare.",
+                    "type": "boolean"
+                },
                 "refueled_at": {
                     "type": "string"
                 },
@@ -7360,6 +7341,9 @@ const docTemplate = `{
                 },
                 "total_cost": {
                     "type": "number"
+                },
+                "unallocated": {
+                    "type": "boolean"
                 },
                 "unit": {
                     "type": "string"
@@ -7886,11 +7870,18 @@ const docTemplate = `{
                 "planned_area_ha": {
                     "type": "number"
                 },
+                "refueled_l": {
+                    "description": "RefueledL: litrii alimentați în perioadă; UnallocatedL: dintre ei, cei după care utilajul n-a\nlucrat până la alimentarea următoare, deci nu sunt pe nicio lucrare (T62).",
+                    "type": "number"
+                },
                 "status": {
                     "type": "string"
                 },
                 "type": {
                     "type": "string"
+                },
+                "unallocated_l": {
+                    "type": "number"
                 },
                 "year": {
                     "type": "integer"
@@ -9150,6 +9141,16 @@ const docTemplate = `{
                 },
                 "field_name": {
                     "type": "string"
+                },
+                "fuel_l_per_ha": {
+                    "type": "number"
+                },
+                "fuel_norm_l_per_ha": {
+                    "type": "number"
+                },
+                "fuel_provisional_l": {
+                    "description": "T62: partea provizorie a combustibilului (din ultima alimentare a unui utilaj), consumul pe\nhectarul realizat și norma template-ului.",
+                    "type": "number"
                 },
                 "fuel_used_l": {
                     "type": "number"

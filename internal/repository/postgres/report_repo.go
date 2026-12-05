@@ -29,12 +29,6 @@ const (
 	reportActiveAllocationExpr = "fa.deleted_at IS NULL AND fa.status IN ('planned', 'in_progress')"
 	// Operațiune finalizată la timp: ultima modificare (finalizarea) nu depășește sfârșitul planificat.
 	reportOnTimeExpr = "fo.status = 'completed' AND (fo.planned_end_at IS NULL OR COALESCE(fo.actual_end_at, fo.updated_at) <= fo.planned_end_at)"
-	// Costul real = valoarea ieșirilor din stoc legate de operațiune.
-	reportRealCostExpr = `COALESCE((
-			SELECT SUM(sm.total_cost)
-			FROM stock_movements sm
-			WHERE sm.field_operation_id = fo.id AND sm.movement_type = 'out'
-		), 0)`
 	// Durata reală în minute, când există ambii timpi reali.
 	reportDurationExpr = `CASE
 			WHEN fo.actual_start_at IS NOT NULL AND fo.actual_end_at IS NOT NULL AND fo.actual_end_at > fo.actual_start_at
@@ -60,6 +54,14 @@ const (
 
 // operationsWhere construiește condițiile comune pentru field_operations (alias fo),
 // cu parametri numerotați începând de la `start`. Rezultatul nu începe cu AND.
+// reportRealCostExpr: costul real = valoarea ieșirilor din stoc legate de operațiune plus
+// combustibilul din alimentări atribuit ei (T62).
+var reportRealCostExpr = `(COALESCE((
+			SELECT SUM(sm.total_cost)
+			FROM stock_movements sm
+			WHERE sm.field_operation_id = fo.id AND sm.movement_type = 'out'
+		), 0) + ` + refuelCostExpr + `)`
+
 func operationsWhere(filter domain.ReportFilter, start int) (string, []interface{}) {
 	var sb strings.Builder
 	args := make([]interface{}, 0, 6)
@@ -526,25 +528,34 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 			NULLIF(m.fuel_type, ''),
 			m.year,
 			m.operating_hours,
-			-- lucrările și orele: în oricare echipaj; suprafața și combustibilul: doar ca utilaj principal
+			-- lucrările, orele și combustibilul: în oricare echipaj; suprafața: doar ca utilaj principal
 			(SELECT COUNT(*) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
 				WHERE c.machine_id = m.id AND %[1]s),
 			(SELECT COALESCE(SUM(fo.area_planned_ha), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
 				WHERE c.machine_id = m.id AND c.role = 'main' AND %[1]s),
 			(SELECT COUNT(*) FROM field_operations fa JOIN field_operation_crews c ON c.field_operation_id = fa.id
 				WHERE c.machine_id = m.id AND %[3]s),
-			(SELECT COALESCE(SUM(%[4]s), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
-				WHERE c.machine_id = m.id AND c.role = 'main' AND %[1]s),
+			-- combustibilul: din alimentările utilajului, împărțite pe lucrări (T62)
+			(SELECT COALESCE(SUM(`+machineFuelExpr("m.id")+`), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+				WHERE c.machine_id = m.id AND %[1]s),
 			-- orele: din zilele de lucru ale lucrării sau corectate pe echipaj (T61)
 			(SELECT COALESCE(SUM(COALESCE(c.machine_hours, `+machineHoursExpr+`)), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
 				WHERE c.machine_id = m.id AND %[1]s),
 			-- orele de pe bord: diferența dintre prima și ultima citire de la alimentări, în perioadă
 			(SELECT CASE WHEN COUNT(mr.hour_meter) >= 2 THEN (MAX(mr.hour_meter) - MIN(mr.hour_meter))::float8 END
 				FROM machine_refuels mr
-				WHERE mr.machine_id = m.id AND mr.cancelled_at IS NULL AND mr.hour_meter IS NOT NULL%[5]s)
+				WHERE mr.machine_id = m.id AND mr.cancelled_at IS NULL AND mr.hour_meter IS NOT NULL%[4]s),
+			-- litrii alimentați în perioadă și cei nealocați: alimentări (nu ultima, care e provizorie)
+			-- după care utilajul n-a lucrat nimic până la următoarea
+			(SELECT COALESCE(SUM(mr.liters), 0)::float8 FROM machine_refuels mr
+				WHERE mr.machine_id = m.id AND mr.cancelled_at IS NULL%[4]s),
+			(SELECT COALESCE(SUM(mr.liters), 0)::float8 FROM machine_refuels mr
+				CROSS JOIN LATERAL (SELECT refuel_next_at(mr.machine_id, mr.refueled_at, mr.id) AS next_at) n
+				WHERE mr.machine_id = m.id AND mr.cancelled_at IS NULL%[4]s
+				  AND n.next_at IS NOT NULL AND machine_work_seconds(mr.machine_id, mr.refueled_at, n.next_at) = 0)
 		FROM machines m
 		WHERE m.deleted_at IS NULL%[2]s
-		ORDER BY 9 DESC, m.name`, where, machineClause, reportActiveAllocationExpr, fuelUsedExpr, refuelPeriod)
+		ORDER BY 9 DESC, m.name`, where, machineClause, reportActiveAllocationExpr, refuelPeriod)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -564,6 +575,7 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 		if err := rows.Scan(
 			&row.ID, &row.Name, &row.Code, &row.Type, &row.Status, &fuelType, &year, &hours,
 			&row.OperationsCount, &row.PlannedAreaHa, &row.ActiveAssignments, &row.FuelUsedL, &row.HoursInPeriod, &meter,
+			&row.RefueledL, &row.UnallocatedL,
 		); err != nil {
 			return nil, err
 		}

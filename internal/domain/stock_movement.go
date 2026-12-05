@@ -180,7 +180,8 @@ type FieldOperationResourceUsage struct {
 type FieldOperationCompletion struct {
 	ActualEndAt     *time.Time
 	AreaCompletedHa *float64
-	// FuelUsedL este combustibilul raportat; devine ieșire din stocul resursei FuelResourceID.
+	// FuelUsedL: combustibilul nu se mai raportează la finalizare (T62, vine din alimentări); o
+	// valoare diferită de 0 e refuzată. FuelResourceID se ignoră.
 	FuelUsedL      *float64
 	FuelResourceID *int64
 	MachineHours   *float64
@@ -219,20 +220,11 @@ type ConsumptionEstimateItem struct {
 	Quantity        float64 `json:"quantity"`
 }
 
-// FuelStock este o resursă de combustibil, din al cărei stoc se poate scădea combustibilul raportat.
-type FuelStock struct {
-	ResourceID   int64   `json:"resource_id"`
-	ResourceName string  `json:"resource_name"`
-	Unit         string  `json:"unit"`
-	Quantity     float64 `json:"quantity"`
-}
-
 // ConsumptionEstimate este previzualizarea consumului la finalizare. Calculul e același
 // cu cel aplicat la finalizarea cu consume_from_template.
 type ConsumptionEstimate struct {
-	AreaHa        float64                   `json:"area_ha"`
-	Items         []ConsumptionEstimateItem `json:"items"`
-	FuelResources []FuelStock               `json:"fuel_resources"`
+	AreaHa float64                   `json:"area_ha"`
+	Items  []ConsumptionEstimateItem `json:"items"`
 }
 
 // StockMovementSummary sunt totalurile mișcărilor care trec de filtru. Valorile sunt costul în

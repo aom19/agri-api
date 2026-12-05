@@ -105,7 +105,11 @@ const refuelSelect = `
 		COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', cp.first_name, cp.last_name)), ''), cu.email),
 		mr.created_by,
 		COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', ap.first_name, ap.last_name)), ''), au.email),
-		mr.created_at
+		mr.created_at,
+		-- T62: ultima alimentare a utilajului e provizorie; una după care utilajul n-a lucrat până la
+		-- următoarea rămâne nealocată
+		mr.cancelled_at IS NULL AND nx.next_at IS NULL,
+		mr.cancelled_at IS NULL AND nx.next_at IS NOT NULL AND machine_work_seconds(mr.machine_id, mr.refueled_at, nx.next_at) = 0
 	FROM machine_refuels mr
 	JOIN machines m  ON m.id = mr.machine_id
 	JOIN resources r ON r.id = mr.resource_id
@@ -113,7 +117,8 @@ const refuelSelect = `
 	LEFT JOIN users au ON au.id = mr.created_by
 	LEFT JOIN user_profiles ap ON ap.user_id = mr.created_by
 	LEFT JOIN users cu ON cu.id = mr.cancelled_by
-	LEFT JOIN user_profiles cp ON cp.user_id = mr.cancelled_by`
+	LEFT JOIN user_profiles cp ON cp.user_id = mr.cancelled_by
+	CROSS JOIN LATERAL (SELECT refuel_next_at(mr.machine_id, mr.refueled_at, mr.id) AS next_at) nx`
 
 func scanRefuel(rows interface{ Scan(...interface{}) error }) (domain.Refuel, error) {
 	var (
@@ -131,6 +136,7 @@ func scanRefuel(rows interface{ Scan(...interface{}) error }) (domain.Refuel, er
 		&unit, &total,
 		&refuel.StockMovementID, &cancelMovement, &cancelledAt, &cancelledBy,
 		&createdBy, &createdName, &refuel.CreatedAt,
+		&refuel.Provisional, &refuel.Unallocated,
 	)
 	if err != nil {
 		return refuel, err

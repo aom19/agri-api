@@ -33,9 +33,6 @@ type stockMovementRepoStub struct {
 	repository.StockMovementRepository
 }
 
-func (stockMovementRepoStub) ListFuelStocks() ([]domain.FuelStock, error) {
-	return []domain.FuelStock{}, nil
-}
 
 func TestFieldOperationHandler_ConsumptionEstimate(t *testing.T) {
 	completion := usecase.NewFieldOperationCompletionService(nil, fieldOperationRepoStub{}, stockMovementRepoStub{})

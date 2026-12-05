@@ -23,12 +23,12 @@ func inProgressOperation() *dto.FieldOperationResponse {
 
 func TestValidateCompletion(t *testing.T) {
 	cases := map[string]domain.FieldOperationCompletion{
-		"suprafață negativă":       {AreaCompletedHa: ptr(-1.0)},
-		"combustibil negativ":      {FuelUsedL: ptr(-1.0)},
-		"combustibil fără resursă": {FuelUsedL: ptr(5.0)},
-		"ore negative":             {MachineHours: ptr(-1.0)},
-		"resursă invalidă":         {Resources: []domain.FieldOperationResourceUsage{{ResourceID: 0, Quantity: 1}}},
-		"cantitate negativă":       {Resources: []domain.FieldOperationResourceUsage{{ResourceID: 1, Quantity: -1}}},
+		"suprafață negativă":        {AreaCompletedHa: ptr(-1.0)},
+		"combustibil negativ":       {FuelUsedL: ptr(-1.0)},
+		"combustibil la finalizare": {FuelUsedL: ptr(5.0), FuelResourceID: ptr(int64(5))},
+		"ore negative":              {MachineHours: ptr(-1.0)},
+		"resursă invalidă":          {Resources: []domain.FieldOperationResourceUsage{{ResourceID: 0, Quantity: 1}}},
+		"cantitate negativă":        {Resources: []domain.FieldOperationResourceUsage{{ResourceID: 1, Quantity: -1}}},
 	}
 	for name, c := range cases {
 		if err := usecase.ValidateCompletion(c); !errors.Is(err, usecase.ErrFieldOperationNotCompletable) {
@@ -184,8 +184,8 @@ func TestFieldOperationCompletionService_CompleteForAssignedUser(t *testing.T) {
 	}
 }
 
-// Combustibilul raportat devine ieșire din stocul resursei de combustibil alese și înlocuiește
-// norma din șablon pentru aceeași resursă; corecțiile explicite înlocuiesc norma resursei lor.
+// T62: combustibilul nu mai iese din stoc la finalizare, nici din normă, nici declarat (vine din
+// alimentări); corecțiile explicite înlocuiesc norma resursei lor.
 func TestFieldOperationCompletionService_FuelAndOverrides(t *testing.T) {
 	db, mock := newSQLMock(t)
 	ops := &fieldOperationRepoMock{
@@ -221,43 +221,34 @@ func TestFieldOperationCompletionService_FuelAndOverrides(t *testing.T) {
 		return out
 	}
 
-	// 10 ha planificate: îngrășământ 20 din normă, semințe corectate la 25, motorină 100 l raportați
+	// 10 ha planificate: îngrășământ 20 din normă, semințe corectate la 25; norma de motorină nu iese
 	mock.ExpectBegin()
 	mock.ExpectCommit()
 	result, err := svc.Complete(1, domain.FieldOperationCompletion{
 		ConsumeFromTemplate: true,
 		Resources:           []domain.FieldOperationResourceUsage{{ResourceID: 2, Quantity: 25}},
-		FuelUsedL:           ptr(100.0),
-		FuelResourceID:      ptr(int64(5)),
 	}, nil)
 	if err != nil {
 		t.Fatalf("Complete: %v", err)
 	}
 	got := deltas(result)
-	if len(result.Movements) != 3 || got[1] != -20 || got[2] != -25 || got[5] != -100 {
+	if len(result.Movements) != 2 || got[1] != -20 || got[2] != -25 || got[5] != 0 {
 		t.Fatalf("mișcări: %v", got)
 	}
 
-	// 0 l raportați înseamnă fără ieșire de motorină, chiar dacă șablonul are normă
+	// combustibilul declarat sau trimis ca resursă e refuzat: ar ieși de două ori din stoc
+	if _, err := svc.Complete(1, domain.FieldOperationCompletion{FuelUsedL: ptr(42.5), FuelResourceID: ptr(int64(5))}, nil); !errors.Is(err, usecase.ErrFieldOperationNotCompletable) {
+		t.Errorf("combustibil declarat: %v", err)
+	}
+	mock.ExpectBegin()
+	if _, err := svc.Complete(1, domain.FieldOperationCompletion{Resources: []domain.FieldOperationResourceUsage{{ResourceID: 5, Quantity: 10}}}, nil); !errors.Is(err, usecase.ErrFieldOperationNotCompletable) {
+		t.Errorf("combustibil ca resursă: %v", err)
+	}
+	// 0 l, cum trimiteau clienții vechi, trece
 	mock.ExpectBegin()
 	mock.ExpectCommit()
-	result, err = svc.Complete(1, domain.FieldOperationCompletion{ConsumeFromTemplate: true, FuelUsedL: ptr(0.0), FuelResourceID: ptr(int64(5))}, nil)
-	if err != nil || deltas(result)[5] != 0 || len(result.Movements) != 2 {
-		t.Fatalf("motorină 0: %v, %v", err, deltas(result))
-	}
-
-	// fără consum din șablon, doar motorina
-	mock.ExpectBegin()
-	mock.ExpectCommit()
-	result, err = svc.Complete(1, domain.FieldOperationCompletion{FuelUsedL: ptr(42.5), FuelResourceID: ptr(int64(5))}, nil)
-	if err != nil || len(result.Movements) != 1 || result.Movements[0].QuantityDelta != -42.5 || *result.Movements[0].FieldOperationID != 1 {
-		t.Fatalf("doar motorină: %v, %+v", err, result)
-	}
-
-	// combustibilul nu poate fi scăzut dintr-o resursă care nu e combustibil
-	mock.ExpectBegin()
-	if _, err := svc.Complete(1, domain.FieldOperationCompletion{FuelUsedL: ptr(10.0), FuelResourceID: ptr(int64(1))}, nil); !errors.Is(err, usecase.ErrFieldOperationNotCompletable) {
-		t.Errorf("combustibil pe îngrășământ: %v", err)
+	if _, err := svc.Complete(1, domain.FieldOperationCompletion{FuelUsedL: ptr(0.0)}, nil); err != nil {
+		t.Errorf("0 l: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Errorf("așteptări sqlmock: %v", err)
@@ -281,17 +272,17 @@ func TestFieldOperationCompletionService_Estimate(t *testing.T) {
 			return nil, nil
 		},
 		getTemplateResources: func(int64) ([]domain.TemplateResourceUsage, error) {
-			return []domain.TemplateResourceUsage{{ResourceID: 1, ResourceName: "Uree", Category: "fertilizer", Unit: "kg", QuantityPerUnit: 1.5}}, nil
+			return []domain.TemplateResourceUsage{
+				{ResourceID: 1, ResourceName: "Uree", Category: "fertilizer", Unit: "kg", QuantityPerUnit: 1.5},
+				{ResourceID: 5, ResourceName: "Motorină", Category: "fuel", Unit: "L", QuantityPerUnit: 8},
+			}, nil
 		},
 	}
-	fuel := []domain.FuelStock{{ResourceID: 5, ResourceName: "Motorină", Unit: "l", Quantity: 300}}
-	svc := usecase.NewFieldOperationCompletionService(db, ops, &stockMovementRepoMock{
-		listFuelStocks: func() ([]domain.FuelStock, error) { return fuel, nil },
-	})
+	svc := usecase.NewFieldOperationCompletionService(db, ops, &stockMovementRepoMock{})
 
 	estimate, err := svc.Estimate(1, nil)
 	if err != nil || estimate.AreaHa != 10 || len(estimate.Items) != 1 || estimate.Items[0].Quantity != 15 ||
-		estimate.Items[0].Unit != "kg" || len(estimate.FuelResources) != 1 {
+		estimate.Items[0].Unit != "kg" {
 		t.Fatalf("estimare pe suprafața planificată: %v, %+v", err, estimate)
 	}
 	if estimate, err = svc.Estimate(1, ptr(4.2)); err != nil || estimate.AreaHa != 4.2 || estimate.Items[0].Quantity != 6.3 {
@@ -310,9 +301,9 @@ func TestFieldOperationCompletionService_Estimate(t *testing.T) {
 		t.Errorf("EstimateForAssignedUser: %v, %+v", err, estimate)
 	}
 
-	// fără șablon: nicio normă, dar lista de combustibil rămâne
+	// fără șablon: nicio normă
 	current.OperationTemplateID = nil
-	if estimate, err = svc.Estimate(1, nil); err != nil || len(estimate.Items) != 0 || len(estimate.FuelResources) != 1 {
+	if estimate, err = svc.Estimate(1, nil); err != nil || len(estimate.Items) != 0 {
 		t.Errorf("fără șablon: %v, %+v", err, estimate)
 	}
 }

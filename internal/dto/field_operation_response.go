@@ -39,6 +39,11 @@ type FieldOperationResponse struct {
 	ActualDurationMin *int64                       `json:"actual_duration_minutes,omitempty"`
 	AreaCompletedHa   *float64                     `json:"area_completed_ha,omitempty"`
 	FuelUsedL         *float64                     `json:"fuel_used_l,omitempty"`
+	// T62: partea provizorie a combustibilului (din ultima alimentare a unui utilaj), consumul pe
+	// hectarul realizat și norma template-ului.
+	FuelProvisionalL *float64 `json:"fuel_provisional_l,omitempty"`
+	FuelLPerHa       *float64 `json:"fuel_l_per_ha,omitempty"`
+	FuelNormLPerHa   *float64 `json:"fuel_norm_l_per_ha,omitempty"`
 	// RefueledTodayL: litrii alimentați azi utilajului principal (T59), informativ pentru
 	// operator; null fără utilaj, 0 = „Fără alimentare azi”.
 	RefueledTodayL  *float64 `json:"refueled_today_l"`

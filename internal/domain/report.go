@@ -181,6 +181,10 @@ type ReportMachineRow struct {
 	HoursInPeriod     float64  `json:"hours_in_period"`
 	// MeterHours: orele de pe bord în perioadă, din citirile de la alimentări (cel puțin două).
 	MeterHours *float64 `json:"meter_hours,omitempty"`
+	// RefueledL: litrii alimentați în perioadă; UnallocatedL: dintre ei, cei după care utilajul n-a
+	// lucrat până la alimentarea următoare, deci nu sunt pe nicio lucrare (T62).
+	RefueledL    float64 `json:"refueled_l"`
+	UnallocatedL float64 `json:"unallocated_l"`
 }
 
 type ReportImplementRow struct {
