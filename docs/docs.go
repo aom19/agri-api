@@ -4756,6 +4756,135 @@ const docTemplate = `{
                 }
             }
         },
+        "/settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Setările fermei",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.FarmSettings"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Modificare setări fermă",
+                "parameters": [
+                    {
+                        "description": "Setări",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/domain.FarmSettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.FarmSettings"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/places": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Căutare localitate",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Numele localității (minim 2 litere)",
+                        "name": "q",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.GeoPlace"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/stock-movements": {
             "get": {
                 "security": [
@@ -5800,6 +5929,111 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.EffectiveLocation": {
+            "type": "object",
+            "properties": {
+                "latitude": {
+                    "type": "number"
+                },
+                "longitude": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "zoom": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.FarmSettings": {
+            "type": "object",
+            "properties": {
+                "farm_name": {
+                    "type": "string"
+                },
+                "map_center": {
+                    "$ref": "#/definitions/domain.EffectiveLocation"
+                },
+                "map_center_latitude": {
+                    "type": "number"
+                },
+                "map_center_longitude": {
+                    "type": "number"
+                },
+                "map_zoom": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "updated_by": {
+                    "type": "integer"
+                },
+                "updated_by_name": {
+                    "type": "string"
+                },
+                "weather": {
+                    "description": "Calculate la citire.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.EffectiveLocation"
+                        }
+                    ]
+                },
+                "weather_latitude": {
+                    "type": "number"
+                },
+                "weather_location_name": {
+                    "type": "string"
+                },
+                "weather_longitude": {
+                    "type": "number"
+                },
+                "work_day_start": {
+                    "description": "HH:MM",
+                    "type": "string"
+                },
+                "work_hours_per_day": {
+                    "type": "number"
+                }
+            }
+        },
+        "domain.FarmSettingsInput": {
+            "type": "object",
+            "properties": {
+                "farm_name": {
+                    "type": "string"
+                },
+                "map_center_latitude": {
+                    "type": "number"
+                },
+                "map_center_longitude": {
+                    "type": "number"
+                },
+                "map_zoom": {
+                    "type": "integer"
+                },
+                "weather_latitude": {
+                    "type": "number"
+                },
+                "weather_location_name": {
+                    "type": "string"
+                },
+                "weather_longitude": {
+                    "type": "number"
+                },
+                "work_day_start": {
+                    "type": "string"
+                },
+                "work_hours_per_day": {
+                    "type": "number"
+                }
+            }
+        },
         "domain.Field": {
             "type": "object",
             "properties": {
@@ -5963,6 +6197,26 @@ const docTemplate = `{
                 "FuelTypeElectric",
                 "FuelTypeHybrid"
             ]
+        },
+        "domain.GeoPlace": {
+            "type": "object",
+            "properties": {
+                "country": {
+                    "type": "string"
+                },
+                "latitude": {
+                    "type": "number"
+                },
+                "longitude": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                }
+            }
         },
         "domain.Implement": {
             "type": "object",

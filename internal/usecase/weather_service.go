@@ -20,8 +20,13 @@ const (
 	defaultWeatherLongitude = 28.20052
 	openMeteoURL            = "https://api.open-meteo.com/v1/forecast"
 	openWeatherMapURL       = "https://api.openweathermap.org/data/2.5/weather"
+	openMeteoGeocodingURL   = "https://geocoding-api.open-meteo.com/v1/search"
 	weatherCacheTTL         = 10 * time.Minute
+	maxGeocodingResults     = 8
 )
+
+// ErrPlaceQueryTooShort: căutarea unei localități cere cel puțin 2 litere.
+var ErrPlaceQueryTooShort = errors.New("scrie cel puțin 2 litere din numele localității")
 
 type WeatherLocation struct {
 	Latitude  float64
@@ -119,6 +124,64 @@ func (service *WeatherService) GetCurrentFor(ctx context.Context, location Weath
 	service.cache[cacheKey] = weatherCacheEntry{weather: weather, cachedAt: service.now()}
 
 	return weather, nil
+}
+
+type openMeteoGeocodingResponse struct {
+	Results []struct {
+		Name      string  `json:"name"`
+		Latitude  float64 `json:"latitude"`
+		Longitude float64 `json:"longitude"`
+		Country   string  `json:"country"`
+		Admin1    string  `json:"admin1"`
+	} `json:"results"`
+}
+
+// SearchPlaces caută localități după nume (geocodare Open-Meteo), pentru setările fermei (T74).
+func (service *WeatherService) SearchPlaces(ctx context.Context, name string) ([]domain.GeoPlace, error) {
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) < 2 {
+		return nil, ErrPlaceQueryTooShort
+	}
+
+	requestURL, err := url.Parse(openMeteoGeocodingURL)
+	if err != nil {
+		return nil, err
+	}
+	query := requestURL.Query()
+	query.Set("name", name)
+	query.Set("count", fmt.Sprintf("%d", maxGeocodingResults))
+	query.Set("language", "en") // cu "ro", unele localități vin în chirilică („Кахул”)
+	query.Set("format", "json")
+	requestURL.RawQuery = query.Encode()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := service.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("open-meteo geocoding returned status %d", response.StatusCode)
+	}
+
+	var payload openMeteoGeocodingResponse
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	places := make([]domain.GeoPlace, 0, len(payload.Results))
+	for _, result := range payload.Results {
+		places = append(places, domain.GeoPlace{
+			Name:      result.Name,
+			Region:    result.Admin1,
+			Country:   result.Country,
+			Latitude:  result.Latitude,
+			Longitude: result.Longitude,
+		})
+	}
+	return places, nil
 }
 
 func (service *WeatherService) fetchCurrent(ctx context.Context, location WeatherLocation) (domain.CurrentWeather, error) {

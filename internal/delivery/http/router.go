@@ -41,6 +41,7 @@ const (
 	permResourcesRead          = "resources:read"
 	permResourcesWrite         = "resources:write"
 	permRolesRead              = "roles:read"
+	permSettingsWrite          = "settings:write"
 	permUsersRead              = "users:read"
 	permUsersWrite             = "users:write"
 )
@@ -64,6 +65,7 @@ type AppDeps struct {
 	AuditService                    *usecase.AuditService
 	MapService                      *usecase.MapService
 	AiAnalysisService               *usecase.AiAnalysisService
+	SettingsService                 *usecase.SettingsService
 	NotificationService             *usecase.NotificationService
 	AuditRepo                       repository.AuditRepository
 	AuthService                     *usecase.AuthService
@@ -99,8 +101,14 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.Use(middleware.AuthMiddleware(deps.JWTService, deps.Blacklist), middleware.RequirePasswordChanged())
 
 	// autentificat, ca să nu poată fi folosit de oricine drept proxy către cheia OpenWeather
-	weatherHandler := handlers.NewWeatherHandler(deps.WeatherService)
+	weatherHandler := handlers.NewWeatherHandler(deps.WeatherService, handlers.WithFarmLocation(deps.SettingsService.WeatherLocation))
 	api.GET("/weather/current", weatherHandler.GetCurrent)
+
+	// T74: oricine autentificat citește setările (antet, hărți); doar admin și manager le schimbă.
+	settingsHandler := handlers.NewSettingsHandler(deps.SettingsService, deps.WeatherService, deps.AuditService)
+	api.GET("/settings", settingsHandler.Get)
+	api.PUT("/settings", perm(permSettingsWrite), settingsHandler.Update)
+	api.GET("/settings/places", perm(permSettingsWrite), settingsHandler.SearchPlaces)
 
 	api.POST("/auth/logout", authHandler.Logout)
 	api.POST("/auth/change-password", authHandler.ChangePassword)
