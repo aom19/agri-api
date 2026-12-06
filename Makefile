@@ -10,7 +10,7 @@ DB_URL=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?ssl
 TEST_DB_URL=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)_test?sslmode=$(DB_SSLMODE)
 MIGRATE=migrate -path ./migrations -database "$(DB_URL)"
 
-.PHONY: run seed-accounts migrate-up migrate-down migrate-status migrate-create fmt lint swagger test test-cover test-db \
+.PHONY: run seed-accounts seed-farm migrate-up migrate-down migrate-status migrate-create fmt lint swagger test test-cover test-db \
         docker-infra docker-dev docker-prod docker-build seed admin tunnel \
         sonar-up sonar-down sonar-token sonar sonar-api sonar-front sonar-check
 
@@ -75,6 +75,15 @@ docker-build:
 seed:
 	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 --single-transaction < seeds/seed.sql
 	$(MAKE) seed-accounts
+
+## Ferma simulată pe un sezon întreg (T66): recreează baza $(FARM_DB) (implicit agri_farm, separată de
+## baza principală), aplică migrațiile și încarcă conturile de test și ferma (seeds/farm/ferma.sql).
+## Lucrează direct pe $(DB_HOST):$(DB_PORT), nu prin docker exec. API-ul pe fermă: make run DB_NAME=agri_farm.
+## Peste baza principală (o șterge!): make seed-farm FARM_DB=agri_db FORCE=1.
+## Fișierul se regenerează cu `python3 seeds/farm/generate.py`.
+FARM_DB ?= agri_farm
+seed-farm:
+	go run ./cmd/seedfarm -db $(FARM_DB) -recreate -migrate $(if $(FORCE),-force) seeds/test_accounts.sql seeds/farm/ferma.sql
 
 ## Conturi de test pentru fiecare rol, cu parola din seeds/README.md (T67). Nu golește nimic.
 seed-accounts:

@@ -837,19 +837,27 @@ func (repo *ReportRepo) GetMovementTotals(filter domain.ReportFilter) (*domain.R
 // GetFieldCropRows returnează culturile pe terenuri dintr-un sezon, cu numărul de operațiuni
 // și costurile (estimat și real) ale operațiunilor din intervalul sezonului pe fiecare teren.
 // GetHarvestSales întoarce, pe resursă de recoltă, încasările din vânzări (prețul din document,
-// fără vânzările anulate) din sezon: de la începutul lui până la începutul sezonului următor,
-// ca recolta vândută iarna să intre la sezonul ei (T77).
+// fără vânzările anulate) ale sezonului (T77). Sezoanele se suprapun (rapița se seamănă în august,
+// grâul de anul trecut se vinde în noiembrie), așa că o vânzare ține de sezonul ultimei recolte a
+// aceleiași resurse înregistrate până la ea; fără nicio recoltă înainte (stoc vechi, date
+// introduse de mână), de ultimul sezon început până la data vânzării.
 func (repo *ReportRepo) GetHarvestSales(seasonID int64) (map[int64]float64, error) {
 	rows, err := repo.db.Query(`
 		SELECT sm.resource_id,
 		       SUM(COALESCE(sm.document_total, -sm.quantity_delta * sm.document_unit_price, 0))::float8
 		FROM stock_movements sm
-		CROSS JOIN seasons s
-		WHERE s.id = $1 AND sm.reason = 'sale'
+		WHERE sm.reason = 'sale'
 		  AND sm.resource_id IN (SELECT harvest_resource_id FROM crops WHERE harvest_resource_id IS NOT NULL)
-		  AND COALESCE(sm.operation_date, sm.created_at::date) >= s.start_date
-		  AND COALESCE(sm.operation_date, sm.created_at::date) < COALESCE(
-		        (SELECT MIN(n.start_date) FROM seasons n WHERE n.start_date > s.start_date), 'infinity'::date)
+		  AND COALESCE(
+		        (SELECT fc.season_id
+		         FROM stock_movements h
+		         JOIN field_crops fc ON fc.id = h.field_crop_id
+		         WHERE h.reason = 'harvest' AND h.resource_id = sm.resource_id AND h.quantity_delta > 0
+		           AND h.operation_date <= sm.operation_date
+		         ORDER BY h.operation_date DESC, h.id DESC
+		         LIMIT 1),
+		        (SELECT s.id FROM seasons s WHERE s.start_date <= sm.operation_date ORDER BY s.start_date DESC, s.id DESC LIMIT 1)
+		      ) = $1
 		GROUP BY sm.resource_id`, seasonID)
 	if err != nil {
 		return nil, err
