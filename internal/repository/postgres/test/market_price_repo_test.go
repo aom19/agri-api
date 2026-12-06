@@ -84,6 +84,7 @@ func TestFarmSales(t *testing.T) {
 		INSERT INTO resources (name, category, unit, price_per_unit, quantity) VALUES ('Recoltă Grâu', 'harvest', 't', 2100, 40)
 		RETURNING id`)
 	insertID(t, db, `INSERT INTO crops (name, code, harvest_resource_id) VALUES ('Grâu', 'wheat', $1) RETURNING id`, wheat)
+	insertID(t, db, `INSERT INTO crops (name, code, yield_unit) VALUES ('Soia', 'soy', 't') RETURNING id`)
 	straw := insertID(t, db, `INSERT INTO resources (name, category, unit, quantity) VALUES ('Paie', 'other', 'balot', 10) RETURNING id`)
 	insertID(t, db, `INSERT INTO resources (name, category, unit, quantity) VALUES ('Motorină', 'fuel', 'L', 100) RETURNING id`)
 
@@ -111,16 +112,21 @@ func TestFarmSales(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// motorina nu se vinde; paiele apar pentru că s-au vândut
-	if len(resources) != 2 || resources[0].Name != "Paie" || resources[1].Name != "Recoltă Grâu" {
+	// întâi catalogul de culturi (grâul, cu resursa lui; soia, fără resursă), apoi paiele, vândute;
+	// motorina nu se vinde
+	if len(resources) != 3 {
 		t.Fatalf("resurse: %+v", resources)
 	}
-	grain := resources[1]
-	if grain.CropCode == nil || *grain.CropCode != "wheat" || *grain.CropName != "Grâu" || grain.StockQuantity != 40 || grain.AverageCost != 2100 {
+	grain, soy, strawRow := resources[0], resources[1], resources[2]
+	if grain.CropCode == nil || *grain.CropCode != "wheat" || *grain.CropName != "Grâu" || grain.ResourceID == nil ||
+		*grain.ResourceID != wheat || *grain.ResourceName != "Recoltă Grâu" || grain.StockQuantity != 40 || grain.AverageCost != 2100 {
 		t.Errorf("grâu: %+v", grain)
 	}
-	if resources[0].CropCode != nil {
-		t.Errorf("paie: %+v", resources[0])
+	if soy.CropName == nil || *soy.CropName != "Soia" || soy.ResourceID != nil || soy.Unit != "t" || soy.StockQuantity != 0 {
+		t.Errorf("soia: %+v", soy)
+	}
+	if strawRow.CropID != nil || strawRow.ResourceID == nil || *strawRow.ResourceID != straw || *strawRow.ResourceName != "Paie" {
+		t.Errorf("paie: %+v", strawRow)
 	}
 
 	months, err := repo.FarmSaleMonths(testDay(t, "2025-01-01"))

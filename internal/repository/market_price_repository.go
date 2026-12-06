@@ -21,8 +21,8 @@ type MarketPriceRepository interface {
 	Rates(from time.Time) ([]domain.ExchangeRate, error)
 	LatestRate() (*domain.ExchangeRate, error)
 
-	// SaleResources sunt recolta (resursele legate de o cultură sau din categoria recoltă) și
-	// orice resursă vândută deja.
+	// SaleResources sunt catalogul de culturi (cu resursa de recoltă, dacă e legată), apoi
+	// resursele de recoltă fără cultură și orice altă resursă vândută deja.
 	SaleResources() ([]domain.SaleResourceRow, error)
 	// FarmSaleMonths sunt vânzările pe luni de la `from`, fără cele anulate.
 	FarmSaleMonths(from time.Time) ([]domain.FarmSaleMonthRow, error)

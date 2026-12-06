@@ -176,8 +176,10 @@ func TestMarketPriceSyncKeepsPartialResults(t *testing.T) {
 }
 
 func TestSalePriceHistory(t *testing.T) {
-	wheat, alfalfa := "wheat", "alfalfa"
-	wheatName, alfalfaName := "Grâu", "Lucernă"
+	wheat, alfalfa, soy := "wheat", "alfalfa", "soy"
+	wheatName, alfalfaName, soyName := "Grâu", "Lucernă", "Soia"
+	id := func(value int64) *int64 { return &value }
+	text := func(value string) *string { return &value }
 	repo := &fakeMarketRepo{
 		prices: []domain.MarketPriceWeek{
 			week(domain.MarketWheat, "2026-10-26", 200), // se încheie pe 1 noiembrie
@@ -191,10 +193,12 @@ func TestSalePriceHistory(t *testing.T) {
 			{Date: day("2026-11-20"), Day: "2026-11-20", EurMdl: 21},
 		},
 		resources: []domain.SaleResourceRow{
-			{ResourceID: 1, Name: "Recoltă grâu", Unit: "t", StockQuantity: 50, AverageCost: 2500, CropName: &wheatName, CropCode: &wheat},
-			{ResourceID: 2, Name: "Grâu la kg", Unit: "kg", CropCode: &wheat},
-			{ResourceID: 3, Name: "Lucernă", Unit: "t", CropName: &alfalfaName, CropCode: &alfalfa},
-			{ResourceID: 4, Name: "Paie", Unit: "balot"},
+			{CropID: id(1), CropName: &wheatName, CropCode: &wheat, ResourceID: id(1), ResourceName: text("Recoltă grâu"),
+				Unit: "t", StockQuantity: 50, AverageCost: 2500},
+			{CropID: id(9), CropName: text("Grâu la kg"), CropCode: &wheat, ResourceID: id(2), Unit: "kg"},
+			{CropID: id(8), CropName: &alfalfaName, CropCode: &alfalfa, ResourceID: id(3), Unit: "t"},
+			{ResourceID: id(4), ResourceName: text("Paie"), Unit: "balot"},
+			{CropID: id(6), CropName: &soyName, CropCode: &soy, Unit: "t"},
 		},
 		farm: []domain.FarmSaleMonthRow{
 			{ResourceID: 1, Year: 2026, Month: 11, TotalLei: 41000, Quantity: 10, Sales: 2},
@@ -213,11 +217,14 @@ func TestSalePriceHistory(t *testing.T) {
 	if history.LatestRate == nil || history.LatestRate.EurMdl != 21 || history.MarketSource == "" {
 		t.Errorf("curs/sursă: %+v %q", history.LatestRate, history.MarketSource)
 	}
-	if len(history.Resources) != 4 {
+	if len(history.Resources) != 5 {
 		t.Fatalf("resurse: %d", len(history.Resources))
 	}
 
 	grain := history.Resources[0]
+	if grain.Key != "crop-1" || grain.Name != "Grâu" || *grain.ResourceName != "Recoltă grâu" {
+		t.Errorf("rândul: %q %q", grain.Key, grain.Name)
+	}
 	if grain.MarketProduct == nil || *grain.MarketProduct != domain.MarketWheat || *grain.MarketLabel != "grâu panificabil" {
 		t.Fatalf("produs: %+v", grain.MarketProduct)
 	}
@@ -266,8 +273,13 @@ func TestSalePriceHistory(t *testing.T) {
 	if june.FarmLei == nil || *june.FarmLei != 1500 || june.FarmEUR == nil || *june.FarmEUR != round2(1500/19.5) {
 		t.Errorf("lucernă iunie 2025: %+v", june)
 	}
-	if straw := history.Resources[3]; straw.MarketProduct != nil {
-		t.Errorf("paie: %+v", straw.MarketProduct)
+	if straw := history.Resources[3]; straw.MarketProduct != nil || straw.Key != "resource-4" || straw.Name != "Paie" {
+		t.Errorf("paie: %+v", straw)
+	}
+	// soia, fără resursă de recoltă: doar prețul pieței (aici fără săptămâni) și nicio vânzare
+	soyItem := history.Resources[4]
+	if soyItem.Key != "crop-6" || soyItem.ResourceID != nil || soyItem.MarketProduct == nil || soyItem.LastFarmLei != nil {
+		t.Errorf("soia: %+v", soyItem)
 	}
 }
 

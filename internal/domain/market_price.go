@@ -43,15 +43,17 @@ type ExchangeRate struct {
 	EurMdl float64   `json:"eur_mdl"`
 }
 
-// SaleResourceRow este o resursă care se vinde, cu cultura din care vine (dacă e recoltă).
+// SaleResourceRow este un rând din lista de vânzare: o cultură din catalog (cu resursa ei de
+// recoltă, dacă e legată) sau o resursă vândută care nu ține de o cultură (ex. paie).
 type SaleResourceRow struct {
-	ResourceID    int64
-	Name          string
+	CropID        *int64
+	CropName      *string
+	CropCode      *string
+	ResourceID    *int64
+	ResourceName  *string
 	Unit          string
 	StockQuantity float64
 	AverageCost   float64
-	CropName      *string
-	CropCode      *string
 }
 
 // FarmSaleMonthRow sunt vânzările unei resurse într-o lună: totalul în lei și cantitatea.
@@ -86,13 +88,18 @@ type SalePriceMonth struct {
 }
 
 type SalePriceResource struct {
-	ResourceID    int64   `json:"resource_id"`
-	Name          string  `json:"name"`
+	// Key identifică rândul: „crop-3” sau „resource-12”.
+	Key string `json:"key"`
+	// Name este numele culturii sau, fără cultură, al resursei.
+	Name   string `json:"name"`
+	CropID *int64 `json:"crop_id"`
+	// ResourceID lipsește când cultura nu are încă o resursă de recoltă (doar prețul pieței).
+	ResourceID    *int64  `json:"resource_id"`
+	ResourceName  *string `json:"resource_name"`
 	Unit          string  `json:"unit"`
 	StockQuantity float64 `json:"stock_quantity"`
 	// AverageCost este prețul mediu din stoc, în lei pe unitate.
 	AverageCost float64 `json:"average_cost"`
-	CropName    *string `json:"crop_name"`
 	// MarketProduct lipsește când produsul nu are un preț public de piață (ex. lucernă, paie).
 	MarketProduct *MarketProduct `json:"market_product"`
 	MarketLabel   *string        `json:"market_label"`

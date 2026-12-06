@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -159,12 +160,26 @@ func (s *SalePriceService) History() (*domain.SalePriceHistory, error) {
 	items := make([]domain.SalePriceResource, 0, len(resources))
 	for _, resource := range resources {
 		item := domain.SalePriceResource{
+			CropID:        resource.CropID,
 			ResourceID:    resource.ResourceID,
-			Name:          resource.Name,
+			ResourceName:  resource.ResourceName,
 			Unit:          resource.Unit,
 			StockQuantity: resource.StockQuantity,
 			AverageCost:   resource.AverageCost,
-			CropName:      resource.CropName,
+		}
+		var resourceID int64
+		if resource.ResourceID != nil {
+			resourceID = *resource.ResourceID
+		}
+		switch {
+		case resource.CropID != nil:
+			item.Key = fmt.Sprintf("crop-%d", *resource.CropID)
+			item.Name = *resource.CropName
+		default:
+			item.Key = fmt.Sprintf("resource-%d", resourceID)
+			if resource.ResourceName != nil {
+				item.Name = *resource.ResourceName
+			}
 		}
 
 		var productMonths map[monthKey]*marketMonth
@@ -186,7 +201,7 @@ func (s *SalePriceService) History() (*domain.SalePriceHistory, error) {
 			}
 		}
 
-		if sale, ok := lastSaleByResource[resource.ResourceID]; ok {
+		if sale, ok := lastSaleByResource[resourceID]; ok && resource.ResourceID != nil {
 			item.LastFarmLei = floatPtr(round2(sale.PriceLei))
 			if rate, ok := rates.on(sale.Date); ok {
 				item.LastFarmEUR = floatPtr(round2(sale.PriceLei / rate))
@@ -206,7 +221,7 @@ func (s *SalePriceService) History() (*domain.SalePriceHistory, error) {
 						point.MarketLei = floatPtr(round2(bucket.leiSum / float64(bucket.leiCount) * factor))
 					}
 				}
-				if row, ok := farm[resource.ResourceID][key]; ok && row.Quantity > 0 {
+				if row, ok := farm[resourceID][key]; ok && row.Quantity > 0 && resource.ResourceID != nil {
 					lei := row.TotalLei / row.Quantity
 					point.FarmLei = floatPtr(round2(lei))
 					point.FarmQuantity = roundQuantity(row.Quantity)

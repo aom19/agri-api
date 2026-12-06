@@ -150,14 +150,21 @@ const farmSalesCTE = `
 
 func (repo *MarketPriceRepo) SaleResources() ([]domain.SaleResourceRow, error) {
 	rows, err := repo.db.Query(farmSalesCTE + `
-		SELECT r.id, r.name, r.unit, r.quantity, r.price_per_unit, c.name, c.code
-		FROM resources r
-		LEFT JOIN LATERAL (
-			SELECT name, code FROM crops WHERE harvest_resource_id = r.id ORDER BY id LIMIT 1
-		) c ON TRUE
-		WHERE r.category = 'harvest' OR c.name IS NOT NULL
-		   OR EXISTS (SELECT 1 FROM sales s WHERE s.resource_id = r.id)
-		ORDER BY LOWER(r.name), r.id`)
+		SELECT crop_id, crop_name, crop_code, resource_id, resource_name, unit, quantity, price
+		FROM (
+			SELECT 0 AS part, c.id AS crop_id, c.name AS crop_name, c.code AS crop_code,
+			       r.id AS resource_id, r.name AS resource_name, COALESCE(r.unit, c.yield_unit) AS unit,
+			       COALESCE(r.quantity, 0) AS quantity, COALESCE(r.price_per_unit, 0) AS price,
+			       c.id AS sort_id, '' AS sort_name
+			FROM crops c
+			LEFT JOIN resources r ON r.id = c.harvest_resource_id
+			UNION ALL
+			SELECT 1, NULL, NULL, NULL, r.id, r.name, r.unit, r.quantity, r.price_per_unit, 0, LOWER(r.name)
+			FROM resources r
+			WHERE NOT EXISTS (SELECT 1 FROM crops c WHERE c.harvest_resource_id = r.id)
+			  AND (r.category = 'harvest' OR EXISTS (SELECT 1 FROM sales s WHERE s.resource_id = r.id))
+		) items
+		ORDER BY part, sort_id, sort_name, resource_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -165,8 +172,8 @@ func (repo *MarketPriceRepo) SaleResources() ([]domain.SaleResourceRow, error) {
 	items := []domain.SaleResourceRow{}
 	for rows.Next() {
 		var item domain.SaleResourceRow
-		if err := rows.Scan(&item.ResourceID, &item.Name, &item.Unit, &item.StockQuantity, &item.AverageCost,
-			&item.CropName, &item.CropCode); err != nil {
+		if err := rows.Scan(&item.CropID, &item.CropName, &item.CropCode, &item.ResourceID, &item.ResourceName,
+			&item.Unit, &item.StockQuantity, &item.AverageCost); err != nil {
 			return nil, err
 		}
 		item.StockQuantity = roundQuantity(item.StockQuantity)

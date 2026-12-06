@@ -9538,7 +9538,11 @@ const docTemplate = `{
                     "description": "AverageCost este prețul mediu din stoc, în lei pe unitate.",
                     "type": "number"
                 },
-                "crop_name": {
+                "crop_id": {
+                    "type": "integer"
+                },
+                "key": {
+                    "description": "Key identifică rândul: „crop-3” sau „resource-12”.",
                     "type": "string"
                 },
                 "last_farm_eur": {
@@ -9578,10 +9582,15 @@ const docTemplate = `{
                     }
                 },
                 "name": {
+                    "description": "Name este numele culturii sau, fără cultură, al resursei.",
                     "type": "string"
                 },
                 "resource_id": {
+                    "description": "ResourceID lipsește când cultura nu are încă o resursă de recoltă (doar prețul pieței).",
                     "type": "integer"
+                },
+                "resource_name": {
+                    "type": "string"
                 },
                 "stock_quantity": {
                     "type": "number"
