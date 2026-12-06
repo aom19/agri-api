@@ -7,6 +7,19 @@ Doar pentru dezvoltare, pe baza locală.
 | `make seed` | Golește și repune datele fermei (`seed.sql`), apoi creează conturile de test. |
 | `make seed-accounts` | Doar conturile de test (`test_accounts.sql`). Nu golește nimic, se poate rula oricând. |
 | `make seed-seasons` | Trei sezoane complete pentru rapoarte (`seasons/`). |
+| `make seed-farm` | Ferma simulată (T66) într-o bază separată, `agri_farm`: o recreează, aplică migrațiile, încarcă conturile de test și `farm/ferma.sql`. Pornește API-ul pe ea cu `make run DB_NAME=agri_farm`. |
+
+## Ferma simulată (T66)
+
+`farm/ferma.sql` e generat de `python3 seeds/farm/generate.py` (determinist; nu edita fișierul SQL). Ferma: 36 de
+parcele (~447 ha) lângă Cantemir, 5 culturi în asolament, 8 utilaje, 13 echipamente, 6 operatori (Ion, Vasile și
+Elena sunt conturile de test; Gheorghe Lungu, Nicolae Cebotari și Andrei Bivol n-au cont utilizabil). Sezonul
+2025/2026 e complet; sezonul 2026/2027 are lucrările de toamnă, o arătură în lucru și două planificate.
+„Azi” pentru fermă e 6.12.2026 (`TODAY` în generator).
+
+Comanda lucrează direct pe `DB_HOST:DB_PORT` din `.env` (localhost:5432), nu prin `docker exec`. Baza principală
+nu e atinsă; ca s-o înlocuiești cu ferma: `make seed-farm FARM_DB=agri_db FORCE=1`. Regenerează fișierul după
+fiecare migrare care schimbă tabelele fermei (testul `TestFarmSeed_FullSeasonWithPlausibleNumbers` îl încarcă).
 
 ## Conturi de test (T67)
 
