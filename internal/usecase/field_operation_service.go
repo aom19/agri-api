@@ -33,6 +33,8 @@ var (
 	ErrFieldOperationCrewDuplicate = repository.ErrCrewDuplicate
 	// ErrFieldOperationNotMainCrew: operatorul e doar în echipajele de sprijin, deci vede lucrarea,
 	// dar n-o poate porni sau finaliza.
+	// ErrFieldOperationNotPlanned: în calendar se mută doar lucrările încă nepornite (T78).
+	ErrFieldOperationNotPlanned  = errors.New("doar o lucrare planificată, încă nepornită, se poate muta pe altă zi")
 	ErrFieldOperationNotMainCrew = errors.New("doar operatorul echipajului principal poate porni sau finaliza lucrarea")
 )
 
@@ -570,4 +572,26 @@ func isValidFieldOperationStatus(status domain.FieldOperationStatus) bool {
 	default:
 		return false
 	}
+}
+
+// Reschedule mută o lucrare planificată pe alt interval (calendarul, T78). Suprapunerile rămân
+// doar avertisment, ca la planificarea din formular; pornirea le verifică oricum.
+func (s *FieldOperationService) Reschedule(id int64, start time.Time, end *time.Time) (*dto.FieldOperationResponse, error) {
+	existing, err := s.repo.GetByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, ErrFieldOperationNotFound
+	}
+	if existing.Status != string(domain.FieldOperationStatusPlanned) {
+		return nil, ErrFieldOperationNotPlanned
+	}
+	if end != nil && end.Before(start) {
+		return nil, ErrFieldOperationBadDates
+	}
+	if err := s.repo.UpdateSchedule(id, start, end); err != nil {
+		return nil, err
+	}
+	return s.repo.GetByID(id)
 }

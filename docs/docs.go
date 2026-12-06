@@ -1625,6 +1625,18 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Interval planificat care se termină cel mai devreme la (RFC3339, inclusiv); calendarul",
+                        "name": "active_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Interval planificat care începe înainte de (RFC3339, exclusiv); calendarul",
+                        "name": "active_to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "recent (implicit), planned_asc, planned_desc, area_asc, area_desc, field_asc, field_desc",
                         "name": "sort",
                         "in": "query"
@@ -1972,6 +1984,84 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/field-operations/{id}/schedule": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Mută o lucrare planificată pe alt interval (calendarul de planificare)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID operațiune",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Intervalul nou",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.rescheduleFieldOperationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.FieldOperationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Lucrarea nu mai e planificată",
                         "schema": {
                             "type": "object",
                             "properties": {
@@ -10235,6 +10325,20 @@ const docTemplate = `{
                 },
                 "movement": {
                     "$ref": "#/definitions/domain.StockMovement"
+                }
+            }
+        },
+        "handlers.rescheduleFieldOperationRequest": {
+            "type": "object",
+            "required": [
+                "planned_start_at"
+            ],
+            "properties": {
+                "planned_end_at": {
+                    "type": "string"
+                },
+                "planned_start_at": {
+                    "type": "string"
                 }
             }
         },

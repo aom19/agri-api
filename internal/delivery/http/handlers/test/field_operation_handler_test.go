@@ -126,6 +126,13 @@ func (r *fieldOpRepoFake) InProgressConflicts(repository.FieldOperationConflictQ
 	return nil, nil
 }
 
+func (r *fieldOpRepoFake) UpdateSchedule(id int64, start time.Time, end *time.Time) error {
+	item := *r.items[id]
+	item.PlannedStartAt, item.PlannedEndAt = &start, end
+	r.items[id] = &item
+	return nil
+}
+
 // asUser pune în context contul și rolul, ca AuthMiddleware.
 func asUser(userID, role string) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -152,6 +159,7 @@ func fieldOpRouter(repo *fieldOpRepoFake, mw gin.HandlerFunc) (*gin.Engine, *not
 	r.POST("/ops", h.Create)
 	r.PATCH("/ops/:id", h.Update)
 	r.PATCH("/ops/:id/start", h.Start)
+	r.PATCH("/ops/:id/schedule", h.Reschedule)
 	r.PATCH("/ops/:id/complete", h.Complete)
 	r.DELETE("/ops/:id", h.Delete)
 	return r, notifs
@@ -523,5 +531,32 @@ func TestFieldOperationHandler_CompletionAdjustmentsNeedRights(t *testing.T) {
 		if rec := do(t, tc.r, http.MethodPatch, "/ops/2/complete", tc.body); rec.Code != http.StatusInternalServerError {
 			t.Errorf("%s: vreau să treacă de drepturi, am %d %s", tc.body, rec.Code, rec.Body)
 		}
+	}
+}
+
+// T78: mutarea din calendar schimbă doar intervalul; operatorul află doar când se schimbă ziua.
+func TestFieldOperationHandler_Reschedule(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	monday := time.Date(2026, 12, 7, 5, 0, 0, 0, time.UTC) // 07:00 la Chișinău
+	repo.items[1].PlannedStartAt = &monday
+	r, notifs := fieldOpRouter(repo, asUser("1", "manager"))
+
+	// aceleași zi, alte ore: fără notificare
+	if rec := do(t, r, http.MethodPatch, "/ops/1/schedule", `{"planned_start_at":"2026-12-07T06:00:00Z","planned_end_at":"2026-12-07T14:00:00Z"}`); rec.Code != http.StatusOK {
+		t.Fatalf("mutare în aceeași zi: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(do(t, r, http.MethodPatch, "/ops/1/schedule", `{"planned_start_at":"2026-12-09T06:00:00Z"}`).Body.String(), `"planned_start_at":"2026-12-09T06:00:00Z"`) {
+		t.Error("răspunsul are intervalul nou")
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) == 1 })
+	if got := notifs.deliveries()[0]; got != (notificationDelivery{UserID: 7, Type: domain.NotifOperationRescheduled}) {
+		t.Errorf("operatorul află că lucrarea s-a mutat pe miercuri: %+v", got)
+	}
+
+	if rec := do(t, r, http.MethodPatch, "/ops/2/schedule", `{"planned_start_at":"2026-12-09T06:00:00Z"}`); rec.Code != http.StatusConflict {
+		t.Errorf("lucrarea în lucru nu se mută: %d", rec.Code)
+	}
+	if rec := do(t, r, http.MethodPatch, "/ops/1/schedule", `{}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("fără interval: %d", rec.Code)
 	}
 }
