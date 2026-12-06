@@ -192,6 +192,8 @@ type OperationTemplate struct {
 	// SupportCrews sunt echipajele de sprijin propuse la crearea lucrării (T56); echipajul
 	// principal e dat de MachineTypes și ImplementTypes.
 	SupportCrews []TemplateCrew `json:"support_crews"`
+	// WeatherLimits sunt pragurile de vreme pentru lucrare (T80).
+	WeatherLimits WeatherLimits `json:"weather_limits"`
 }
 
 // MaxTemplateCrewCount limitează câte echipaje de același fel propune un template.

@@ -434,6 +434,37 @@ definitions:
     - FieldOperationStatusInProgress
     - FieldOperationStatusCompleted
     - FieldOperationStatusCanceled
+  domain.FieldOperationWeatherWarning:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/domain.WeatherWarningDay'
+        type: array
+      field_operation_id:
+        type: integer
+    type: object
+  domain.ForecastDay:
+    properties:
+      condition:
+        type: string
+      date:
+        description: YYYY-MM-DD
+        type: string
+      icon:
+        type: string
+      precipitation_mm:
+        type: number
+      precipitation_probability:
+        type: integer
+      temperature_max_c:
+        type: number
+      temperature_min_c:
+        type: number
+      weather_code:
+        type: integer
+      wind_max_kmh:
+        type: number
+    type: object
   domain.FuelType:
     enum:
     - diesel
@@ -848,6 +879,10 @@ definitions:
         type: string
       updated_at:
         type: string
+      weather_limits:
+        allOf:
+        - $ref: '#/definitions/domain.WeatherLimits'
+        description: WeatherLimits sunt pragurile de vreme pentru lucrare (T80).
     type: object
   domain.OperationType:
     enum:
@@ -2086,6 +2121,35 @@ definitions:
       samples:
         type: integer
     type: object
+  domain.WeatherForecast:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/domain.ForecastDay'
+        type: array
+      fetched_at:
+        type: string
+      location:
+        type: string
+      source:
+        type: string
+    type: object
+  domain.WeatherLimits:
+    properties:
+      max_precipitation_mm:
+        type: number
+      max_temperature_c:
+        description: 'MaxTemperatureC: ziua e prea caldă dacă maxima trece de prag
+          (ex. stropit peste 25 °C).'
+        type: number
+      max_wind_kmh:
+        type: number
+      min_temperature_c:
+        description: |-
+          MinTemperatureC este temperatura minimă de lucru: ziua e prea rece dacă nici maxima ei nu
+          ajunge la prag (ex. stropit sub 10 °C, arat pe sol înghețat toată ziua).
+        type: number
+    type: object
   domain.WeatherSnapshot:
     properties:
       cloud_cover_percent:
@@ -2118,6 +2182,19 @@ definitions:
         type: integer
       wind_speed_kmh:
         type: number
+    type: object
+  domain.WeatherWarningDay:
+    properties:
+      condition:
+        type: string
+      date:
+        type: string
+      icon:
+        type: string
+      reasons:
+        items:
+          type: string
+        type: array
     type: object
   domain.WorkSession:
     properties:
@@ -6606,6 +6683,50 @@ paths:
       security:
       - BearerAuth: []
       summary: Vreme curenta
+      tags:
+      - weather
+  /weather/forecast:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.WeatherForecast'
+        "502":
+          description: Bad Gateway
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Prognoza meteo pe zile
+      tags:
+      - weather
+  /weather/warnings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.FieldOperationWeatherWarning'
+            type: array
+        "502":
+          description: Bad Gateway
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Avertismente de vreme pe lucrari
       tags:
       - weather
 securityDefinitions:

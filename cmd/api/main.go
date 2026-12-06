@@ -243,6 +243,7 @@ func main() {
 		ReportEmailService:              reportEmailService,
 		FieldOperationCompletionService: fieldOperationCompletionService,
 		WeatherService:                  weatherService,
+		WeatherWarningService:           usecase.NewWeatherWarningService(weatherService, fieldOperationRepo, settingsService.WeatherLocation),
 		AuditService:                    auditService,
 		MapService:                      mapService,
 		AiAnalysisService:               aiAnalysisService,

@@ -120,6 +120,14 @@ INSERT INTO operation_templates (id, operation_type, name, unit, crop_id) VALUES
     (18, 'mowing', 'Cosit lucernă', 'ha', (SELECT id FROM crops WHERE name = 'Lucernă')),
     (19, 'baling', 'Balotat lucernă', 'ha', (SELECT id FROM crops WHERE name = 'Lucernă')),
     (20, 'baling', 'Balotat paie', 'ha', NULL);
+UPDATE operation_templates SET weather_max_precipitation_mm = 2, weather_max_wind_kmh = 15,
+       weather_min_temperature_c = 10, weather_max_temperature_c = 25
+ WHERE operation_type IN ('spraying', 'herbicide_application', 'crop_treatment');
+UPDATE operation_templates SET weather_max_precipitation_mm = 5, weather_min_temperature_c = 5 WHERE operation_type = 'seeding';
+UPDATE operation_templates SET weather_max_precipitation_mm = 5, weather_max_wind_kmh = 30 WHERE operation_type = 'fertilization';
+UPDATE operation_templates SET weather_max_precipitation_mm = 1 WHERE operation_type IN ('harvesting', 'mowing', 'raking', 'baling');
+UPDATE operation_templates SET weather_max_precipitation_mm = 10, weather_min_temperature_c = 0
+ WHERE operation_type IN ('plowing', 'disking', 'subsoiling', 'seedbed_preparation', 'soil_preparation', 'hoeing');
 INSERT INTO template_resources (template_id, resource_id, quantity_per_unit, notes) VALUES
     (1, 1, 24, 'Normă de motorină'),
     (2, 1, 9, 'Normă de motorină'),

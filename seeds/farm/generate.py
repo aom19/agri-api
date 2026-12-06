@@ -1026,6 +1026,15 @@ ON CONFLICT (name) DO NOTHING;""")
             its = "{" + ",".join(sorted({impl_type[i] for _, i in sup if i})) + "}"
             crew_rows.append(f"({tid}, {q(role)}, {q(mts)}, {q(its)}, 1, {2 if role == 'transport' else 1}, 0)")
     w("INSERT INTO operation_templates (id, operation_type, name, unit, crop_id) VALUES\n    " + ",\n    ".join(rows) + ";")
+    # T80: aceleași praguri de vreme ca în migrația 077, după tipul lucrării
+    w("""UPDATE operation_templates SET weather_max_precipitation_mm = 2, weather_max_wind_kmh = 15,
+       weather_min_temperature_c = 10, weather_max_temperature_c = 25
+ WHERE operation_type IN ('spraying', 'herbicide_application', 'crop_treatment');
+UPDATE operation_templates SET weather_max_precipitation_mm = 5, weather_min_temperature_c = 5 WHERE operation_type = 'seeding';
+UPDATE operation_templates SET weather_max_precipitation_mm = 5, weather_max_wind_kmh = 30 WHERE operation_type = 'fertilization';
+UPDATE operation_templates SET weather_max_precipitation_mm = 1 WHERE operation_type IN ('harvesting', 'mowing', 'raking', 'baling');
+UPDATE operation_templates SET weather_max_precipitation_mm = 10, weather_min_temperature_c = 0
+ WHERE operation_type IN ('plowing', 'disking', 'subsoiling', 'seedbed_preparation', 'soil_preparation', 'hoeing');""")
     w("INSERT INTO template_resources (template_id, resource_id, quantity_per_unit, notes) VALUES\n    " + ",\n    ".join(res_rows) + ";")
     w("INSERT INTO template_machine_types (template_id, machine_type) VALUES\n    " + ",\n    ".join(mt_rows) + ";")
     w("INSERT INTO template_implement_types (template_id, implement_type) VALUES\n    " + ",\n    ".join(it_rows) + ";")

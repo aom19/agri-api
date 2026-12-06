@@ -74,6 +74,7 @@ type createTemplateRequest struct {
 	MachineTypes   []string                  `json:"machine_types"`
 	ImplementTypes []string                  `json:"implement_types"`
 	SupportCrews   []templateCrewRequest     `json:"support_crews"`
+	WeatherLimits  domain.WeatherLimits      `json:"weather_limits"`
 }
 
 type updateTemplateRequest struct {
@@ -86,6 +87,7 @@ type updateTemplateRequest struct {
 	MachineTypes   []string                  `json:"machine_types"`
 	ImplementTypes []string                  `json:"implement_types"`
 	SupportCrews   []templateCrewRequest     `json:"support_crews"`
+	WeatherLimits  domain.WeatherLimits      `json:"weather_limits"`
 }
 
 // ─── OperationTemplate Handlers ──────────────────────────────────────────────
@@ -159,6 +161,7 @@ func (h *OperationHandler) CreateTemplate(c *gin.Context) {
 		MachineTypes:   req.MachineTypes,
 		ImplementTypes: req.ImplementTypes,
 		SupportCrews:   supportCrews(req.SupportCrews),
+		WeatherLimits:  req.WeatherLimits,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -204,6 +207,7 @@ func (h *OperationHandler) UpdateTemplate(c *gin.Context) {
 		MachineTypes:   req.MachineTypes,
 		ImplementTypes: req.ImplementTypes,
 		SupportCrews:   supportCrews(req.SupportCrews),
+		WeatherLimits:  req.WeatherLimits,
 	})
 	if err != nil {
 		if errors.Is(err, usecase.ErrOperationTemplateNotFound) {
