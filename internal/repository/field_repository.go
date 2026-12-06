@@ -10,4 +10,8 @@ type FieldRepository interface {
 	GetByID(id string) (*domain.Field, error)
 	Update(id string, field *domain.Field) error
 	Delete(id string) error
+	// CreateMany creează terenurile într-o singură tranzacție (importul, T75).
+	CreateMany(fields []domain.Field) error
+	// ExistingCadastralNumbers întoarce numerele cadastrale din listă folosite de terenuri existente.
+	ExistingCadastralNumbers(numbers []string) ([]string, error)
 }

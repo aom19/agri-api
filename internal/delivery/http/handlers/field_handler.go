@@ -4,6 +4,8 @@ import (
 	"agri-api/internal/domain"
 	"agri-api/internal/usecase"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,17 +37,68 @@ func WithFieldNotif(n *usecase.NotificationService) func(*FieldHandler) {
 }
 
 type createFieldRequest struct {
-	Name            string          `json:"name" binding:"required"`
-	CadastralNumber *string         `json:"cadastral_number"`
-	AreaHa          *float64        `json:"area_ha"`
-	Geometry        json.RawMessage `json:"geometry" binding:"required"`
+	Name            string   `json:"name" binding:"required"`
+	CadastralNumber *string  `json:"cadastral_number"`
+	AreaHa          *float64 `json:"area_ha"`
+	// Geometry: poligonul GeoJSON; lipsă sau null = teren fără contur, cu suprafața dată (T75).
+	Geometry json.RawMessage `json:"geometry" swaggertype:"object"`
 }
 
 type updateFieldRequest struct {
 	Name            string          `json:"name" binding:"required"`
 	CadastralNumber *string         `json:"cadastral_number"`
 	AreaHa          *float64        `json:"area_ha"`
-	Geometry        json.RawMessage `json:"geometry" binding:"required"`
+	Geometry        json.RawMessage `json:"geometry" swaggertype:"object"`
+}
+
+// importFieldsRequest: terenurile citite din fișierul GeoJSON/KML în interfață (T75).
+type importFieldsRequest struct {
+	Fields []createFieldRequest `json:"fields" binding:"required"`
+}
+
+// Import creează deodată terenurile dintr-un fișier (T75)
+// @Summary      Import terenuri
+// @Description  Toate sau niciunul: cu o problemă la vreun teren (contur, suprafață, număr cadastral dublat sau folosit) nu se salvează nimic și răspunsul listează problemele, după poziția în listă.
+// @Tags         fields
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        body body importFieldsRequest true "Terenurile de importat"
+// @Success      201 {object} object{created=int,fields=[]domain.Field}
+// @Failure      400 {object} object{error=string,problems=[]usecase.FieldImportError}
+// @Router       /fields/import [post]
+func (h *FieldHandler) Import(c *gin.Context) {
+	var req importFieldsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "lista de terenuri lipsește sau nu e validă"})
+		return
+	}
+	fields := make([]domain.Field, len(req.Fields))
+	for i, item := range req.Fields {
+		fields[i] = domain.Field{Name: item.Name, CadastralNumber: item.CadastralNumber, AreaHa: item.AreaHa, Geometry: item.Geometry}
+	}
+	created, problems, err := h.service.ImportFields(fields)
+	if err != nil {
+		if errors.Is(err, usecase.ErrFieldImportInvalid) {
+			message := "unele terenuri au probleme; nu s-a salvat nimic"
+			if len(problems) == 0 {
+				message = strings.TrimPrefix(err.Error(), usecase.ErrFieldImportInvalid.Error()+"\n")
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": message, "problems": problems})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "nu am putut importa terenurile"})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"created": len(created), "fields": created})
+	var total float64
+	for _, field := range created {
+		if field.AreaHa != nil {
+			total += *field.AreaHa
+		}
+	}
+	auditAndNotify(c, h.audit, h.notif, "field", "import", "import", "Terenuri importate",
+		fmt.Sprintf("%d terenuri", len(created)), map[string]interface{}{"count": len(created), "area_ha": total})
 }
 
 func (h *FieldHandler) Create(c *gin.Context) {

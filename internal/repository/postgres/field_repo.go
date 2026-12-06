@@ -3,7 +3,10 @@ package postgres
 import (
 	"agri-api/internal/domain"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+
+	"github.com/lib/pq"
 )
 
 // FieldRepo implementeaza repository.FieldRepository folosind PostgreSQL.
@@ -21,7 +24,7 @@ func (repo *FieldRepo) Create(field *domain.Field) error {
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at, updated_at`
 
-	return repo.db.QueryRow(query, field.Name, field.CadastralNumber, field.AreaHa, field.Geometry).Scan(
+	return repo.db.QueryRow(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
 		&field.ID,
 		&field.CreatedAt,
 		&field.UpdatedAt,
@@ -114,8 +117,63 @@ func (repo *FieldRepo) Update(id string, field *domain.Field) error {
 		    updated_at = NOW()
 		WHERE id = $5 AND deleted_at IS NULL`
 
-	_, err := repo.db.Exec(query, field.Name, field.CadastralNumber, field.AreaHa, field.Geometry, id)
+	_, err := repo.db.Exec(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry), id)
 	return err
+}
+
+func (repo *FieldRepo) CreateMany(fields []domain.Field) error {
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.Prepare(`
+		INSERT INTO fields (name, cadastral_number, area_ha, geometry)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, created_at, updated_at`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	for i := range fields {
+		field := &fields[i]
+		if err := stmt.QueryRow(field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
+			&field.ID, &field.CreatedAt, &field.UpdatedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (repo *FieldRepo) ExistingCadastralNumbers(numbers []string) ([]string, error) {
+	if len(numbers) == 0 {
+		return nil, nil
+	}
+	rows, err := repo.db.Query(`
+		SELECT cadastral_number FROM fields
+		WHERE deleted_at IS NULL AND cadastral_number = ANY($1)
+		ORDER BY cadastral_number`, pq.Array(numbers))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var existing []string
+	for rows.Next() {
+		var number string
+		if err := rows.Scan(&number); err != nil {
+			return nil, err
+		}
+		existing = append(existing, number)
+	}
+	return existing, rows.Err()
+}
+
+// nullableJSON: un JSON lipsă se salvează NULL (terenul fără contur, T75).
+func nullableJSON(raw json.RawMessage) interface{} {
+	if len(raw) == 0 {
+		return nil
+	}
+	return []byte(raw)
 }
 
 func (repo *FieldRepo) Delete(id string) error {

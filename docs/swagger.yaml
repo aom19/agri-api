@@ -2698,6 +2698,21 @@ definitions:
     required:
     - refueled_at
     type: object
+  handlers.createFieldRequest:
+    properties:
+      area_ha:
+        type: number
+      cadastral_number:
+        type: string
+      geometry:
+        description: 'Geometry: poligonul GeoJSON; lipsă sau null = teren fără contur,
+          cu suprafața dată (T75).'
+        type: object
+      name:
+        type: string
+    required:
+    - name
+    type: object
   handlers.createRefuelRequest:
     properties:
       hour_meter:
@@ -2844,6 +2859,15 @@ definitions:
       movement:
         $ref: '#/definitions/domain.StockMovement'
     type: object
+  handlers.importFieldsRequest:
+    properties:
+      fields:
+        items:
+          $ref: '#/definitions/handlers.createFieldRequest'
+        type: array
+    required:
+    - fields
+    type: object
   handlers.rescheduleFieldOperationRequest:
     properties:
       planned_end_at:
@@ -2890,6 +2914,13 @@ definitions:
         type: string
       progress_percent:
         type: integer
+    type: object
+  usecase.FieldImportError:
+    properties:
+      index:
+        type: integer
+      message:
+        type: string
     type: object
 host: localhost:8090
 info:
@@ -4422,6 +4453,50 @@ paths:
       security:
       - BearerAuth: []
       summary: Listare terenuri
+      tags:
+      - fields
+  /fields/import:
+    post:
+      consumes:
+      - application/json
+      description: 'Toate sau niciunul: cu o problemă la vreun teren (contur, suprafață,
+        număr cadastral dublat sau folosit) nu se salvează nimic și răspunsul listează
+        problemele, după poziția în listă.'
+      parameters:
+      - description: Terenurile de importat
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.importFieldsRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            properties:
+              created:
+                type: integer
+              fields:
+                items:
+                  $ref: '#/definitions/domain.Field'
+                type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+              problems:
+                items:
+                  $ref: '#/definitions/usecase.FieldImportError'
+                type: array
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Import terenuri
       tags:
       - fields
   /health:

@@ -2429,6 +2429,73 @@ const docTemplate = `{
                 }
             }
         },
+        "/fields/import": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Toate sau niciunul: cu o problemă la vreun teren (contur, suprafață, număr cadastral dublat sau folosit) nu se salvează nimic și răspunsul listează problemele, după poziția în listă.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "fields"
+                ],
+                "summary": "Import terenuri",
+                "parameters": [
+                    {
+                        "description": "Terenurile de importat",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.importFieldsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "created": {
+                                    "type": "integer"
+                                },
+                                "fields": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/domain.Field"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                },
+                                "problems": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/usecase.FieldImportError"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "produces": [
@@ -10219,6 +10286,27 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.createFieldRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "area_ha": {
+                    "type": "number"
+                },
+                "cadastral_number": {
+                    "type": "string"
+                },
+                "geometry": {
+                    "description": "Geometry: poligonul GeoJSON; lipsă sau null = teren fără contur, cu suprafața dată (T75).",
+                    "type": "object"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.createRefuelRequest": {
             "type": "object",
             "properties": {
@@ -10426,6 +10514,20 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.importFieldsRequest": {
+            "type": "object",
+            "required": [
+                "fields"
+            ],
+            "properties": {
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.createFieldRequest"
+                    }
+                }
+            }
+        },
         "handlers.rescheduleFieldOperationRequest": {
             "type": "object",
             "required": [
@@ -10493,6 +10595,17 @@ const docTemplate = `{
                 },
                 "progress_percent": {
                     "type": "integer"
+                }
+            }
+        },
+        "usecase.FieldImportError": {
+            "type": "object",
+            "properties": {
+                "index": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string"
                 }
             }
         }
