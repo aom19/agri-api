@@ -69,6 +69,7 @@ type AppDeps struct {
 	AiAnalysisService               *usecase.AiAnalysisService
 	SettingsService                 *usecase.SettingsService
 	RefuelService                   *usecase.RefuelService
+	OperationPackageService         *usecase.OperationPackageService
 	WorkSessionService              *usecase.WorkSessionService
 	NotificationService             *usecase.NotificationService
 	AuditRepo                       repository.AuditRepository
@@ -294,6 +295,14 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.PATCH("/operation-templates/:id", perm(permOperationsWrite), operationHandler.UpdateTemplate)
 	api.DELETE("/operation-templates/:id", perm(permOperationsWrite), operationHandler.DeleteTemplate)
 
+	// ─── Pachete de lucrări (T58) ────────────────────────────────────────────
+	packageHandler := handlers.NewOperationPackageHandler(deps.OperationPackageService, deps.AuditService)
+	api.GET("/operation-packages", perm(permOperationsRead), packageHandler.List)
+	api.GET("/operation-packages/:id", perm(permOperationsRead), packageHandler.Get)
+	api.POST("/operation-packages", perm(permOperationsWrite), packageHandler.Create)
+	api.PATCH("/operation-packages/:id", perm(permOperationsWrite), packageHandler.Update)
+	api.DELETE("/operation-packages/:id", perm(permOperationsWrite), packageHandler.Delete)
+
 	// ─── Field Operations ────────────────────────────────────────────────────
 	fieldOperationHandler := handlers.NewFieldOperationHandler(
 		deps.FieldOperationService,
@@ -309,6 +318,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/field-operations/status-counts", perm(permFieldOperationsRead), fieldOperationHandler.StatusCounts)
 	api.GET("/field-operations/:id", perm(permFieldOperationsRead), fieldOperationHandler.GetByID)
 	api.POST("/field-operations", perm(permFieldOperationsWrite), fieldOperationHandler.Create)
+	api.POST("/field-operations/batch", perm(permFieldOperationsWrite), fieldOperationHandler.CreateBatch)
 	api.PATCH("/field-operations/:id", perm(permFieldOperationsWrite), fieldOperationHandler.Update)
 	api.PATCH("/field-operations/:id/schedule", perm(permFieldOperationsWrite), fieldOperationHandler.Reschedule)
 	api.PATCH("/field-operations/:id/start", perm(permFieldOperationsExecute), fieldOperationHandler.Start)

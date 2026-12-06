@@ -467,6 +467,58 @@ func (h *FieldOperationHandler) Create(c *gin.Context) {
 	h.notifyAssignment(nil, item)
 }
 
+// createFieldOperationBatchRequest: lucrările de creat deodată, de ex. dintr-un pachet (T58).
+type createFieldOperationBatchRequest struct {
+	Operations []createFieldOperationRequest `json:"operations" binding:"required"`
+	// Pachetul din care vin lucrările; doar pentru jurnalul de audit.
+	PackageID *int64 `json:"package_id"`
+}
+
+// CreateBatch creează mai multe lucrări planificate deodată: toate sau niciuna (T58).
+// @Summary      Lucrări noi, deodată
+// @Description  Creează toate lucrările din listă (planificate) sau niciuna; cu o lucrare greșită, răspunsul spune care („lucrarea 2: …”).
+// @Tags         field-operations
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        payload body createFieldOperationBatchRequest true "Lucrările"
+// @Success      201 {object} object{created=int,operations=[]dto.FieldOperationResponse}
+// @Failure      400 {object} object{error=string,index=int}
+// @Router       /field-operations/batch [post]
+func (h *FieldOperationHandler) CreateBatch(c *gin.Context) {
+	var req createFieldOperationBatchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	inputs := make([]*domain.FieldOperation, 0, len(req.Operations))
+	for _, op := range req.Operations {
+		inputs = append(inputs, toDomainFieldOperation(op))
+	}
+	items, err := h.service.CreateMany(inputs)
+	if err != nil {
+		body := gin.H{"error": err.Error()}
+		var batchErr *usecase.FieldOperationBatchError
+		if errors.As(err, &batchErr) {
+			body["index"] = batchErr.Index
+		}
+		c.JSON(fieldOperationErrorStatus(err), body)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"created": len(items), "operations": items})
+
+	for _, item := range items {
+		if h.audit != nil {
+			details := map[string]interface{}{"status": string(item.Status)}
+			if req.PackageID != nil {
+				details["package_id"] = *req.PackageID
+			}
+			h.audit.Log("field_operation", strconv.FormatInt(item.ID, 10), "create", currentActorID(c), details)
+		}
+		h.notifyAssignment(nil, item)
+	}
+}
+
 func (h *FieldOperationHandler) Update(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {

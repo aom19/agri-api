@@ -249,6 +249,7 @@ func main() {
 		AiAnalysisService:               aiAnalysisService,
 		SettingsService:                 settingsService,
 		RefuelService:                   refuelService,
+		OperationPackageService:         usecase.NewOperationPackageService(postgres.NewOperationPackageRepo(sqlDB)),
 		WorkSessionService:              workSessionService,
 		NotificationService:             notificationService,
 		AuditRepo:                       auditRepo,

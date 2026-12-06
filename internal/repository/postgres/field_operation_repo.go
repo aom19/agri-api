@@ -328,7 +328,35 @@ func (repo *FieldOperationRepo) GetByIDForAssignedUser(id int64, userID int64) (
 }
 
 // Create salvează lucrarea și echipajele ei într-o singură tranzacție.
+// Create salvează lucrarea și echipajele ei într-o singură tranzacție.
 func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := insertFieldOperation(tx, op); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CreateMany salvează lucrările și echipajele lor într-o singură tranzacție: toate sau niciuna (T58).
+func (repo *FieldOperationRepo) CreateMany(ops []*domain.FieldOperation) error {
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for i, op := range ops {
+		if err := insertFieldOperation(tx, op); err != nil {
+			return &repository.BatchItemError{Index: i, Err: err}
+		}
+	}
+	return tx.Commit()
+}
+
+func insertFieldOperation(tx *sql.Tx, op *domain.FieldOperation) error {
 	query := `
 		INSERT INTO field_operations (
 			field_id, operation_type, operation_template_id,
@@ -338,11 +366,6 @@ func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
 			CASE WHEN $10 THEN NULL ELSE COALESCE($9, (` + openFieldCropExpr + `)) END)
 		RETURNING id, created_at, updated_at
 	`
-	tx, err := repo.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	if err := tx.QueryRow(query,
 		op.FieldID,
 		op.OperationType,
@@ -357,10 +380,7 @@ func (repo *FieldOperationRepo) Create(op *domain.FieldOperation) error {
 	).Scan(&op.ID, &op.CreatedAt, &op.UpdatedAt); err != nil {
 		return err
 	}
-	if err := writeCrews(tx, op.ID, op); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return writeCrews(tx, op.ID, op)
 }
 
 // openFieldCropExpr este cultura deschisă a terenului ($1): cel mult una, prin indexul unic

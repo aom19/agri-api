@@ -24,7 +24,7 @@ const migrationsDir = "../../../../migrations"
 var dataTables = []string{
 	"stock_movements", "resources",
 	"field_operations", "field_crops", "seasons", "crops",
-	"machines", "implements", "users", "fields", "operation_templates",
+	"machines", "implements", "users", "fields", "operation_templates", "operation_packages",
 }
 
 var testDB *sql.DB
