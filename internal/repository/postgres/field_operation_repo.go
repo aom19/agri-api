@@ -534,7 +534,9 @@ func (repo *FieldOperationRepo) MarkStarted(id int64, at time.Time, by *int64) e
 	}
 	if _, err := tx.Exec(`
 		INSERT INTO field_operation_sessions (field_operation_id, started_at, started_by)
-		VALUES ($1, $2, $3)
+		-- o pornire trimisă mai târziu de pe telefon (T71) nu poate începe înainte de ziua anterioară
+		VALUES ($1, GREATEST($2::timestamptz, COALESCE(
+			(SELECT MAX(ended_at) FROM field_operation_sessions WHERE field_operation_id = $1), $2::timestamptz)), $3)
 		ON CONFLICT (field_operation_id) WHERE ended_at IS NULL DO NOTHING
 	`, id, at, by); err != nil {
 		return err

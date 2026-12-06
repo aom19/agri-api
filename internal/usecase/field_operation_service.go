@@ -159,6 +159,15 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 // Start pornește lucrarea sau, la o lucrare pe mai multe zile oprită pentru azi, deschide o
 // nouă zi de lucru (T60). Cu ziua deja deschisă nu face nimic.
 func (s *FieldOperationService) Start(id int64, actorID *int64) (*dto.FieldOperationResponse, error) {
+	return s.StartAt(id, actorID, nil)
+}
+
+// StartAt e Start cu momentul real al apăsării, când telefonul a trimis-o mai târziu (T71).
+func (s *FieldOperationService) StartAt(id int64, actorID *int64, at *time.Time) (*dto.FieldOperationResponse, error) {
+	startAt, err := pressTime(at, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	existing, err := s.repo.GetByID(id)
 	if err != nil {
 		return nil, err
@@ -166,7 +175,7 @@ func (s *FieldOperationService) Start(id int64, actorID *int64) (*dto.FieldOpera
 	if existing == nil {
 		return nil, ErrFieldOperationNotFound
 	}
-	if err := s.start(existing, actorID); err != nil {
+	if err := s.start(existing, actorID, startAt); err != nil {
 		return nil, err
 	}
 	return s.repo.GetByID(id)
@@ -174,7 +183,7 @@ func (s *FieldOperationService) Start(id int64, actorID *int64) (*dto.FieldOpera
 
 // start trece lucrarea în lucru (sau deschide ziua de lucru următoare) după verificări: utilajele
 // active și resursele libere.
-func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, actorID *int64) error {
+func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, actorID *int64, at time.Time) error {
 	if isWorkingNow(existing) {
 		return nil
 	}
@@ -184,7 +193,7 @@ func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, acto
 	if err := s.ensureResourcesFree(existing.ID, savedCrewResources(existing)); err != nil {
 		return err
 	}
-	return s.repo.MarkStarted(existing.ID, time.Now(), actorID)
+	return s.repo.MarkStarted(existing.ID, at, actorID)
 }
 
 // isWorkingNow: lucrarea e în lucru și are ziua de lucru deschisă.
@@ -193,6 +202,15 @@ func isWorkingNow(op *dto.FieldOperationResponse) bool {
 }
 
 func (s *FieldOperationService) StartForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error) {
+	return s.StartForAssignedUserAt(id, userID, nil)
+}
+
+// StartForAssignedUserAt e StartForAssignedUser cu momentul real al apăsării (T71).
+func (s *FieldOperationService) StartForAssignedUserAt(id int64, userID int64, at *time.Time) (*dto.FieldOperationResponse, error) {
+	startAt, err := pressTime(at, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	existing, err := s.repo.GetByIDForAssignedUser(id, userID)
 	if err != nil {
 		return nil, err
@@ -203,7 +221,7 @@ func (s *FieldOperationService) StartForAssignedUser(id int64, userID int64) (*d
 	if err := ensureMainOperator(existing, userID); err != nil {
 		return nil, err
 	}
-	if err := s.start(existing, &userID); err != nil {
+	if err := s.start(existing, &userID, startAt); err != nil {
 		return nil, err
 	}
 	return s.repo.GetByIDForAssignedUser(id, userID)

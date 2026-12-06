@@ -73,6 +73,17 @@ func (s *WorkSessionService) operation(id int64, assignedUser *int64, mainOnly b
 // Progresul nu scade și nu ajunge la 100%: lucrarea terminată se finalizează. Dacă ziua s-a închis
 // deja singură, progresul se pune pe ea.
 func (s *WorkSessionService) Stop(id int64, progress int, actorID *int64, assignedUser *int64) (*dto.FieldOperationResponse, error) {
+	return s.StopAt(id, progress, nil, actorID, assignedUser)
+}
+
+// StopAt e Stop cu momentul real al apăsării, trimis de telefon după o pierdere a semnalului (T71).
+// Dacă între timp ziua s-a închis singură la sfârșitul programului, primește ora reală și nu mai e
+// „de verificat”.
+func (s *WorkSessionService) StopAt(id int64, progress int, at *time.Time, actorID *int64, assignedUser *int64) (*dto.FieldOperationResponse, error) {
+	endAt, err := pressTime(at, s.now())
+	if err != nil {
+		return nil, err
+	}
 	op, err := s.operation(id, assignedUser, true)
 	if err != nil {
 		return nil, err
@@ -98,7 +109,7 @@ func (s *WorkSessionService) Stop(id int64, progress int, actorID *int64, assign
 		return nil, err
 	}
 	if open != nil {
-		if err := s.sessions.Close(tx, open.ID, s.now(), &progress, actorID, false); err != nil {
+		if err := s.sessions.Close(tx, open.ID, endAt, &progress, actorID, false); err != nil {
 			return nil, err
 		}
 	} else {
@@ -111,6 +122,11 @@ func (s *WorkSessionService) Stop(id int64, progress int, actorID *int64, assign
 		}
 		if err := s.sessions.SetProgress(tx, last.ID, progress, actorID); err != nil {
 			return nil, err
+		}
+		if at != nil && last.AutoClosed {
+			if err := s.sessions.CorrectAutoClosedEnd(tx, last.ID, endAt); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := s.sessions.SetOperationProgress(tx, id, progress); err != nil {
