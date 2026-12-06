@@ -253,6 +253,12 @@ func fieldOperationWhere(filter repository.FieldOperationFilter, withStatus bool
 	if filter.PlannedTo != nil {
 		add(" AND fo.planned_start_at < $%d", *filter.PlannedTo)
 	}
+	if filter.ActiveFrom != nil {
+		add(" AND GREATEST(fo.planned_end_at, fo.planned_start_at) >= $%d", *filter.ActiveFrom)
+	}
+	if filter.ActiveTo != nil {
+		add(" AND fo.planned_start_at < $%d", *filter.ActiveTo)
+	}
 	where.WriteString(textSearchClause(filter.Search, &args,
 		"f.name", "t.name", "m.name", "imp.name", operatorNameExpr, supportCrewNamesExpr, "cr.name", "fo.notes"))
 	return where.String(), args
@@ -733,4 +739,23 @@ func (r *FieldOperationRepo) ListWeatherPlans(from, to time.Time) ([]domain.Weat
 		plans = append(plans, plan)
 	}
 	return plans, rows.Err()
+}
+
+// UpdateSchedule mută intervalul planificat al lucrării (T78), fără să atingă echipajele sau
+// restul datelor; un sfârșit nou repornește avertismentul de depășire.
+func (repo *FieldOperationRepo) UpdateSchedule(id int64, start time.Time, end *time.Time) error {
+	result, err := repo.db.Exec(`
+		UPDATE field_operations
+		SET planned_start_at = $2,
+		    planned_end_at = $3,
+		    overdue_notified_at = CASE WHEN planned_end_at IS DISTINCT FROM $3 THEN NULL ELSE overdue_notified_at END,
+		    updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL`, id, start, end)
+	if err != nil {
+		return err
+	}
+	if rows, _ := result.RowsAffected(); rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }

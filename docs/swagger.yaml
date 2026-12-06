@@ -2822,6 +2822,15 @@ definitions:
       movement:
         $ref: '#/definitions/domain.StockMovement'
     type: object
+  handlers.rescheduleFieldOperationRequest:
+    properties:
+      planned_end_at:
+        type: string
+      planned_start_at:
+        type: string
+    required:
+    - planned_start_at
+    type: object
   handlers.reverseStockMovementRequest:
     properties:
       notes:
@@ -3871,6 +3880,16 @@ paths:
         in: query
         name: planned_to
         type: string
+      - description: Interval planificat care se termină cel mai devreme la (RFC3339,
+          inclusiv); calendarul
+        in: query
+        name: active_from
+        type: string
+      - description: Interval planificat care începe înainte de (RFC3339, exclusiv);
+          calendarul
+        in: query
+        name: active_to
+        type: string
       - description: recent (implicit), planned_asc, planned_desc, area_asc, area_desc,
           field_asc, field_desc
         in: query
@@ -4006,6 +4025,55 @@ paths:
       security:
       - BearerAuth: []
       summary: Estimare consum la finalizare
+      tags:
+      - field-operations
+  /field-operations/{id}/schedule:
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID operațiune
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Intervalul nou
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.rescheduleFieldOperationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dto.FieldOperationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "409":
+          description: Lucrarea nu mai e planificată
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Mută o lucrare planificată pe alt interval (calendarul de planificare)
       tags:
       - field-operations
   /field-operations/{id}/sessions:

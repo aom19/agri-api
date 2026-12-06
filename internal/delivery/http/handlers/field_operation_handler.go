@@ -157,6 +157,8 @@ func currentActorID(c *gin.Context) *int64 {
 // @Param        q query string false "Căutare în teren, template, mașină, echipament, operator, cultură și note"
 // @Param        planned_from query string false "Început planificat de la (RFC3339, inclusiv)"
 // @Param        planned_to query string false "Început planificat până la (RFC3339, exclusiv)"
+// @Param        active_from query string false "Interval planificat care se termină cel mai devreme la (RFC3339, inclusiv); calendarul"
+// @Param        active_to query string false "Interval planificat care începe înainte de (RFC3339, exclusiv); calendarul"
 // @Param        sort query string false "recent (implicit), planned_asc, planned_desc, area_asc, area_desc, field_asc, field_desc"
 // @Param        page query int false "Pagina (de la 1); fără ea, lista întreagă ca tablou"
 // @Param        page_size query int false "Rânduri pe pagină (implicit 25, maxim 200)"
@@ -257,6 +259,12 @@ func fieldOperationListFilter(c *gin.Context) (repository.FieldOperationFilter, 
 	if filter.PlannedTo, err = optionalRFC3339(c, "planned_to"); err != nil {
 		return filter, err
 	}
+	if filter.ActiveFrom, err = optionalRFC3339(c, "active_from"); err != nil {
+		return filter, err
+	}
+	if filter.ActiveTo, err = optionalRFC3339(c, "active_to"); err != nil {
+		return filter, err
+	}
 	sort := repository.FieldOperationSort(c.Query("sort"))
 	if sort == "recent" {
 		sort = repository.FieldOperationSortRecent
@@ -314,6 +322,8 @@ func fieldOperationErrorStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, usecase.ErrFieldOperationNotMainCrew):
 		return http.StatusForbidden
+	case errors.Is(err, usecase.ErrFieldOperationNotPlanned):
+		return http.StatusConflict
 	default:
 		return http.StatusBadRequest
 	}
@@ -893,4 +903,77 @@ func (h *FieldOperationHandler) Complete(c *gin.Context) {
 			)
 		}
 	}
+}
+
+type rescheduleFieldOperationRequest struct {
+	PlannedStartAt time.Time  `json:"planned_start_at" binding:"required"`
+	PlannedEndAt   *time.Time `json:"planned_end_at"`
+}
+
+// Reschedule godoc
+// @Summary      Mută o lucrare planificată pe alt interval (calendarul de planificare)
+// @Tags         field-operations
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path int true "ID operațiune"
+// @Param        body body rescheduleFieldOperationRequest true "Intervalul nou"
+// @Success      200 {object} dto.FieldOperationResponse
+// @Failure      400 {object} object{error=string}
+// @Failure      404 {object} object{error=string}
+// @Failure      409 {object} object{error=string} "Lucrarea nu mai e planificată"
+// @Router       /field-operations/{id}/schedule [patch]
+func (h *FieldOperationHandler) Reschedule(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var req rescheduleFieldOperationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Intervalul planificat lipsește sau e invalid"})
+		return
+	}
+	before, _ := h.service.GetByID(id)
+	item, err := h.service.Reschedule(id, req.PlannedStartAt, req.PlannedEndAt)
+	if err != nil {
+		c.JSON(fieldOperationErrorStatus(err), gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+
+	if h.audit != nil {
+		changes := map[string]interface{}{"planned_start_at": item.PlannedStartAt, "planned_end_at": item.PlannedEndAt}
+		if before != nil {
+			changes["old_planned_start_at"] = before.PlannedStartAt
+			changes["old_planned_end_at"] = before.PlannedEndAt
+		}
+		h.audit.Log("field_operation", strconv.FormatInt(id, 10), "reschedule", currentActorID(c), changes)
+	}
+	h.notifyRescheduled(before, item)
+}
+
+// notifyRescheduled îi anunță pe operatorii lucrării când ziua de început se schimbă (T78);
+// o mutare doar de ore în aceeași zi nu trimite nimic.
+func (h *FieldOperationHandler) notifyRescheduled(before, after *dto.FieldOperationResponse) {
+	if h.notif == nil || before == nil || after == nil || before.PlannedStartAt == nil || after.PlannedStartAt == nil {
+		return
+	}
+	if sameLocalDay(*before.PlannedStartAt, *after.PlannedStartAt) {
+		return
+	}
+	message := fmt.Sprintf("%s a fost mutată de pe %s pe %s.", fieldOperationLabel(after),
+		formatLocalDateTime(*before.PlannedStartAt), formatLocalDateTime(*after.PlannedStartAt))
+	for _, userID := range orderedOperators(after) {
+		h.notif.EmitToUser(userID, domain.NotifOperationRescheduled, "Lucrare mutată", message,
+			"field_operation", strconv.FormatInt(after.ID, 10))
+	}
+}
+
+func sameLocalDay(a, b time.Time) bool {
+	location, err := time.LoadLocation("Europe/Chisinau")
+	if err != nil {
+		location = time.UTC
+	}
+	return a.In(location).Format(time.DateOnly) == b.In(location).Format(time.DateOnly)
 }

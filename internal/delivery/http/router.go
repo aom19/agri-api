@@ -308,6 +308,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/field-operations/:id", perm(permFieldOperationsRead), fieldOperationHandler.GetByID)
 	api.POST("/field-operations", perm(permFieldOperationsWrite), fieldOperationHandler.Create)
 	api.PATCH("/field-operations/:id", perm(permFieldOperationsWrite), fieldOperationHandler.Update)
+	api.PATCH("/field-operations/:id/schedule", perm(permFieldOperationsWrite), fieldOperationHandler.Reschedule)
 	api.PATCH("/field-operations/:id/start", perm(permFieldOperationsExecute), fieldOperationHandler.Start)
 	api.GET("/field-operations/:id/consumption-estimate", perm(permFieldOperationsExecute), fieldOperationHandler.ConsumptionEstimate)
 	api.PATCH("/field-operations/:id/complete", perm(permFieldOperationsExecute), fieldOperationHandler.Complete)

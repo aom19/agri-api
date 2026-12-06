@@ -39,6 +39,10 @@ type FieldOperationFilter struct {
 	// PlannedFrom / PlannedTo: începutul planificat în [PlannedFrom, PlannedTo).
 	PlannedFrom *time.Time
 	PlannedTo   *time.Time
+	// ActiveFrom / ActiveTo: intervalul planificat [început, sfârșit sau început] se suprapune cu
+	// [ActiveFrom, ActiveTo) — lucrările din săptămâna calendarului, și cele începute înainte (T78).
+	ActiveFrom *time.Time
+	ActiveTo   *time.Time
 	// Sort: ordonarea listei; gol = cele mai recente primele.
 	Sort FieldOperationSort
 	// Search: text căutat în teren, template, mașină, echipament, operator, cultură și note.
@@ -84,6 +88,8 @@ type FieldOperationRepository interface {
 	Create(op *domain.FieldOperation) error
 	Update(id int64, op *domain.FieldOperation) error
 	UpdateStatus(id int64, status domain.FieldOperationStatus) error
+	// UpdateSchedule mută doar intervalul planificat al lucrării (calendarul, T78).
+	UpdateSchedule(id int64, start time.Time, end *time.Time) error
 	// MarkStarted trece operațiunea în lucru, reține momentul primei porniri și deschide ziua de
 	// lucru (T60), dacă nu e deja una deschisă.
 	MarkStarted(id int64, at time.Time, by *int64) error
