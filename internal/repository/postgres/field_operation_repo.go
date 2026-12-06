@@ -21,7 +21,6 @@ func NewFieldOperationRepo(db *sql.DB) *FieldOperationRepo {
 	return &FieldOperationRepo{db: db}
 }
 
-
 // fieldOperationTypeExpr este tipul efectiv al unei operațiuni (alias `fo`): al template-ului
 // când are unul, altfel tipul propriu. Este singura sursă pentru tip, folosită și de rapoarte.
 const fieldOperationTypeExpr = `COALESCE(
@@ -551,7 +550,8 @@ func (repo *FieldOperationRepo) Complete(tx *sql.Tx, id int64, completion domain
 			status            = $1,
 			actual_start_at   = COALESCE(actual_start_at, planned_start_at, $2),
 			actual_end_at     = $2,
-			area_completed_ha = COALESCE($3, area_completed_ha, area_planned_ha),
+			-- „Am terminat” = toată suprafața planificată (T63); progresul zilnic nu mai contează
+			area_completed_ha = COALESCE($3, area_planned_ha, area_completed_ha),
 			machine_hours     = COALESCE($4, machine_hours),
 			completion_notes  = $5,
 			progress_percent  = 100,

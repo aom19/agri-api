@@ -2487,6 +2487,8 @@ definitions:
       area_completed_ha:
         type: number
       consume_from_template:
+        description: 'ConsumeFromTemplate: lipsă = da (T63); false doar cu drept de
+          scriere pe stocuri.'
         type: boolean
       crew_hours:
         description: Orele utilajelor din echipajele de sprijin, dacă diferă de ale
@@ -2503,6 +2505,8 @@ definitions:
       notes:
         type: string
       resources:
+        description: Resources corectează consumul după normă; doar cu drept de scriere
+          pe stocuri.
         items:
           $ref: '#/definitions/domain.FieldOperationResourceUsage'
         type: array

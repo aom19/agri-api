@@ -469,3 +469,59 @@ func TestFieldOperationHandler_ConflictsForAllCrews(t *testing.T) {
 		t.Errorf("resursele cerute: %+v", asked)
 	}
 }
+
+// permissionsFake: rolul 1 = manager (drept pe stocuri și planificare), rolul 3 = operator.
+type permissionsFake struct {
+	repository.PermissionRepository
+}
+
+func (permissionsFake) HasPermission(roleID int64, permission string) (bool, error) {
+	if roleID == 99 {
+		return false, errors.New("db down")
+	}
+	return roleID == 1 || permission == "field_operations:execute", nil
+}
+
+// T63: finalizarea e un buton; ajustările cer drepturile managerului.
+func TestFieldOperationHandler_CompletionAdjustmentsNeedRights(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	completion := usecase.NewFieldOperationCompletionService(nil, repo, stockMovementRepoStub{})
+	h := handlers.NewFieldOperationHandler(usecase.NewFieldOperationService(repo),
+		handlers.WithFieldOpCompletion(completion), handlers.WithFieldOpPermissions(permissionsFake{}))
+	router := func(roleID float64, role string) *gin.Engine {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set("user_id", "7")
+			c.Set("role_code", role)
+			c.Set("role_id", roleID)
+		})
+		r.PATCH("/ops/:id/complete", h.Complete)
+		return r
+	}
+	operator, manager := router(3, "operator"), router(1, "manager")
+
+	for _, body := range []string{
+		`{"resources":[{"resource_id":1,"quantity":2}]}`,
+		`{"consume_from_template":false}`,
+		`{"crew_hours":[{"crew_id":5,"machine_hours":2}]}`,
+		`{"machine_hours":3}`,
+	} {
+		if rec := do(t, operator, http.MethodPatch, "/ops/2/complete", body); rec.Code != http.StatusForbidden {
+			t.Errorf("operatorul nu ajustează %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := do(t, router(99, "manager"), http.MethodPatch, "/ops/2/complete", `{"machine_hours":3}`); rec.Code != http.StatusInternalServerError {
+		t.Errorf("eroare la verificarea drepturilor: %d", rec.Code)
+	}
+
+	// fără ajustări, sau cu drepturi, cererea trece de verificare (aici cade în repository)
+	repo.err = errors.New("db down")
+	for _, tc := range []struct {
+		r    *gin.Engine
+		body string
+	}{{operator, `{}`}, {operator, `{"consume_from_template":true,"notes":"gata"}`}, {manager, `{"resources":[{"resource_id":1,"quantity":2}],"crew_hours":[]}`}} {
+		if rec := do(t, tc.r, http.MethodPatch, "/ops/2/complete", tc.body); rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: vreau să treacă de drepturi, am %d %s", tc.body, rec.Code, rec.Body)
+		}
+	}
+}

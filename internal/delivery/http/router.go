@@ -293,6 +293,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 		handlers.WithFieldOpAudit(deps.AuditService),
 		handlers.WithFieldOpNotif(deps.NotificationService),
 		handlers.WithFieldOpCompletion(deps.FieldOperationCompletionService),
+		handlers.WithFieldOpPermissions(deps.PermissionRepo),
 	)
 	api.GET("/field-operations", perm(permFieldOperationsRead), fieldOperationHandler.GetAll)
 	// Suprapunerile se verifică doar la planificare; altfel operatorul ar vedea lucrările altora.

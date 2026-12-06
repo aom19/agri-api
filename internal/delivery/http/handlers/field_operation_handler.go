@@ -22,6 +22,8 @@ type FieldOperationHandler struct {
 	audit      *usecase.AuditService
 	notif      *usecase.NotificationService
 	completion *usecase.FieldOperationCompletionService
+	// permissions verifică ajustările de la finalizare (T63); fără el, ajustările sunt permise.
+	permissions repository.PermissionRepository
 }
 
 func NewFieldOperationHandler(service *usecase.FieldOperationService, opts ...func(*FieldOperationHandler)) *FieldOperationHandler {
@@ -650,15 +652,62 @@ func WithFieldOpCompletion(s *usecase.FieldOperationCompletionService) func(*Fie
 	return func(h *FieldOperationHandler) { h.completion = s }
 }
 
+func WithFieldOpPermissions(p repository.PermissionRepository) func(*FieldOperationHandler) {
+	return func(h *FieldOperationHandler) { h.permissions = p }
+}
+
+// hasPermission: rolul din token are permisiunea; fără verificator configurat, da.
+func (h *FieldOperationHandler) hasPermission(c *gin.Context, permission string) (bool, error) {
+	if h.permissions == nil {
+		return true, nil
+	}
+	roleID, _ := c.Get("role_id")
+	value, ok := roleID.(float64)
+	if !ok || value <= 0 || value > math.MaxInt64 {
+		return false, nil
+	}
+	return h.permissions.HasPermission(int64(value), permission)
+}
+
+// completionAdjustmentError: finalizarea e un buton (T63); consumul de resurse îl ajustează doar
+// cine are drept de scriere pe stocuri, iar orele echipajelor doar cine planifică lucrările.
+func (h *FieldOperationHandler) completionAdjustmentError(c *gin.Context, req completeFieldOperationRequest) (int, string) {
+	checks := []struct {
+		needed     bool
+		permission string
+		message    string
+	}{
+		{len(req.Resources) > 0 || (req.ConsumeFromTemplate != nil && !*req.ConsumeFromTemplate),
+			"resources:write", "consumul de resurse îl ajustează doar cine are drept de scriere pe stocuri"},
+		{len(req.CrewHours) > 0 || req.MachineHours != nil,
+			"field_operations:write", "orele utilajelor le corectează doar cine planifică lucrările"},
+	}
+	for _, check := range checks {
+		if !check.needed {
+			continue
+		}
+		allowed, err := h.hasPermission(c, check.permission)
+		if err != nil {
+			return http.StatusInternalServerError, "authorization check failed"
+		}
+		if !allowed {
+			return http.StatusForbidden, check.message
+		}
+	}
+	return 0, ""
+}
+
 type completeFieldOperationRequest struct {
-	ActualEndAt         *time.Time                           `json:"actual_end_at"`
-	AreaCompletedHa     *float64                             `json:"area_completed_ha"`
-	FuelUsedL           *float64                             `json:"fuel_used_l"`
-	FuelResourceID      *int64                               `json:"fuel_resource_id"`
-	MachineHours        *float64                             `json:"machine_hours"`
-	Notes               string                               `json:"notes"`
-	Resources           []domain.FieldOperationResourceUsage `json:"resources"`
-	ConsumeFromTemplate bool                                 `json:"consume_from_template"`
+	ActualEndAt     *time.Time `json:"actual_end_at"`
+	AreaCompletedHa *float64   `json:"area_completed_ha"`
+	FuelUsedL       *float64   `json:"fuel_used_l"`
+	FuelResourceID  *int64     `json:"fuel_resource_id"`
+	MachineHours    *float64   `json:"machine_hours"`
+	Notes           string     `json:"notes"`
+	// Resources corectează consumul după normă; doar cu drept de scriere pe stocuri.
+	Resources []domain.FieldOperationResourceUsage `json:"resources"`
+	// ConsumeFromTemplate: lipsă = da (T63); false doar cu drept de scriere pe stocuri.
+	ConsumeFromTemplate *bool `json:"consume_from_template"`
 	// Orele utilajelor din echipajele de sprijin, dacă diferă de ale lucrării.
 	CrewHours []domain.CrewHours `json:"crew_hours"`
 }
@@ -756,6 +805,10 @@ func (h *FieldOperationHandler) Complete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if status, message := h.completionAdjustmentError(c, req); status != 0 {
+		c.JSON(status, gin.H{"error": message})
+		return
+	}
 	completion := domain.FieldOperationCompletion{
 		ActualEndAt:         req.ActualEndAt,
 		AreaCompletedHa:     req.AreaCompletedHa,
@@ -764,7 +817,7 @@ func (h *FieldOperationHandler) Complete(c *gin.Context) {
 		MachineHours:        req.MachineHours,
 		Notes:               req.Notes,
 		Resources:           req.Resources,
-		ConsumeFromTemplate: req.ConsumeFromTemplate,
+		ConsumeFromTemplate: req.ConsumeFromTemplate == nil || *req.ConsumeFromTemplate,
 		CrewHours:           req.CrewHours,
 	}
 

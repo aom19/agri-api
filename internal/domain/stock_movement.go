@@ -187,7 +187,8 @@ type FieldOperationCompletion struct {
 	MachineHours   *float64
 	Notes          string
 	// Resources sunt consumurile declarate explicit. Cu ConsumeFromTemplate, ele corectează
-	// (sau completează) consumul calculat din normele șablonului.
+	// (sau completează) consumul calculat din normele șablonului. Din T63, API-ul le primește
+	// (și ConsumeFromTemplate = false) doar de la cine are drept de scriere pe stocuri.
 	Resources           []FieldOperationResourceUsage
 	ConsumeFromTemplate bool
 	// CrewHours corectează orele utilajelor din echipajele de sprijin (implicit, orele lucrării).
