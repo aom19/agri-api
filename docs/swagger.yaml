@@ -840,6 +840,45 @@ definitions:
     - OperationGroupMaintenance
     - OperationGroupHarvesting
     - OperationGroupTransport
+  domain.OperationPackage:
+    properties:
+      created_at:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+      steps:
+        items:
+          $ref: '#/definitions/domain.OperationPackageStep'
+        type: array
+      updated_at:
+        type: string
+    type: object
+  domain.OperationPackageStep:
+    properties:
+      id:
+        type: integer
+      offset_days:
+        type: integer
+      operation_label:
+        type: string
+      operation_type:
+        $ref: '#/definitions/domain.OperationType'
+      position:
+        type: integer
+      template_deleted:
+        description: 'TemplateDeleted: template-ul a fost șters după ce a intrat în
+          pachet.'
+        type: boolean
+      template_id:
+        type: integer
+      template_name:
+        description: Din template, doar la citire.
+        type: string
+    type: object
   domain.OperationTemplate:
     properties:
       created_at:
@@ -2698,6 +2737,60 @@ definitions:
     required:
     - refueled_at
     type: object
+  handlers.createFieldOperationBatchRequest:
+    properties:
+      operations:
+        items:
+          $ref: '#/definitions/handlers.createFieldOperationRequest'
+        type: array
+      package_id:
+        description: Pachetul din care vin lucrările; doar pentru jurnalul de audit.
+        type: integer
+    required:
+    - operations
+    type: object
+  handlers.createFieldOperationRequest:
+    properties:
+      area_planned_ha:
+        type: number
+      field_crop_id:
+        description: 'Cultura pe teren. Lipsă: cultura deschisă a terenului. 0: explicit
+          fără cultură.'
+        type: integer
+      field_id:
+        type: string
+      implement_id:
+        type: integer
+      machine_id:
+        description: 'Echipajul principal: utilajul, echipamentul și operatorul care
+          fac lucrarea.'
+        type: integer
+      notes:
+        type: string
+      operation_template_id:
+        type: integer
+      operation_type:
+        allOf:
+        - $ref: '#/definitions/domain.OperationType'
+        description: Tipul propriu, obligatoriu doar fără template; cu template, tipul
+          vine din el.
+      operator_id:
+        type: integer
+      planned_end_at:
+        type: string
+      planned_start_at:
+        type: string
+      status:
+        $ref: '#/definitions/domain.FieldOperationStatus'
+      support_crews:
+        description: 'Echipajele de sprijin (transport, aprovizionare). Lipsă: neschimbate;
+          [] le șterge.'
+        items:
+          $ref: '#/definitions/handlers.crewRequest'
+        type: array
+    required:
+    - field_id
+    type: object
   handlers.createFieldRequest:
     properties:
       area_ha:
@@ -2806,6 +2899,23 @@ definitions:
     - reason
     - resource_id
     type: object
+  handlers.crewRequest:
+    properties:
+      id:
+        type: integer
+      implement_id:
+        type: integer
+      machine_id:
+        type: integer
+      operator_id:
+        type: integer
+      role:
+        allOf:
+        - $ref: '#/definitions/domain.CrewRole'
+        enum:
+        - transport
+        - supply
+    type: object
   handlers.cropRequest:
     properties:
       category:
@@ -2867,6 +2977,24 @@ definitions:
         type: array
     required:
     - fields
+    type: object
+  handlers.operationPackageRequest:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+      steps:
+        items:
+          $ref: '#/definitions/handlers.operationPackageStepRequest'
+        type: array
+    type: object
+  handlers.operationPackageStepRequest:
+    properties:
+      offset_days:
+        type: integer
+      template_id:
+        type: integer
     type: object
   handlers.rescheduleFieldOperationRequest:
     properties:
@@ -4290,6 +4418,47 @@ paths:
       summary: Opresc pentru azi
       tags:
       - field-operations
+  /field-operations/batch:
+    post:
+      consumes:
+      - application/json
+      description: 'Creează toate lucrările din listă (planificate) sau niciuna; cu
+        o lucrare greșită, răspunsul spune care („lucrarea 2: …”).'
+      parameters:
+      - description: Lucrările
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.createFieldOperationBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            properties:
+              created:
+                type: integer
+              operations:
+                items:
+                  $ref: '#/definitions/dto.FieldOperationResponse'
+                type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+              index:
+                type: integer
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Lucrări noi, deodată
+      tags:
+      - field-operations
   /field-operations/conflicts:
     get:
       description: Lucrările planificate sau în lucru care folosesc unul din operatorii,
@@ -4999,6 +5168,157 @@ paths:
       summary: Harta lucrărilor
       tags:
       - map
+  /operation-packages:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/domain.OperationPackage'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: Pachete de lucrări
+      tags:
+      - operation-packages
+    post:
+      consumes:
+      - application/json
+      description: O listă ordonată de 1–12 template-uri, fiecare cu ziua de început
+        față de prima lucrare (0–365, în ordine).
+      parameters:
+      - description: Pachetul
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.operationPackageRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.OperationPackage'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Pachet de lucrări nou
+      tags:
+      - operation-packages
+  /operation-packages/{id}:
+    delete:
+      parameters:
+      - description: ID pachet
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Șterge pachetul de lucrări
+      tags:
+      - operation-packages
+    get:
+      parameters:
+      - description: ID pachet
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.OperationPackage'
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Pachet de lucrări
+      tags:
+      - operation-packages
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID pachet
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Pachetul
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.operationPackageRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.OperationPackage'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Modifică pachetul de lucrări
+      tags:
+      - operation-packages
   /operation-templates:
     get:
       parameters:

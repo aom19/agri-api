@@ -1695,6 +1695,70 @@ const docTemplate = `{
                 }
             }
         },
+        "/field-operations/batch": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creează toate lucrările din listă (planificate) sau niciuna; cu o lucrare greșită, răspunsul spune care („lucrarea 2: …”).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "field-operations"
+                ],
+                "summary": "Lucrări noi, deodată",
+                "parameters": [
+                    {
+                        "description": "Lucrările",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.createFieldOperationBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "created": {
+                                    "type": "integer"
+                                },
+                                "operations": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/dto.FieldOperationResponse"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                },
+                                "index": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/field-operations/conflicts": {
             "get": {
                 "security": [
@@ -3294,6 +3358,248 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/domain.MapWorksResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/operation-packages": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operation-packages"
+                ],
+                "summary": "Pachete de lucrări",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/domain.OperationPackage"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "O listă ordonată de 1–12 template-uri, fiecare cu ziua de început față de prima lucrare (0–365, în ordine).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operation-packages"
+                ],
+                "summary": "Pachet de lucrări nou",
+                "parameters": [
+                    {
+                        "description": "Pachetul",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.operationPackageRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OperationPackage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/operation-packages/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operation-packages"
+                ],
+                "summary": "Pachet de lucrări",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID pachet",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OperationPackage"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "operation-packages"
+                ],
+                "summary": "Șterge pachetul de lucrări",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID pachet",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operation-packages"
+                ],
+                "summary": "Modifică pachetul de lucrări",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID pachet",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Pachetul",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.operationPackageRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.OperationPackage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
                         }
                     }
                 }
@@ -7614,6 +7920,63 @@ const docTemplate = `{
                 "OperationGroupTransport"
             ]
         },
+        "domain.OperationPackage": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.OperationPackageStep"
+                    }
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "domain.OperationPackageStep": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "offset_days": {
+                    "type": "integer"
+                },
+                "operation_label": {
+                    "type": "string"
+                },
+                "operation_type": {
+                    "$ref": "#/definitions/domain.OperationType"
+                },
+                "position": {
+                    "type": "integer"
+                },
+                "template_deleted": {
+                    "description": "TemplateDeleted: template-ul a fost șters după ce a intrat în pachet.",
+                    "type": "boolean"
+                },
+                "template_id": {
+                    "type": "integer"
+                },
+                "template_name": {
+                    "description": "Din template, doar la citire.",
+                    "type": "string"
+                }
+            }
+        },
         "domain.OperationTemplate": {
             "type": "object",
             "properties": {
@@ -10286,6 +10649,82 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.createFieldOperationBatchRequest": {
+            "type": "object",
+            "required": [
+                "operations"
+            ],
+            "properties": {
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.createFieldOperationRequest"
+                    }
+                },
+                "package_id": {
+                    "description": "Pachetul din care vin lucrările; doar pentru jurnalul de audit.",
+                    "type": "integer"
+                }
+            }
+        },
+        "handlers.createFieldOperationRequest": {
+            "type": "object",
+            "required": [
+                "field_id"
+            ],
+            "properties": {
+                "area_planned_ha": {
+                    "type": "number"
+                },
+                "field_crop_id": {
+                    "description": "Cultura pe teren. Lipsă: cultura deschisă a terenului. 0: explicit fără cultură.",
+                    "type": "integer"
+                },
+                "field_id": {
+                    "type": "string"
+                },
+                "implement_id": {
+                    "type": "integer"
+                },
+                "machine_id": {
+                    "description": "Echipajul principal: utilajul, echipamentul și operatorul care fac lucrarea.",
+                    "type": "integer"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "operation_template_id": {
+                    "type": "integer"
+                },
+                "operation_type": {
+                    "description": "Tipul propriu, obligatoriu doar fără template; cu template, tipul vine din el.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.OperationType"
+                        }
+                    ]
+                },
+                "operator_id": {
+                    "type": "integer"
+                },
+                "planned_end_at": {
+                    "type": "string"
+                },
+                "planned_start_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/domain.FieldOperationStatus"
+                },
+                "support_crews": {
+                    "description": "Echipajele de sprijin (transport, aprovizionare). Lipsă: neschimbate; [] le șterge.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.crewRequest"
+                    }
+                }
+            }
+        },
         "handlers.createFieldRequest": {
             "type": "object",
             "required": [
@@ -10436,6 +10875,34 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.crewRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "implement_id": {
+                    "type": "integer"
+                },
+                "machine_id": {
+                    "type": "integer"
+                },
+                "operator_id": {
+                    "type": "integer"
+                },
+                "role": {
+                    "enum": [
+                        "transport",
+                        "supply"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.CrewRole"
+                        }
+                    ]
+                }
+            }
+        },
         "handlers.cropRequest": {
             "type": "object",
             "required": [
@@ -10525,6 +10992,34 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/handlers.createFieldRequest"
                     }
+                }
+            }
+        },
+        "handlers.operationPackageRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.operationPackageStepRequest"
+                    }
+                }
+            }
+        },
+        "handlers.operationPackageStepRequest": {
+            "type": "object",
+            "properties": {
+                "offset_days": {
+                    "type": "integer"
+                },
+                "template_id": {
+                    "type": "integer"
                 }
             }
         },

@@ -96,32 +96,89 @@ func (s *FieldOperationService) GetByIDForAssignedUser(id int64, userID int64) (
 }
 
 func (s *FieldOperationService) Create(input *domain.FieldOperation) (*dto.FieldOperationResponse, error) {
-	if err := s.validate(input); err != nil {
+	if err := s.prepareCreate(input); err != nil {
 		return nil, err
+	}
+	if err := s.repo.Create(input); err != nil {
+		return nil, err
+	}
+	return s.repo.GetByID(input.ID)
+}
+
+// prepareCreate validează o lucrare nouă și îi completează valorile implicite.
+func (s *FieldOperationService) prepareCreate(input *domain.FieldOperation) error {
+	if err := s.validate(input); err != nil {
+		return err
 	}
 	if input.SupportCrews == nil {
 		input.SupportCrews = &[]domain.FieldOperationCrew{}
 	}
 	if err := validateCrews(input, nil); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.validateActiveReferences(input, nil); err != nil {
-		return nil, err
+		return err
 	}
 	if input.Status == "" {
 		input.Status = domain.FieldOperationStatusPlanned
 	}
 	if input.Status == domain.FieldOperationStatusInProgress {
 		if err := s.ensureResourcesFree(0, crewResources(input, nil)); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	input.Notes = strings.TrimSpace(input.Notes)
+	return nil
+}
 
-	if err := s.repo.Create(input); err != nil {
+// MaxFieldOperationBatch limitează câte lucrări se creează deodată (T58).
+const MaxFieldOperationBatch = 20
+
+// ErrFieldOperationBatchSize: o listă goală sau prea lungă de lucrări de creat.
+var ErrFieldOperationBatchSize = fmt.Errorf("trimite între 1 și %d lucrări", MaxFieldOperationBatch)
+
+// FieldOperationBatchError spune care lucrare din listă nu e validă (Index pornește de la 0).
+type FieldOperationBatchError struct {
+	Index int
+	Err   error
+}
+
+func (e *FieldOperationBatchError) Error() string {
+	return fmt.Sprintf("lucrarea %d: %v", e.Index+1, e.Err)
+}
+
+func (e *FieldOperationBatchError) Unwrap() error { return e.Err }
+
+// CreateMany creează mai multe lucrări planificate deodată, de ex. dintr-un pachet (T58): toate
+// sau niciuna. Întâi le validează pe toate, apoi le salvează într-o singură tranzacție.
+func (s *FieldOperationService) CreateMany(inputs []*domain.FieldOperation) ([]*dto.FieldOperationResponse, error) {
+	if len(inputs) == 0 || len(inputs) > MaxFieldOperationBatch {
+		return nil, ErrFieldOperationBatchSize
+	}
+	for i, input := range inputs {
+		if input != nil && input.Status != "" && input.Status != domain.FieldOperationStatusPlanned {
+			return nil, &FieldOperationBatchError{Index: i, Err: ErrFieldOperationInvalidStatus}
+		}
+		if err := s.prepareCreate(input); err != nil {
+			return nil, &FieldOperationBatchError{Index: i, Err: err}
+		}
+	}
+	if err := s.repo.CreateMany(inputs); err != nil {
+		var itemErr *repository.BatchItemError
+		if errors.As(err, &itemErr) {
+			return nil, &FieldOperationBatchError{Index: itemErr.Index, Err: itemErr.Err}
+		}
 		return nil, err
 	}
-	return s.repo.GetByID(input.ID)
+	items := make([]*dto.FieldOperationResponse, 0, len(inputs))
+	for _, input := range inputs {
+		item, err := s.repo.GetByID(input.ID)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (*dto.FieldOperationResponse, error) {

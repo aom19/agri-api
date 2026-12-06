@@ -12,7 +12,7 @@ BEGIN
     SELECT string_agg(quote_ident(t), ', ') INTO tables
     FROM unnest(ARRAY['ai_analyses', 'user_notifications', 'notifications', 'machine_refuels', 'field_operation_sessions', 'field_operation_crews',
         'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements', 'fields', 'implements', 'machines',
-        'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews', 'operation_templates']) AS t
+        'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews', 'operation_package_steps', 'operation_packages', 'operation_templates']) AS t
     WHERE to_regclass('public.' || t) IS NOT NULL;
     EXECUTE 'TRUNCATE TABLE ' || tables || ' RESTART IDENTITY';
     UPDATE crops SET harvest_resource_id = NULL;
@@ -66,7 +66,8 @@ INSERT INTO implements (id, name, code, type, brand, model, year, working_width,
     (10, 'HD-GERINGHOFF-ROTADISC-01', 'IMP-0010', 'header', 'Geringhoff', 'Rota Disc 8', 2016, 6, NULL, 'active'),
     (11, 'HD-ZURN-SUNFLOWER-01', 'IMP-0011', 'header', 'Zürn', 'Sunflower 7.5', 2019, 7.5, NULL, 'active'),
     (12, 'OT-KRONE-EASYCUT-01', 'IMP-0012', 'other', 'Krone', 'EasyCut R 320', 2017, 3.2, NULL, 'active'),
-    (13, 'OT-KRONE-COMPRIMA-01', 'IMP-0013', 'other', 'Krone', 'Comprima V 180', 2017, NULL, NULL, 'active');
+    (13, 'OT-KRONE-COMPRIMA-01', 'IMP-0013', 'other', 'Krone', 'Comprima V 180', 2017, NULL, NULL, 'active'),
+    (14, 'OT-KUHN-GA4321-01', 'IMP-0014', 'other', 'Kuhn', 'GA 4321', 2018, 4.2, NULL, 'active');
 
 -- ─── Resurse (stocul și prețul mediu finale; istoricul e în mișcări) ───
 INSERT INTO resources (id, name, category, unit, price_per_unit, quantity, minimum_quantity) VALUES
@@ -119,7 +120,9 @@ INSERT INTO operation_templates (id, operation_type, name, unit, crop_id) VALUES
     (17, 'harvesting', 'Recoltat porumb', 'ha', (SELECT id FROM crops WHERE name = 'Porumb')),
     (18, 'mowing', 'Cosit lucernă', 'ha', (SELECT id FROM crops WHERE name = 'Lucernă')),
     (19, 'baling', 'Balotat lucernă', 'ha', (SELECT id FROM crops WHERE name = 'Lucernă')),
-    (20, 'baling', 'Balotat paie', 'ha', NULL);
+    (20, 'baling', 'Balotat paie', 'ha', NULL),
+    (21, 'raking', 'Greblat lucernă', 'ha', (SELECT id FROM crops WHERE name = 'Lucernă')),
+    (22, 'bale_transport', 'Transport baloți', 'ha', NULL);
 UPDATE operation_templates SET weather_max_precipitation_mm = 2, weather_max_wind_kmh = 15,
        weather_min_temperature_c = 10, weather_max_temperature_c = 25
  WHERE operation_type IN ('spraying', 'herbicide_application', 'crop_treatment');
@@ -158,7 +161,9 @@ INSERT INTO template_resources (template_id, resource_id, quantity_per_unit, not
     (17, 1, 18, 'Normă de motorină'),
     (18, 1, 6, 'Normă de motorină'),
     (19, 1, 5, 'Normă de motorină'),
-    (20, 1, 4, 'Normă de motorină');
+    (20, 1, 4, 'Normă de motorină'),
+    (21, 1, 3, 'Normă de motorină'),
+    (22, 1, 2, 'Normă de motorină');
 INSERT INTO template_machine_types (template_id, machine_type) VALUES
     (1, 'tractor'),
     (2, 'tractor'),
@@ -179,7 +184,9 @@ INSERT INTO template_machine_types (template_id, machine_type) VALUES
     (17, 'combine'),
     (18, 'tractor'),
     (19, 'tractor'),
-    (20, 'tractor');
+    (20, 'tractor'),
+    (21, 'tractor'),
+    (22, 'small_truck');
 INSERT INTO template_implement_types (template_id, implement_type) VALUES
     (1, 'plow'),
     (2, 'disc_harrow'),
@@ -196,7 +203,8 @@ INSERT INTO template_implement_types (template_id, implement_type) VALUES
     (17, 'header'),
     (18, 'other'),
     (19, 'other'),
-    (20, 'other');
+    (20, 'other'),
+    (21, 'other');
 INSERT INTO template_crews (template_id, role, machine_types, implement_types, min_count, max_count, position) VALUES
     (6, 'supply', '{small_truck,tractor}', '{trailer}', 1, 1, 0),
     (7, 'supply', '{small_truck,tractor}', '{trailer}', 1, 1, 0),
@@ -206,6 +214,13 @@ INSERT INTO template_crews (template_id, role, machine_types, implement_types, m
     (15, 'transport', '{small_truck,tractor}', '{trailer}', 1, 2, 0),
     (16, 'transport', '{small_truck,tractor}', '{trailer}', 1, 2, 0),
     (17, 'transport', '{small_truck,tractor}', '{trailer}', 1, 2, 0);
+INSERT INTO operation_packages (id, name, description) VALUES
+    (1, 'Lucernă, o coasă', 'Cositul, greblatul, balotatul și transportul baloților la o coasă de lucernă.');
+INSERT INTO operation_package_steps (package_id, position, template_id, offset_days) VALUES
+    (1, 0, 18, 0),
+    (1, 1, 21, 1),
+    (1, 2, 19, 2),
+    (1, 3, 22, 3);
 
 -- ─── Terenuri: parcele-fâșii pe șase tarlale ───
 INSERT INTO fields (id, name, cadastral_number, area_ha, geometry) VALUES
@@ -3100,6 +3115,8 @@ SELECT setval(pg_get_serial_sequence('field_operation_crews', 'id'), (SELECT COA
 SELECT setval(pg_get_serial_sequence('field_operation_sessions', 'id'), (SELECT COALESCE(MAX(id), 1) FROM field_operation_sessions));
 SELECT setval(pg_get_serial_sequence('stock_movements', 'id'), (SELECT COALESCE(MAX(id), 1) FROM stock_movements));
 SELECT setval(pg_get_serial_sequence('machine_refuels', 'id'), (SELECT COALESCE(MAX(id), 1) FROM machine_refuels));
+SELECT setval(pg_get_serial_sequence('operation_packages', 'id'), (SELECT COALESCE(MAX(id), 1) FROM operation_packages));
+SELECT setval(pg_get_serial_sequence('operation_package_steps', 'id'), (SELECT COALESCE(MAX(id), 1) FROM operation_package_steps));
 
 DO $$
 BEGIN

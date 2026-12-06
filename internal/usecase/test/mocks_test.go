@@ -487,6 +487,15 @@ func (m *fieldOperationRepoMock) Create(x *domain.FieldOperation) error {
 	}
 	return nil
 }
+// CreateMany salvează pe rând prin Create; la prima eroare se oprește, ca o tranzacție.
+func (m *fieldOperationRepoMock) CreateMany(ops []*domain.FieldOperation) error {
+	for i, op := range ops {
+		if err := m.Create(op); err != nil {
+			return &repository.BatchItemError{Index: i, Err: err}
+		}
+	}
+	return nil
+}
 func (m *fieldOperationRepoMock) Update(id int64, x *domain.FieldOperation) error {
 	if m.update != nil {
 		return m.update(id, x)

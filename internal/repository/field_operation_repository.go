@@ -86,6 +86,8 @@ type FieldOperationRepository interface {
 	// GetByIDForAssignedUser: lucrarea, dacă operatorul dat e în oricare echipaj al ei.
 	GetByIDForAssignedUser(id int64, userID int64) (*dto.FieldOperationResponse, error)
 	Create(op *domain.FieldOperation) error
+	// CreateMany salvează lucrările într-o tranzacție; la eșec, eroarea e un *BatchItemError.
+	CreateMany(ops []*domain.FieldOperation) error
 	Update(id int64, op *domain.FieldOperation) error
 	UpdateStatus(id int64, status domain.FieldOperationStatus) error
 	// UpdateSchedule mută doar intervalul planificat al lucrării (calendarul, T78).

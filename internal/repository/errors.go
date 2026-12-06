@@ -1,6 +1,9 @@
 package repository
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // ErrDuplicateEntry semnalează încălcarea unei constrângeri de unicitate în baza de date.
 var ErrDuplicateEntry = errors.New("înregistrare duplicată")
@@ -15,3 +18,13 @@ func (e *InUseError) Error() string { return e.Reason }
 
 // ErrForeignKeyViolation semnalează o referință către o înregistrare inexistentă.
 var ErrForeignKeyViolation = errors.New("referință inexistentă")
+
+// BatchItemError spune care element dintr-o listă salvată deodată a eșuat (Index pornește de la 0).
+type BatchItemError struct {
+	Index int
+	Err   error
+}
+
+func (e *BatchItemError) Error() string { return fmt.Sprintf("elementul %d: %v", e.Index+1, e.Err) }
+
+func (e *BatchItemError) Unwrap() error { return e.Err }

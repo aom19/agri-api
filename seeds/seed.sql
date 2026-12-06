@@ -20,6 +20,8 @@ BEGIN
         'fields',
         'implements', 'machines',
         'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews',
+        -- pachetele de lucrări (T58) se referă la template-uri
+        'operation_package_steps', 'operation_packages',
         'operation_templates'
     ]) AS t
     WHERE to_regclass('public.' || t) IS NOT NULL;

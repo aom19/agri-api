@@ -109,6 +109,7 @@ IMPLEMENTS = [
     ("hdr_f", "HD-ZURN-SUNFLOWER-01", "IMP-0011", "header", "Zürn", "Sunflower 7.5", 2019, 7.5, None),
     ("cosit", "OT-KRONE-EASYCUT-01", "IMP-0012", "other", "Krone", "EasyCut R 320", 2017, 3.2, None),
     ("presa", "OT-KRONE-COMPRIMA-01", "IMP-0013", "other", "Krone", "Comprima V 180", 2017, None, None),
+    ("grebla", "OT-KUHN-GA4321-01", "IMP-0014", "other", "Kuhn", "GA 4321", 2018, 4.2, None),
 ]
 
 # ─── Resurse: cheie, nume, categorie, unitate, minim, stoc inițial, preț inițial
@@ -170,7 +171,16 @@ TEMPLATES = {
     "cosit": ("Cosit lucernă", "mowing", "Lucernă", {}, "hay", [("nh", "cosit", 3.0)], 6, None),
     "balotat": ("Balotat lucernă", "baling", "Lucernă", {}, "hay", [("nh", "presa", 2.5)], 5, None),
     "paie": ("Balotat paie", "baling", None, {}, "hay", [("nh", "presa", 3.0)], 4, None),
+    # T58: pașii unei coase de lucernă care nu au lucrări în istoricul fermei
+    "greblat": ("Greblat lucernă", "raking", "Lucernă", {}, "hay", [("nh", "grebla", 4.0)], 3, None),
+    "transport_baloti": ("Transport baloți", "bale_transport", None, {}, "hay", [("man", None, 5.0)], 2, None),
 }
+
+# ─── Pachete de lucrări (T58): nume, descriere, pași (șablon, ziua de început față de prima lucrare)
+PACKAGES = [
+    ("Lucernă, o coasă", "Cositul, greblatul, balotatul și transportul baloților la o coasă de lucernă.",
+     [("cosit", 0), ("greblat", 1), ("balotat", 2), ("transport_baloti", 3)]),
+]
 TPL_ID = {k: i + 1 for i, k in enumerate(TEMPLATES)}
 
 # ─── Terenurile: tarlale cu parcele-fâșii alăturate (nume, cod localitate, lat, lon, unghi, adâncime m, parcele)
@@ -957,7 +967,7 @@ BEGIN
     SELECT string_agg(quote_ident(t), ', ') INTO tables
     FROM unnest(ARRAY['ai_analyses', 'user_notifications', 'notifications', 'machine_refuels', 'field_operation_sessions', 'field_operation_crews',
         'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements', 'fields', 'implements', 'machines',
-        'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews', 'operation_templates']) AS t
+        'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews', 'operation_package_steps', 'operation_packages', 'operation_templates']) AS t
     WHERE to_regclass('public.' || t) IS NOT NULL;
     EXECUTE 'TRUNCATE TABLE ' || tables || ' RESTART IDENTITY';
     UPDATE crops SET harvest_resource_id = NULL;
@@ -1039,6 +1049,13 @@ UPDATE operation_templates SET weather_max_precipitation_mm = 10, weather_min_te
     w("INSERT INTO template_machine_types (template_id, machine_type) VALUES\n    " + ",\n    ".join(mt_rows) + ";")
     w("INSERT INTO template_implement_types (template_id, implement_type) VALUES\n    " + ",\n    ".join(it_rows) + ";")
     w("INSERT INTO template_crews (template_id, role, machine_types, implement_types, min_count, max_count, position) VALUES\n    " + ",\n    ".join(crew_rows) + ";")
+    pkg_rows, step_rows = [], []
+    for pid, (name, description, steps) in enumerate(PACKAGES, start=1):
+        pkg_rows.append(f"({pid}, {q(name)}, {q(description)})")
+        for position, (tpl, offset) in enumerate(steps):
+            step_rows.append(f"({pid}, {position}, {TPL_ID[tpl]}, {offset})")
+    w("INSERT INTO operation_packages (id, name, description) VALUES\n    " + ",\n    ".join(pkg_rows) + ";")
+    w("INSERT INTO operation_package_steps (package_id, position, template_id, offset_days) VALUES\n    " + ",\n    ".join(step_rows) + ";")
     w("")
 
     w("-- ─── Terenuri: parcele-fâșii pe șase tarlale ───")
@@ -1150,7 +1167,8 @@ WHERE (w.day + make_interval(hours => h.hour)) < {q(TODAY.isoformat() + ' 09:00'
 
     w("-- ─── Secvențele, după id-urile explicite ───")
     for t in ("machines", "implements", "resources", "operation_templates", "seasons", "field_crops", "field_operations",
-              "field_operation_crews", "field_operation_sessions", "stock_movements", "machine_refuels"):
+              "field_operation_crews", "field_operation_sessions", "stock_movements", "machine_refuels",
+              "operation_packages", "operation_package_steps"):
         w(f"SELECT setval(pg_get_serial_sequence('{t}', 'id'), (SELECT COALESCE(MAX(id), 1) FROM {t}));")
     w("""
 DO $$
