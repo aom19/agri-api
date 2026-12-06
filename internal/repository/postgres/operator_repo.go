@@ -60,17 +60,22 @@ const operatorSelect = `
 		COALESCE(up.notes, ''),
 		u.deleted_at IS NULL,
 		up.work_hours_per_day::float8,
-		up.hourly_rate::float8
+		up.hourly_rate::float8,
+		u.email_confirmed AND u.password_hash <> '!',
+		up.phone_key IS NOT NULL,
+		u.must_change_password
 	FROM users u
 	JOIN roles r ON r.id = u.role_id AND r.code = 'operator'
 	LEFT JOIN user_profiles up ON up.user_id = u.id`
 
 func scanOperator(row interface{ Scan(...interface{}) error }) (*domain.Operator, error) {
 	var (
-		o      domain.Operator
-		active bool
+		o                   domain.Operator
+		active, hasPassword bool
+		hasPhone            bool
 	)
-	if err := row.Scan(&o.ID, &o.FirstName, &o.LastName, &o.Phone, &o.Email, &o.Notes, &active, &o.WorkHoursPerDay, &o.HourlyRate); err != nil {
+	if err := row.Scan(&o.ID, &o.FirstName, &o.LastName, &o.Phone, &o.Email, &o.Notes, &active, &o.WorkHoursPerDay, &o.HourlyRate,
+		&hasPassword, &hasPhone, &o.MustChangePassword); err != nil {
 		return nil, err
 	}
 	o.Name = o.FullName()
@@ -80,6 +85,7 @@ func scanOperator(row interface{ Scan(...interface{}) error }) (*domain.Operator
 	if domain.IsPlaceholderEmail(o.Email) {
 		o.Email = ""
 	}
+	o.CanLogIn = active && hasPassword && (hasPhone || o.Email != "")
 	o.Status = domain.OperatorStatusInactive
 	if active {
 		o.Status = domain.OperatorStatusActive
@@ -183,6 +189,24 @@ func (operatorRepo *OperatorRepo) SetActive(id int64, active bool) error {
 	return err
 }
 
+func (operatorRepo *OperatorRepo) SetTemporaryPassword(id int64, passwordHash string) error {
+	tx, err := operatorRepo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Contul pus în funcțiune de manager e considerat confirmat: operatorul fără e-mail n-are ce confirma.
+	if _, err := tx.Exec(`
+		UPDATE users SET password_hash = $2, must_change_password = TRUE, email_confirmed = TRUE, updated_at = NOW()
+		WHERE id = $1`, id, passwordHash); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND NOT revoked`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func upsertOperatorProfile(tx *sql.Tx, userID int64, operator *domain.Operator) error {
 	_, err := tx.Exec(`
 		INSERT INTO user_profiles (user_id, first_name, last_name, phone, notes, work_hours_per_day, hourly_rate)
@@ -203,7 +227,7 @@ func upsertOperatorProfile(tx *sql.Tx, userID int64, operator *domain.Operator) 
 		operator.WorkHoursPerDay,
 		operator.HourlyRate,
 	)
-	return err
+	return mapEmailTaken(err)
 }
 
 // placeholderEmail generează o adresă tehnică unică pentru un operator fără e-mail.
@@ -218,6 +242,9 @@ func placeholderEmail() (string, error) {
 func mapEmailTaken(err error) error {
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+		if pqErr.Constraint == "user_profiles_phone_key_unique" {
+			return repository.ErrPhoneTaken
+		}
 		return repository.ErrEmailTaken
 	}
 	return err

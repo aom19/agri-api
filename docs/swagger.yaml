@@ -930,6 +930,10 @@ definitions:
     - OperationTypeSupplyTransport
   domain.Operator:
     properties:
+      can_log_in:
+        description: 'CanLogIn: contul e activ, are parolă și un telefon sau e-mail
+          cu care intră (T68).'
+        type: boolean
       email:
         description: Email este gol când contul are doar o adresă tehnică.
         type: string
@@ -943,6 +947,9 @@ definitions:
         type: integer
       last_name:
         type: string
+      must_change_password:
+        description: 'MustChangePassword: are încă parola provizorie pusă de manager.'
+        type: boolean
       name:
         type: string
       notes:
@@ -2503,6 +2510,10 @@ definitions:
         type: string
       notes:
         type: string
+      password:
+        description: 'Password: parola provizorie (T68), doar la creare; operatorul
+          o schimbă la prima intrare.'
+        type: string
       phone:
         type: string
       work_hours_per_day:
@@ -2544,6 +2555,13 @@ definitions:
         items:
           $ref: '#/definitions/domain.DashboardCard'
         type: array
+    type: object
+  handlers.OperatorPasswordRequest:
+    properties:
+      password:
+        type: string
+    required:
+    - password
     type: object
   handlers.UpdateMachineRequest:
     properties:
@@ -2593,6 +2611,10 @@ definitions:
       last_name:
         type: string
       notes:
+        type: string
+      password:
+        description: 'Password: parola provizorie (T68), doar la creare; operatorul
+          o schimbă la prima intrare.'
         type: string
       phone:
         type: string
@@ -3170,7 +3192,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Credențiale
+      - description: 'Credențiale: e-mail sau telefon (T68)'
         in: body
         name: body
         required: true
@@ -3179,6 +3201,8 @@ paths:
             email:
               type: string
             password:
+              type: string
+            phone:
               type: string
           type: object
       produces:
@@ -5156,6 +5180,50 @@ paths:
       security:
       - BearerAuth: []
       summary: Reactivare operator
+      tags:
+      - operators
+  /operators/{id}/password:
+    put:
+      consumes:
+      - application/json
+      description: Operatorul intră cu telefonul (sau e-mailul) și parola asta, apoi
+        e obligat s-o schimbe. Sesiunile lui deschise se închid.
+      parameters:
+      - description: ID operator
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Parola provizorie
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.OperatorPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.Operator'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Parolă provizorie operator
       tags:
       - operators
   /profile:

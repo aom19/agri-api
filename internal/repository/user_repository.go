@@ -7,6 +7,9 @@ type UserRepository interface {
 	// List: căutare (e-mail, rol) și paginare opțională.
 	List(filter domain.ListFilter, page *domain.PageRequest) ([]domain.User, int, error)
 	GetByEmail(email string) (*domain.User, error)
+	// GetByPhone caută contul activ după numărul de telefon din profil, în orice formă scris
+	// („+40 722 123 456”, „0722123456”); nil, nil dacă nu există (T68).
+	GetByPhone(phone string) (*domain.User, error)
 	GetByID(id int64) (*domain.User, error)
 	Create(user *domain.User) error
 	Update(user *domain.User) error

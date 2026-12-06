@@ -34,6 +34,23 @@ type Operator struct {
 	WorkHoursPerDay *float64 `json:"work_hours_per_day,omitempty"`
 	// HourlyRate: tariful pe oră, în lei, pentru manopera din costul lucrărilor (T77).
 	HourlyRate *float64 `json:"hourly_rate,omitempty"`
+	// CanLogIn: contul e activ, are parolă și un telefon sau e-mail cu care intră (T68).
+	CanLogIn bool `json:"can_log_in"`
+	// MustChangePassword: are încă parola provizorie pusă de manager.
+	MustChangePassword bool `json:"must_change_password"`
+	// TemporaryPassword: parola provizorie dată la creare (doar în cerere, nu se întoarce).
+	TemporaryPassword string `json:"-"`
+}
+
+// PhoneDigits numără cifrele numărului de telefon, oricum ar fi scris.
+func PhoneDigits(phone string) int {
+	n := 0
+	for _, r := range phone {
+		if r >= '0' && r <= '9' {
+			n++
+		}
+	}
+	return n
 }
 
 // FullName este numele afișat: prenume + nume.

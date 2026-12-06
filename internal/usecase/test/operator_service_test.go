@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"agri-api/internal/auth"
 	"errors"
 	"testing"
 
@@ -56,21 +57,29 @@ func TestOperatorService_Create(t *testing.T) {
 	svc := usecase.NewOperatorService(repo)
 
 	for name, in := range map[string]*domain.Operator{
-		"nil":            nil,
-		"fără prenume":   {LastName: "Popescu"},
-		"adresă tehnică": {FirstName: "Ion", Email: "operator-1@fara-email.local"},
+		"nil":                 nil,
+		"fără prenume":        {LastName: "Popescu"},
+		"adresă tehnică":      {FirstName: "Ion", Email: "operator-1@fara-email.local"},
+		"telefon scurt":       {FirstName: "Ion", Phone: "0700"},
+		"parolă scurtă":       {FirstName: "Ion", Phone: "0700 000 100", TemporaryPassword: "scurt"},
+		"parolă fără telefon": {FirstName: "Ion", TemporaryPassword: "Provizoriu1"},
 	} {
 		if _, err := svc.CreateOperator(in); !errors.Is(err, usecase.ErrOperatorInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 
-	created, err := svc.CreateOperator(&domain.Operator{FirstName: "Ion", Phone: "0700"})
+	var storedHash string
+	repo.setTemporaryPassword = func(_ int64, hash string) error { storedHash = hash; return nil }
+	created, err := svc.CreateOperator(&domain.Operator{FirstName: "Ion", Phone: "0700 000 100", TemporaryPassword: "Provizoriu1"})
 	if err != nil {
 		t.Fatalf("eroare neașteptată: %v", err)
 	}
-	if created.ID != 1 || created.Status != domain.OperatorStatusActive || created.Phone != "0700" {
+	if created.ID != 1 || created.Status != domain.OperatorStatusActive || created.Phone != "0700 000 100" {
 		t.Errorf("operator creat greșit: %+v", created)
+	}
+	if !auth.CheckPasswordHash("Provizoriu1", storedHash) {
+		t.Error("parola provizorie se salvează ca hash")
 	}
 
 	repo.create = func(*domain.Operator) error { return repository.ErrEmailTaken }

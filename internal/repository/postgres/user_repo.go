@@ -52,6 +52,21 @@ func (r *UserRepo) GetByEmail(email string) (*domain.User, error) {
 	return &u, err
 }
 
+func (r *UserRepo) GetByPhone(phone string) (*domain.User, error) {
+	query := `
+		SELECT u.id, u.email, u.password_hash, u.email_confirmed, u.must_change_password, u.role_id, COALESCE(ro.code, ''), COALESCE(ro.name, '')
+		FROM users u
+		JOIN user_profiles up ON up.user_id = u.id
+		LEFT JOIN roles ro ON ro.id = u.role_id
+		WHERE up.phone_key = phone_key($1) AND u.deleted_at IS NULL`
+	var u domain.User
+	err := r.db.QueryRow(query, phone).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.EmailConfirmed, &u.MustChangePassword, &u.RoleID, &u.RoleCode, &u.RoleName)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return &u, err
+}
+
 func (r *UserRepo) GetByID(id int64) (*domain.User, error) {
 	query := `
 		SELECT u.id, u.email, u.password_hash, u.email_confirmed, u.must_change_password, u.role_id, COALESCE(ro.code, ''), COALESCE(ro.name, '')

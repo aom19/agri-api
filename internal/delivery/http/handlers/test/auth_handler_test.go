@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"agri-api/internal/delivery/http/handlers"
@@ -16,9 +17,14 @@ import (
 type userRepoStub struct {
 	repository.UserRepository
 	created *domain.User
+	phones  []string
 }
 
 func (m *userRepoStub) GetByEmail(string) (*domain.User, error) { return nil, nil }
+func (m *userRepoStub) GetByPhone(phone string) (*domain.User, error) {
+	m.phones = append(m.phones, phone)
+	return nil, nil
+}
 func (m *userRepoStub) Create(u *domain.User) error {
 	u.ID = 1
 	m.created = u
@@ -54,5 +60,28 @@ func TestAuthHandler_Register_IgnoresRole(t *testing.T) {
 	}
 	if len(roles.requested) != 1 || roles.requested[0] != "viewer" {
 		t.Errorf("roluri cerute: %v", roles.requested)
+	}
+}
+
+// T68: login-ul primește e-mailul sau telefonul; cu telefonul caută după telefon și spune
+// „Telefon sau parolă incorectă”; fără niciunul, cererea e invalidă.
+func TestAuthHandler_Login_WithPhone(t *testing.T) {
+	users := &userRepoStub{}
+	svc := usecase.NewAuthService(users, &roleRepoStub{}, nil, nil, nil, nil, "")
+	r := gin.New()
+	r.POST("/login", handlers.NewAuthHandler(svc).Login)
+
+	rec := do(t, r, http.MethodPost, "/login", `{"phone":"0744 555 666","password":"Provizoriu1"}`)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "Telefon sau parolă incorectă") {
+		t.Errorf("telefon necunoscut: %d %s", rec.Code, rec.Body)
+	}
+	if len(users.phones) != 1 || users.phones[0] != "0744 555 666" {
+		t.Errorf("căutat după telefon: %v", users.phones)
+	}
+	if rec := do(t, r, http.MethodPost, "/login", `{"password":"Provizoriu1"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("fără e-mail și telefon: %d", rec.Code)
+	}
+	if rec := do(t, r, http.MethodPost, "/login", `{"email":"nu-e-email","password":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("e-mail invalid: %d", rec.Code)
 	}
 }
