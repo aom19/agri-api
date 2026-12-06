@@ -524,6 +524,10 @@ definitions:
         type: string
       fuel_type:
         $ref: '#/definitions/domain.FuelType'
+      hourly_rate:
+        description: 'HourlyRate: costul pe oră de lucru, fără motorină (amortizare,
+          întreținere), în lei (T77).'
+        type: number
       id:
         type: integer
       model:
@@ -896,6 +900,10 @@ definitions:
         type: string
       first_name:
         type: string
+      hourly_rate:
+        description: 'HourlyRate: tariful pe oră, în lei, pentru manopera din costul
+          lucrărilor (T77).'
+        type: number
       id:
         type: integer
       last_name:
@@ -1049,6 +1057,8 @@ definitions:
     type: object
   domain.ReportCropStat:
     properties:
+      consumables_cost:
+        type: number
       cost_per_ha:
         type: number
       crop_id:
@@ -1061,11 +1071,21 @@ definitions:
         type: number
       fields_count:
         type: integer
+      fuel_cost:
+        type: number
+      labour_cost:
+        type: number
+      machine_cost:
+        type: number
       planted_area_ha:
         type: number
       production_total:
         type: number
+      profit:
+        type: number
       real_cost:
+        type: number
+      revenue:
         type: number
       yield_per_ha:
         type: number
@@ -1093,15 +1113,27 @@ definitions:
     type: object
   domain.ReportCropsTotals:
     properties:
+      consumables_cost:
+        type: number
       estimated_cost:
         type: number
       fields_count:
         type: integer
+      fuel_cost:
+        type: number
+      labour_cost:
+        type: number
+      machine_cost:
+        type: number
       planted_area_ha:
         type: number
       production_total:
         type: number
+      profit:
+        type: number
       real_cost:
+        type: number
+      revenue:
         type: number
       yield_per_ha:
         type: number
@@ -1110,6 +1142,8 @@ definitions:
     properties:
       closed_at:
         type: string
+      consumables_cost:
+        type: number
       cost_per_ha:
         type: number
       created_at:
@@ -1128,6 +1162,8 @@ definitions:
         type: string
       field_name:
         type: string
+      fuel_cost:
+        type: number
       harvest_recorded_at:
         type: string
       harvest_recorded_quantity:
@@ -1136,6 +1172,10 @@ definitions:
         type: string
       id:
         type: integer
+      labour_cost:
+        type: number
+      machine_cost:
+        type: number
       notes:
         type: string
       operations_count:
@@ -1146,7 +1186,11 @@ definitions:
         type: string
       production_total:
         type: number
+      profit:
+        type: number
       real_cost:
+        type: number
+      revenue:
         type: number
       season_end:
         type: string
@@ -2344,6 +2388,11 @@ definitions:
         type: string
       fuel_type:
         $ref: '#/definitions/domain.FuelType'
+      hourly_rate:
+        description: 'HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă
+          = fără cost de utilaj.'
+        minimum: 0
+        type: number
       model:
         type: string
       name:
@@ -2369,6 +2418,10 @@ definitions:
         type: string
       first_name:
         type: string
+      hourly_rate:
+        description: 'HourlyRate: tariful pe oră, în lei (T77); lipsă = fără manoperă
+          în cost.'
+        type: number
       last_name:
         type: string
       notes:
@@ -2423,6 +2476,11 @@ definitions:
         type: string
       fuel_type:
         $ref: '#/definitions/domain.FuelType'
+      hourly_rate:
+        description: 'HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă
+          = fără cost de utilaj.'
+        minimum: 0
+        type: number
       model:
         type: string
       name:
@@ -2451,6 +2509,10 @@ definitions:
         type: string
       first_name:
         type: string
+      hourly_rate:
+        description: 'HourlyRate: tariful pe oră, în lei (T77); lipsă = fără manoperă
+          în cost.'
+        type: number
       last_name:
         type: string
       notes:

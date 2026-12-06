@@ -22,6 +22,8 @@ type ReportRepository interface {
 	GetRealConsumption(filter domain.ReportFilter) ([]domain.ReportResourceConsumption, error)
 	GetMovementTotals(filter domain.ReportFilter) (*domain.ReportMovementTotals, error)
 	GetFieldCropRows(seasonID int64, fieldID string) ([]domain.ReportFieldCropRow, error)
+	// GetHarvestSales: încasările din vânzările resurselor de recoltă în sezon, pe resursă (T77).
+	GetHarvestSales(seasonID int64) (map[int64]float64, error)
 	// GetCompareName întoarce numele operatorului sau al mașinii (inclusiv arhivate); "" dacă nu există.
 	GetCompareName(kind domain.ReportCompareKind, id int64) (string, error)
 }

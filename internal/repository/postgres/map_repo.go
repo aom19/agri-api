@@ -225,14 +225,29 @@ func (repo *MapRepo) ListFieldWorks(fieldID string, limit int) ([]domain.MapFiel
 		return works, nil
 	}
 
-	// Consumurile = ieșirile din stoc ale lucrării, aceeași sursă ca stocul și rapoartele.
+	// Consumurile = ieșirile din stoc ale lucrării, aceeași sursă ca stocul și rapoartele, plus
+	// motorina atribuită din alimentări (T62), pe combustibilul ultimei alimentări a utilajelor.
 	resRows, err := repo.db.Query(`
 		SELECT sm.field_operation_id, r.id, r.name, -SUM(sm.quantity_delta), r.unit, SUM(sm.total_cost)
 		FROM stock_movements sm
 		JOIN resources r       ON r.id = sm.resource_id
 		WHERE sm.movement_type = 'out' AND sm.field_operation_id = ANY($1)
 		GROUP BY sm.field_operation_id, r.id, r.name, r.unit
-		ORDER BY r.name`, pq.Array(ids))
+		UNION ALL
+		SELECT fo.id, fr.id, fr.name, ofu.liters, fr.unit, ofu.cost
+		FROM field_operations fo
+		CROSS JOIN LATERAL operation_fuel(fo.id) ofu
+		CROSS JOIN LATERAL (
+			SELECT r.id, r.name, r.unit
+			FROM machine_refuels mr
+			JOIN field_operation_crews c ON c.machine_id = mr.machine_id AND c.field_operation_id = fo.id
+			JOIN resources r ON r.id = mr.resource_id
+			WHERE mr.cancelled_at IS NULL
+			ORDER BY mr.refueled_at DESC
+			LIMIT 1
+		) fr
+		WHERE fo.id = ANY($1) AND ofu.liters IS NOT NULL AND `+legacyFuelExpr+` IS NULL
+		ORDER BY 3`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
