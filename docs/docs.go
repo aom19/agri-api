@@ -490,7 +490,7 @@ const docTemplate = `{
                 "summary": "Login",
                 "parameters": [
                     {
-                        "description": "Credențiale",
+                        "description": "Credențiale: e-mail sau telefon (T68)",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -501,6 +501,9 @@ const docTemplate = `{
                                     "type": "string"
                                 },
                                 "password": {
+                                    "type": "string"
+                                },
+                                "phone": {
                                     "type": "string"
                                 }
                             }
@@ -3633,6 +3636,74 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/operators/{id}/password": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Operatorul intră cu telefonul (sau e-mailul) și parola asta, apoi e obligat s-o schimbe. Sesiunile lui deschise se închid.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "operators"
+                ],
+                "summary": "Parolă provizorie operator",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID operator",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Parola provizorie",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.OperatorPasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Operator"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "properties": {
@@ -7591,6 +7662,10 @@ const docTemplate = `{
         "domain.Operator": {
             "type": "object",
             "properties": {
+                "can_log_in": {
+                    "description": "CanLogIn: contul e activ, are parolă și un telefon sau e-mail cu care intră (T68).",
+                    "type": "boolean"
+                },
                 "email": {
                     "description": "Email este gol când contul are doar o adresă tehnică.",
                     "type": "string"
@@ -7607,6 +7682,10 @@ const docTemplate = `{
                 },
                 "last_name": {
                     "type": "string"
+                },
+                "must_change_password": {
+                    "description": "MustChangePassword: are încă parola provizorie pusă de manager.",
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"
@@ -9874,6 +9953,10 @@ const docTemplate = `{
                 "notes": {
                     "type": "string"
                 },
+                "password": {
+                    "description": "Password: parola provizorie (T68), doar la creare; operatorul o schimbă la prima intrare.",
+                    "type": "string"
+                },
                 "phone": {
                     "type": "string"
                 },
@@ -9932,6 +10015,17 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/domain.DashboardCard"
                     }
+                }
+            }
+        },
+        "handlers.OperatorPasswordRequest": {
+            "type": "object",
+            "required": [
+                "password"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string"
                 }
             }
         },
@@ -10004,6 +10098,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "notes": {
+                    "type": "string"
+                },
+                "password": {
+                    "description": "Password: parola provizorie (T68), doar la creare; operatorul o schimbă la prima intrare.",
                     "type": "string"
                 },
                 "phone": {

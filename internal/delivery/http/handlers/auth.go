@@ -22,14 +22,15 @@ func NewAuthHandler(authService *usecase.AuthService) *AuthHandler {
 // @Tags         auth
 // @Accept       json
 // @Produce      json
-// @Param        body body object{email=string,password=string} true "Credențiale"
+// @Param        body body object{email=string,phone=string,password=string} true "Credențiale: e-mail sau telefon (T68)"
 // @Success      200 {object} object{access_token=string,refresh_token=string,must_change_password=bool}
 // @Failure      400 {object} object{errors=object}
 // @Failure      401 {object} object{error=string}
 // @Router       /auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req struct {
-		Email    string `json:"email" binding:"required,email"`
+		Email    string `json:"email" binding:"required_without=Phone,omitempty,email"`
+		Phone    string `json:"phone" binding:"required_without=Email"`
 		Password string `json:"password" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -37,10 +38,22 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	result, err := h.authService.LoginWithResult(req.Email, req.Password)
+	var (
+		result *usecase.LoginResult
+		err    error
+	)
+	if req.Email != "" {
+		result, err = h.authService.LoginWithResult(req.Email, req.Password)
+	} else {
+		result, err = h.authService.LoginByPhone(req.Phone, req.Password)
+	}
 	if err != nil {
 		if errors.Is(err, usecase.ErrEmailNotConfirmed) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Contul nu este confirmat. Verifică emailul pentru link-ul de activare."})
+			return
+		}
+		if req.Email == "" {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Telefon sau parolă incorectă"})
 			return
 		}
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Email sau parolă incorectă"})

@@ -13,7 +13,7 @@ Doar pentru dezvoltare, pe baza locală.
 
 `farm/ferma.sql` e generat de `python3 seeds/farm/generate.py` (determinist; nu edita fișierul SQL). Ferma: 36 de
 parcele (~447 ha) lângă Cantemir, 5 culturi în asolament, 8 utilaje, 13 echipamente, 6 operatori (Ion, Vasile și
-Elena sunt conturile de test; Gheorghe Lungu, Nicolae Cebotari și Andrei Bivol n-au cont utilizabil). Sezonul
+Elena sunt conturile de test; Gheorghe Lungu, Nicolae Cebotari și Andrei Bivol n-au cont utilizabil până când managerul le pune o parolă provizorie din Operatori, T68). Sezonul
 2025/2026 e complet; sezonul 2026/2027 are lucrările de toamnă, o arătură în lucru și două planificate.
 „Azi” pentru fermă e 6.12.2026 (`TODAY` în generator).
 
@@ -33,6 +33,11 @@ Toate au parola **`AgriTest2026!`**, e-mailul confirmat și nu cer schimbarea pa
 | operator | `operator2@agrierp.test` | Vasile Operator |
 | operator | `operator3@agrierp.test` | Elena Operator |
 | viewer | `viewer@agrierp.test` | Victor Vizitator |
+| operator | fără e-mail, telefon **`0700 000 014`** | Petru Telefon |
+
+Petru Telefon (T68) e operatorul fără e-mail: la autentificare scrie numărul de telefon în loc de
+e-mail (merge și `+40 700 000 014`). Ceilalți au și ei telefon în profil (`0700 000 001`, `011`–`013`)
+și pot intra la fel.
 
 Rularea din nou a scriptului readuce conturile la starea de mai sus (rol, parolă, cont activ).
 În frontend, când rulează în modul de dezvoltare (`npm run dev`), pagina de autentificare are

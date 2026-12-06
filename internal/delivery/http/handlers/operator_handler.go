@@ -30,19 +30,27 @@ type CreateOperatorRequest struct {
 	WorkHoursPerDay *float64 `json:"work_hours_per_day"`
 	// HourlyRate: tariful pe oră, în lei (T77); lipsă = fără manoperă în cost.
 	HourlyRate *float64 `json:"hourly_rate"`
+	// Password: parola provizorie (T68), doar la creare; operatorul o schimbă la prima intrare.
+	Password string `json:"password"`
 }
 
 type UpdateOperatorRequest = CreateOperatorRequest
 
+// OperatorPasswordRequest: parola provizorie pusă de manager (T68).
+type OperatorPasswordRequest struct {
+	Password string `json:"password" binding:"required"`
+}
+
 func (req CreateOperatorRequest) toOperator() *domain.Operator {
 	return &domain.Operator{
-		FirstName:       req.FirstName,
-		LastName:        req.LastName,
-		Phone:           req.Phone,
-		Email:           req.Email,
-		Notes:           req.Notes,
-		WorkHoursPerDay: req.WorkHoursPerDay,
-		HourlyRate:      req.HourlyRate,
+		FirstName:         req.FirstName,
+		LastName:          req.LastName,
+		Phone:             req.Phone,
+		Email:             req.Email,
+		Notes:             req.Notes,
+		WorkHoursPerDay:   req.WorkHoursPerDay,
+		HourlyRate:        req.HourlyRate,
+		TemporaryPassword: req.Password,
 	}
 }
 
@@ -92,7 +100,8 @@ func (h *OperatorHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	operator, err := h.service.CreateOperator(req.toOperator())
+	toCreate := req.toOperator()
+	operator, err := h.service.CreateOperator(toCreate)
 	if err != nil {
 		c.JSON(operatorErrorStatus(err), gin.H{"error": err.Error()})
 		return
@@ -102,7 +111,45 @@ func (h *OperatorHandler) Create(c *gin.Context) {
 		"name":   operator.Name,
 		"email":  operator.Email,
 		"status": string(operator.Status),
+		// doar faptul că s-a pus o parolă, niciodată parola
+		"temporary_password": toCreate.TemporaryPassword != "",
 	})
+}
+
+// SetPassword pune o parolă provizorie operatorului (T68)
+// @Summary      Parolă provizorie operator
+// @Description  Operatorul intră cu telefonul (sau e-mailul) și parola asta, apoi e obligat s-o schimbe. Sesiunile lui deschise se închid.
+// @Tags         operators
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path int true "ID operator"
+// @Param        body body OperatorPasswordRequest true "Parola provizorie"
+// @Success      200 {object} domain.Operator
+// @Failure      400 {object} object{error=string}
+// @Failure      404 {object} object{error=string}
+// @Router       /operators/{id}/password [put]
+func (h *OperatorHandler) SetPassword(c *gin.Context) {
+	id := c.Param("id")
+	operatorID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid operator ID"})
+		return
+	}
+	var req OperatorPasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "parola provizorie lipsește"})
+		return
+	}
+	operator, err := h.service.SetTemporaryPassword(operatorID, req.Password)
+	if err != nil {
+		c.JSON(operatorErrorStatus(err), gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, operator)
+	if h.audit != nil {
+		h.audit.Log("operator", id, "set_password", currentActorID(c), map[string]interface{}{"name": operator.Name})
+	}
 }
 
 // GetAll returnează toți operatorii

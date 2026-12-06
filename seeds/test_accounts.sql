@@ -17,6 +17,8 @@ INSERT INTO test_accounts VALUES
     ('operator1@agrierp.test', 'operator', 'Ion',    'Operator',  '+40 700 000 011'),
     ('operator2@agrierp.test', 'operator', 'Vasile', 'Operator',  '+40 700 000 012'),
     ('operator3@agrierp.test', 'operator', 'Elena',  'Operator',  '+40 700 000 013'),
+    -- T68: operator fără e-mail, intră cu telefonul 0700 000 014 (adresa tehnică nu e un login)
+    ('operator-telefon@fara-email.local', 'operator', 'Petru', 'Telefon', '+40 700 000 014'),
     ('viewer@agrierp.test',    'viewer',   'Victor', 'Vizitator', NULL);
 
 -- hash bcrypt (cost 12) pentru AgriTest2026!

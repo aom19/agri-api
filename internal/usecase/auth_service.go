@@ -91,10 +91,27 @@ func (service *AuthService) Login(email, password string) (string, string, error
 
 // LoginWithResult autentifică utilizatorul; o sesiune nouă le revocă pe cele vechi.
 func (service *AuthService) LoginWithResult(email, password string) (*LoginResult, error) {
+	if domain.IsPlaceholderEmail(email) {
+		return nil, errors.New("invalid credentials")
+	}
 	user, err := service.users.GetByEmail(email)
 	if err != nil {
 		return nil, err
 	}
+	return service.login(user, password)
+}
+
+// LoginByPhone autentifică după numărul de telefon din profil (T68): operatorii fără e-mail
+// intră cu telefonul și parola provizorie pusă de manager.
+func (service *AuthService) LoginByPhone(phone, password string) (*LoginResult, error) {
+	user, err := service.users.GetByPhone(phone)
+	if err != nil {
+		return nil, err
+	}
+	return service.login(user, password)
+}
+
+func (service *AuthService) login(user *domain.User, password string) (*LoginResult, error) {
 	if user == nil || !auth.CheckPasswordHash(password, user.PasswordHash) {
 		return nil, errors.New("invalid credentials")
 	}
@@ -337,8 +354,9 @@ func (service *AuthService) ChangePasswordWithSession(userID int64, oldPassword,
 		result.AccessToken, result.RefreshToken = access, refresh
 	}
 
-	// Trimite email de confirmare (non-blocant față de răspunsul HTTP)
-	if service.emailService != nil {
+	// Trimite email de confirmare (non-blocant față de răspunsul HTTP); operatorul fără e-mail
+	// (adresă tehnică, T68) n-are unde să-l primească.
+	if service.emailService != nil && !domain.IsPlaceholderEmail(user.Email) {
 		go func() { _ = service.emailService.SendPasswordChanged(user.Email) }()
 	}
 	return result, nil

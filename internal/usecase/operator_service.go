@@ -1,11 +1,15 @@
 package usecase
 
 import (
+	"agri-api/internal/auth"
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
 	"errors"
 	"strings"
 )
+
+// MinTemporaryPasswordLength: lungimea minimă a parolei provizorii (T68).
+const MinTemporaryPasswordLength = 8
 
 var (
 	ErrOperatorNotFound = errors.New("operator not found")
@@ -36,16 +40,64 @@ func (operatorService *OperatorService) GetOperatorByID(id int64) (*domain.Opera
 	return operatorService.operatorRepo.GetByID(id)
 }
 
-// CreateOperator creează contul și profilul operatorului. Contul nu are parolă utilizabilă:
-// operatorul primește acces când are un e-mail real și își setează parola.
+// CreateOperator creează contul și profilul operatorului. Cu parolă provizorie (T68), operatorul
+// intră imediat cu telefonul sau e-mailul; fără, contul nu are parolă utilizabilă.
 func (operatorService *OperatorService) CreateOperator(operator *domain.Operator) (*domain.Operator, error) {
 	if err := validateOperator(operator); err != nil {
 		return nil, err
 	}
+	password := operator.TemporaryPassword
+	if password != "" {
+		if err := validateTemporaryPassword(operator, password); err != nil {
+			return nil, err
+		}
+	}
 	if err := operatorService.operatorRepo.Create(operator); err != nil {
 		return nil, mapOperatorError(err)
 	}
+	if password != "" {
+		if err := operatorService.storeTemporaryPassword(operator.ID, password); err != nil {
+			return nil, err
+		}
+	}
 	return operatorService.operatorRepo.GetByID(operator.ID)
+}
+
+// SetTemporaryPassword pune o parolă provizorie operatorului (T68): o folosește la prima intrare,
+// cu telefonul sau e-mailul, și e obligat s-o schimbe. Sesiunile lui deschise se închid.
+func (operatorService *OperatorService) SetTemporaryPassword(id int64, password string) (*domain.Operator, error) {
+	operator, err := operatorService.operatorRepo.GetByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if operator == nil {
+		return nil, ErrOperatorNotFound
+	}
+	if err := validateTemporaryPassword(operator, password); err != nil {
+		return nil, err
+	}
+	if err := operatorService.storeTemporaryPassword(id, password); err != nil {
+		return nil, err
+	}
+	return operatorService.operatorRepo.GetByID(id)
+}
+
+func (operatorService *OperatorService) storeTemporaryPassword(id int64, password string) error {
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return operatorService.operatorRepo.SetTemporaryPassword(id, hash)
+}
+
+func validateTemporaryPassword(operator *domain.Operator, password string) error {
+	if len([]rune(password)) < MinTemporaryPasswordLength {
+		return errors.Join(ErrOperatorInvalid, errors.New("parola provizorie trebuie să aibă cel puțin 8 caractere"))
+	}
+	if strings.TrimSpace(operator.Phone) == "" && strings.TrimSpace(operator.Email) == "" {
+		return errors.Join(ErrOperatorInvalid, errors.New("adaugă întâi telefonul operatorului: cu el se autentifică"))
+	}
+	return nil
 }
 
 // UpdateOperator actualizează e-mailul contului și profilul operatorului.
@@ -112,12 +164,20 @@ func validateOperator(operator *domain.Operator) error {
 	if domain.IsPlaceholderEmail(operator.Email) {
 		return errors.Join(ErrOperatorInvalid, errors.New("adresa de e-mail nu este validă"))
 	}
+	if phone := strings.TrimSpace(operator.Phone); phone != "" {
+		if digits := domain.PhoneDigits(phone); digits < 6 || digits > 15 {
+			return errors.Join(ErrOperatorInvalid, errors.New("numărul de telefon nu este valid"))
+		}
+	}
 	return nil
 }
 
 func mapOperatorError(err error) error {
 	if errors.Is(err, repository.ErrEmailTaken) {
 		return errors.Join(ErrOperatorInvalid, errors.New("adresa de e-mail aparține altui cont"))
+	}
+	if errors.Is(err, repository.ErrPhoneTaken) {
+		return errors.Join(ErrOperatorInvalid, errors.New("numărul de telefon aparține altui cont"))
 	}
 	return err
 }

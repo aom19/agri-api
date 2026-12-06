@@ -256,6 +256,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.DELETE("/operators/:id", perm(permOperatorsWrite), operatorHandler.Delete)
 	api.PATCH("/operators/:id/disable", perm(permOperatorsWrite), operatorHandler.Disable)
 	api.PATCH("/operators/:id/enable", perm(permOperatorsWrite), operatorHandler.Enable)
+	api.PUT("/operators/:id/password", perm(permOperatorsWrite), operatorHandler.SetPassword)
 
 	// ─── Fields ───────────────────────────────────────────────────────────────
 	fieldHandler := handlers.NewFieldHandler(

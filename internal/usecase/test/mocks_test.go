@@ -117,6 +117,7 @@ type operatorRepoMock struct {
 	getByID   func(int64) (*domain.Operator, error)
 	update    func(int64, *domain.Operator) error
 	setActive func(int64, bool) error
+	setTemporaryPassword func(int64, string) error
 }
 
 func (m *operatorRepoMock) Create(x *domain.Operator) error {
@@ -150,6 +151,12 @@ func (m *operatorRepoMock) Update(id int64, x *domain.Operator) error {
 func (m *operatorRepoMock) SetActive(id int64, active bool) error {
 	if m.setActive != nil {
 		return m.setActive(id, active)
+	}
+	return nil
+}
+func (m *operatorRepoMock) SetTemporaryPassword(id int64, hash string) error {
+	if m.setTemporaryPassword != nil {
+		return m.setTemporaryPassword(id, hash)
 	}
 	return nil
 }
@@ -703,6 +710,7 @@ func (m *notificationRepoMock) createdCount() int {
 type userRepoMock struct {
 	getAll             func() ([]domain.User, error)
 	getByEmail         func(string) (*domain.User, error)
+	getByPhone         func(string) (*domain.User, error)
 	getByID            func(int64) (*domain.User, error)
 	create             func(*domain.User) error
 	update             func(*domain.User) error
@@ -731,6 +739,12 @@ func (m *userRepoMock) GetAll() ([]domain.User, error) {
 func (m *userRepoMock) GetByEmail(email string) (*domain.User, error) {
 	if m.getByEmail != nil {
 		return m.getByEmail(email)
+	}
+	return nil, nil
+}
+func (m *userRepoMock) GetByPhone(phone string) (*domain.User, error) {
+	if m.getByPhone != nil {
+		return m.getByPhone(phone)
 	}
 	return nil, nil
 }

@@ -8,6 +8,9 @@ import (
 // ErrEmailTaken: adresa de e-mail aparține deja altui cont.
 var ErrEmailTaken = errors.New("email already in use")
 
+// ErrPhoneTaken: numărul de telefon aparține deja altui cont (cu el se face autentificarea, T68).
+var ErrPhoneTaken = errors.New("phone already in use")
+
 // OperatorRepository lucrează pe utilizatorii cu rolul `operator` (users + user_profiles).
 type OperatorRepository interface {
 	GetAll() ([]domain.Operator, error)
@@ -20,4 +23,7 @@ type OperatorRepository interface {
 	Update(id int64, operator *domain.Operator) error
 	// SetActive activează sau dezactivează contul.
 	SetActive(id int64, active bool) error
+	// SetTemporaryPassword pune parola provizorie (hash), cerută schimbată la prima intrare, și
+	// închide sesiunile deschise ale contului (T68).
+	SetTemporaryPassword(id int64, passwordHash string) error
 }
