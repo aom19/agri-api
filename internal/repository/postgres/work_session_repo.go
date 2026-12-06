@@ -194,6 +194,47 @@ func (repo *WorkSessionRepo) ListOpen() ([]domain.OpenWorkSession, error) {
 	return sessions, rows.Err()
 }
 
+func (repo *WorkSessionRepo) Overlaps(tx *sql.Tx, operationID int64, startedAt, endedAt time.Time, excludeID int64) (bool, error) {
+	var overlaps bool
+	err := tx.QueryRow(`
+		SELECT EXISTS (
+			SELECT 1 FROM field_operation_sessions
+			WHERE field_operation_id = $1 AND id <> $4
+			  AND started_at < $3 AND COALESCE(ended_at, 'infinity'::timestamptz) > $2)`,
+		operationID, startedAt, endedAt, excludeID).Scan(&overlaps)
+	return overlaps, err
+}
+
+func (repo *WorkSessionRepo) ProgressAround(tx *sql.Tx, operationID int64, at time.Time) (*int, *int, error) {
+	var before, after sql.NullInt64
+	err := tx.QueryRow(`
+		SELECT
+			(SELECT MAX(progress_percent) FROM field_operation_sessions WHERE field_operation_id = $1 AND started_at < $2),
+			(SELECT MIN(progress_percent) FROM field_operation_sessions WHERE field_operation_id = $1 AND started_at > $2)`,
+		operationID, at).Scan(&before, &after)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nullIntPtr(before), nullIntPtr(after), nil
+}
+
+func (repo *WorkSessionRepo) AddClosed(tx *sql.Tx, operationID int64, startedAt, endedAt time.Time, progress *int, by *int64) (int64, error) {
+	var id int64
+	if err := tx.QueryRow(`
+		INSERT INTO field_operation_sessions (field_operation_id, started_at, ended_at, progress_percent, started_by, ended_by)
+		VALUES ($1, $2, $3, $4, $5, $5)
+		RETURNING id`, operationID, startedAt, endedAt, progress, by).Scan(&id); err != nil {
+		return 0, err
+	}
+	_, err := tx.Exec(`
+		UPDATE field_operations SET
+			status          = CASE WHEN status = 'planned' THEN 'in_progress' ELSE status END,
+			actual_start_at = LEAST(COALESCE(actual_start_at, $2), $2),
+			updated_at      = NOW()
+		WHERE id = $1 AND deleted_at IS NULL`, operationID, startedAt)
+	return id, err
+}
+
 func (repo *WorkSessionRepo) Review(sessionID int64, startedAt, endedAt time.Time) error {
 	_, err := repo.db.Exec(`
 		UPDATE field_operation_sessions SET

@@ -89,6 +89,16 @@ func (service *FieldOperationCompletionService) complete(
 	endAt := time.Now()
 	if completion.ActualEndAt != nil {
 		endAt = *completion.ActualEndAt
+	} else {
+		// fără zi deschisă, lucrarea s-a terminat la sfârșitul ultimei zile de lucru (T72):
+		// „Am terminat” apăsat a doua zi sau zile introduse în urmă
+		last, err := service.ops.LastWorkEnd(existing.ID)
+		if err != nil {
+			return nil, err
+		}
+		if last != nil {
+			endAt = *last
+		}
 	}
 	if existing.ActualStartAt != nil && endAt.Before(*existing.ActualStartAt) {
 		return nil, fmt.Errorf("%w: sfârșitul real este înaintea pornirii", ErrFieldOperationNotCompletable)
@@ -165,7 +175,9 @@ func (service *FieldOperationCompletionService) complete(
 			return fmt.Errorf("%w: „%s” nu se scade la finalizare: combustibilul vine din alimentări", ErrFieldOperationNotCompletable, lock.ResourceName)
 		}
 		operationID := existing.ID
-		movement, err := buildMovement(lock, systemMovement(domain.ReasonConsumption, domain.StockMovementOut, usage.Quantity, &operationID, notes, actorID))
+		spec := systemMovement(domain.ReasonConsumption, domain.StockMovementOut, usage.Quantity, &operationID, notes, actorID)
+		spec.OperationDate = endAt.In(farmLocation()).Format("2006-01-02")
+		movement, err := buildMovement(lock, spec)
 		if err != nil {
 			return fmt.Errorf("resursa #%d: %w", usage.ResourceID, err)
 		}

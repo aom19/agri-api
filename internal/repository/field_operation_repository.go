@@ -102,6 +102,8 @@ type FieldOperationRepository interface {
 	// WorkedHoursSinceMeter sunt orele lucrate pe lucrare (din zilele de lucru, T61) după ultima
 	// citire de pe bord a utilajului: orele dinainte sunt deja în citire.
 	WorkedHoursSinceMeter(tx *sql.Tx, id, machineID int64) (float64, error)
+	// LastWorkEnd: sfârșitul ultimei zile de lucru, când nu e niciuna deschisă; altfel nil (T72).
+	LastWorkEnd(id int64) (*time.Time, error)
 	// AddMachineHours adaugă ore de funcționare la mașină, în tranzacția dată.
 	AddMachineHours(tx *sql.Tx, machineID int64, hours float64) error
 	// SetCrewHours reține orele corectate ale utilajului unui echipaj de sprijin.

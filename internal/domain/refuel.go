@@ -43,6 +43,14 @@ type RefuelInput struct {
 	ActorID    *int64
 }
 
+// RefuelCorrection: momentul corect al alimentării și citirea de bord (nil = fără citire). Litrii
+// și utilajul nu se corectează: o alimentare greșită se anulează și se trece din nou (T72).
+type RefuelCorrection struct {
+	RefueledAt time.Time
+	HourMeter  *float64
+	ActorID    *int64
+}
+
 // RefuelFilter: utilaj, resursă, interval [From, To) și dacă se includ alimentările anulate.
 type RefuelFilter struct {
 	MachineID        int64

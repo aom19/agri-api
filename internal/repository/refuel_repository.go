@@ -21,9 +21,11 @@ type RefuelRepository interface {
 	// GetMachine întoarce utilajul; nil dacă nu există sau e șters.
 	GetMachine(tx *sql.Tx, machineID int64) (*RefuelMachine, error)
 	Insert(tx *sql.Tx, refuel *domain.Refuel) error
-	// MeterBounds întoarce citirile de bord vecine momentului dat (alimentări neanulate): ultima
-	// dinainte și prima de după; nil unde nu există.
-	MeterBounds(tx *sql.Tx, machineID int64, at time.Time) (before, after *float64, err error)
+	// MeterBounds întoarce citirile de bord vecine momentului dat (alimentări neanulate, fără
+	// excludeID): ultima dinainte și prima de după; nil unde nu există.
+	MeterBounds(tx *sql.Tx, machineID int64, at time.Time, excludeID int64) (before, after *float64, err error)
+	// Correct mută alimentarea la alt moment, cu altă citire de bord, și data mișcării de stoc (T72).
+	Correct(tx *sql.Tx, id int64, at time.Time, hourMeter *float64) error
 	// SetMachineMeter pune contorul utilajului la citirea de pe bord (T61).
 	SetMachineMeter(tx *sql.Tx, machineID int64, hours float64) error
 	// LockForCancel citește alimentarea cu FOR UPDATE; nil dacă nu există.

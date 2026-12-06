@@ -26,4 +26,13 @@ type WorkSessionRepository interface {
 	ListOpen() ([]domain.OpenWorkSession, error)
 	// Review corectează orele unei zile de lucru închise și o scoate din „de verificat”.
 	Review(sessionID int64, startedAt, endedAt time.Time) error
+	// Overlaps: o altă zi de lucru a lucrării (fără excludeID; cea deschisă, până la infinit) se
+	// suprapune cu intervalul dat.
+	Overlaps(tx *sql.Tx, operationID int64, startedAt, endedAt time.Time, excludeID int64) (bool, error)
+	// ProgressAround: progresul cel mai mare al zilelor de dinainte de `at` și cel mai mic al
+	// zilelor de după; nil unde nu există.
+	ProgressAround(tx *sql.Tx, operationID int64, at time.Time) (before, after *int, err error)
+	// AddClosed adaugă o zi de lucru trecută, deja închisă (T72); lucrarea planificată trece în
+	// lucru, iar pornirea ei reală devine cea mai veche zi.
+	AddClosed(tx *sql.Tx, operationID int64, startedAt, endedAt time.Time, progress *int, by *int64) (int64, error)
 }

@@ -417,6 +417,7 @@ type fieldOperationRepoMock struct {
 	complete               func(*sql.Tx, int64, domain.FieldOperationCompletion, time.Time) error
 	getTemplateResources   func(int64) ([]domain.TemplateResourceUsage, error)
 	addMachineHours        func(*sql.Tx, int64, float64) error
+	lastWorkEnd            func(id int64) (*time.Time, error)
 	workedHoursSinceMeter  func(*sql.Tx, int64, int64) (float64, error)
 	delete                 func(int64) error
 	getOverdueInProgress   func(time.Time) ([]dto.OverdueFieldOperation, error)
@@ -513,6 +514,12 @@ func (m *fieldOperationRepoMock) Complete(tx *sql.Tx, id int64, c domain.FieldOp
 func (m *fieldOperationRepoMock) GetTemplateResources(id int64) ([]domain.TemplateResourceUsage, error) {
 	if m.getTemplateResources != nil {
 		return m.getTemplateResources(id)
+	}
+	return nil, nil
+}
+func (m *fieldOperationRepoMock) LastWorkEnd(id int64) (*time.Time, error) {
+	if m.lastWorkEnd != nil {
+		return m.lastWorkEnd(id)
 	}
 	return nil, nil
 }

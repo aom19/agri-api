@@ -109,10 +109,20 @@ func main() {
 		log,
 		overdueInterval,
 	)
-	go overdueMonitor.Start(context.Background())
-
 	// T60: zilele de lucru uitate deschise se închid singure la sfârșitul programului
 	workSessionService := usecase.NewWorkSessionService(sqlDB, postgres.NewWorkSessionRepo(sqlDB), fieldOperationRepo)
+
+	// T72: ora simulată, doar în dezvoltare, ca depășirile și zilele uitate să se vadă fără să aștepți
+	if cfg.FakeNow != "" && cfg.AppEnv != "production" {
+		clock, err := usecase.FakeClock(cfg.FakeNow)
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+		log.Warnf("FAKE_NOW: monitoarele și zilele de lucru folosesc ora simulată %s", clock().Format(time.RFC3339))
+		overdueMonitor.WithClock(clock)
+		workSessionService.WithClock(clock)
+	}
+	go overdueMonitor.Start(context.Background())
 	go usecase.NewWorkSessionMonitor(workSessionService, notificationService, auditService, log, overdueInterval).
 		Start(context.Background())
 
