@@ -158,6 +158,10 @@ func TestWorkSessions_ThreeDayOperation(t *testing.T) {
 	if got.Status != "completed" || got.ProgressPercent != 100 || got.OpenSessionStartedAt != nil || got.WorkedHours != 29 {
 		t.Errorf("finalizată: %+v", got)
 	}
+	// T63: „Am terminat” = toată suprafața, nu cele 21 ha (70%) de la ultima oprire
+	if got.AreaCompletedHa == nil || *got.AreaCompletedHa != 30 {
+		t.Errorf("suprafața la finalizare: %v", got.AreaCompletedHa)
+	}
 }
 
 // Un operator cu program de 10 h: lucrarea de 07:00–17:00 încape într-o zi.
