@@ -32,6 +32,8 @@ type Machine struct {
 	Status             AssetStatus `json:"status"`
 	Notes              string      `json:"notes,omitempty"`
 	WorkingHours       *float64    `json:"working_hours,omitempty"`
+	// HourlyRate: costul pe oră de lucru, fără motorină (amortizare, întreținere), în lei (T77).
+	HourlyRate *float64 `json:"hourly_rate,omitempty"`
 	Auditfields
 }
 

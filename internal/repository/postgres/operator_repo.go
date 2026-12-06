@@ -59,7 +59,8 @@ const operatorSelect = `
 		u.email,
 		COALESCE(up.notes, ''),
 		u.deleted_at IS NULL,
-		up.work_hours_per_day::float8
+		up.work_hours_per_day::float8,
+		up.hourly_rate::float8
 	FROM users u
 	JOIN roles r ON r.id = u.role_id AND r.code = 'operator'
 	LEFT JOIN user_profiles up ON up.user_id = u.id`
@@ -69,7 +70,7 @@ func scanOperator(row interface{ Scan(...interface{}) error }) (*domain.Operator
 		o      domain.Operator
 		active bool
 	)
-	if err := row.Scan(&o.ID, &o.FirstName, &o.LastName, &o.Phone, &o.Email, &o.Notes, &active, &o.WorkHoursPerDay); err != nil {
+	if err := row.Scan(&o.ID, &o.FirstName, &o.LastName, &o.Phone, &o.Email, &o.Notes, &active, &o.WorkHoursPerDay, &o.HourlyRate); err != nil {
 		return nil, err
 	}
 	o.Name = o.FullName()
@@ -184,14 +185,15 @@ func (operatorRepo *OperatorRepo) SetActive(id int64, active bool) error {
 
 func upsertOperatorProfile(tx *sql.Tx, userID int64, operator *domain.Operator) error {
 	_, err := tx.Exec(`
-		INSERT INTO user_profiles (user_id, first_name, last_name, phone, notes, work_hours_per_day)
-		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6)
+		INSERT INTO user_profiles (user_id, first_name, last_name, phone, notes, work_hours_per_day, hourly_rate)
+		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, ''), $6, $7)
 		ON CONFLICT (user_id) DO UPDATE SET
 			first_name         = EXCLUDED.first_name,
 			last_name          = EXCLUDED.last_name,
 			phone              = EXCLUDED.phone,
 			notes              = EXCLUDED.notes,
 			work_hours_per_day = EXCLUDED.work_hours_per_day,
+			hourly_rate        = EXCLUDED.hourly_rate,
 			updated_at         = NOW()`,
 		userID,
 		strings.TrimSpace(operator.FirstName),
@@ -199,6 +201,7 @@ func upsertOperatorProfile(tx *sql.Tx, userID int64, operator *domain.Operator) 
 		strings.TrimSpace(operator.Phone),
 		strings.TrimSpace(operator.Notes),
 		operator.WorkHoursPerDay,
+		operator.HourlyRate,
 	)
 	return err
 }

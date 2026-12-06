@@ -54,13 +54,9 @@ const (
 
 // operationsWhere construiește condițiile comune pentru field_operations (alias fo),
 // cu parametri numerotați începând de la `start`. Rezultatul nu începe cu AND.
-// reportRealCostExpr: costul real = valoarea ieșirilor din stoc legate de operațiune plus
-// combustibilul din alimentări atribuit ei (T62).
-var reportRealCostExpr = `(COALESCE((
-			SELECT SUM(sm.total_cost)
-			FROM stock_movements sm
-			WHERE sm.field_operation_id = fo.id AND sm.movement_type = 'out'
-		), 0) + ` + refuelCostExpr + `)`
+// reportRealCostExpr: costul real = consumabile + combustibil (din alimentări, T62) + manoperă +
+// utilaj, din orele lucrate (T61) și tarifele pe oră (T77).
+var reportRealCostExpr = `(` + consumablesCostExpr + ` + ` + fuelCostExpr + ` + ` + labourCostExpr + ` + ` + machineCostExpr + `)`
 
 func operationsWhere(filter domain.ReportFilter, start int) (string, []interface{}) {
 	var sb strings.Builder
@@ -840,6 +836,37 @@ func (repo *ReportRepo) GetMovementTotals(filter domain.ReportFilter) (*domain.R
 
 // GetFieldCropRows returnează culturile pe terenuri dintr-un sezon, cu numărul de operațiuni
 // și costurile (estimat și real) ale operațiunilor din intervalul sezonului pe fiecare teren.
+// GetHarvestSales întoarce, pe resursă de recoltă, încasările din vânzări (prețul din document,
+// fără vânzările anulate) din sezon: de la începutul lui până la începutul sezonului următor,
+// ca recolta vândută iarna să intre la sezonul ei (T77).
+func (repo *ReportRepo) GetHarvestSales(seasonID int64) (map[int64]float64, error) {
+	rows, err := repo.db.Query(`
+		SELECT sm.resource_id,
+		       SUM(COALESCE(sm.document_total, -sm.quantity_delta * sm.document_unit_price, 0))::float8
+		FROM stock_movements sm
+		CROSS JOIN seasons s
+		WHERE s.id = $1 AND sm.reason = 'sale'
+		  AND sm.resource_id IN (SELECT harvest_resource_id FROM crops WHERE harvest_resource_id IS NOT NULL)
+		  AND COALESCE(sm.operation_date, sm.created_at::date) >= s.start_date
+		  AND COALESCE(sm.operation_date, sm.created_at::date) < COALESCE(
+		        (SELECT MIN(n.start_date) FROM seasons n WHERE n.start_date > s.start_date), 'infinity'::date)
+		GROUP BY sm.resource_id`, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sales := map[int64]float64{}
+	for rows.Next() {
+		var resourceID int64
+		var total float64
+		if err := rows.Scan(&resourceID, &total); err != nil {
+			return nil, err
+		}
+		sales[resourceID] = total
+	}
+	return sales, rows.Err()
+}
+
 func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]domain.ReportFieldCropRow, error) {
 	args := []interface{}{seasonID}
 	fieldClause := ""
@@ -863,7 +890,14 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 			fc.created_at, fc.updated_at,
 			(SELECT COUNT(*) %[1]s),
 			(SELECT COALESCE(SUM(%[2]s), 0) %[1]s),
-			(SELECT COALESCE(SUM(%[3]s), 0) %[1]s),
+			ops.consumables, ops.fuel, ops.labour, ops.machine,
+			c.harvest_resource_id,
+			-- producția și suprafața culturilor din sezon cu aceeași resursă de recoltă: venitul din
+			-- vânzări se împarte după ele (T77)
+			(SELECT SUM(gfc.production_total) FROM field_crops gfc JOIN crops gc ON gc.id = gfc.crop_id
+			 WHERE gfc.season_id = fc.season_id AND gc.harvest_resource_id = c.harvest_resource_id),
+			(SELECT SUM(gfc.planted_area_ha) FROM field_crops gfc JOIN crops gc ON gc.id = gfc.crop_id
+			 WHERE gfc.season_id = fc.season_id AND gc.harvest_resource_id = c.harvest_resource_id),
 			fc.status, to_char(fc.closed_at, 'YYYY-MM-DD'),
 			-- produse secundare: intrări manuale legate de cultură, pe altă resursă decât cea de recoltă
 			(SELECT COALESCE(json_agg(json_build_object(
@@ -883,8 +917,14 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 		JOIN fields f ON f.id = fc.field_id
 		JOIN seasons s ON s.id = fc.season_id
 		JOIN crops c ON c.id = fc.crop_id
+		CROSS JOIN LATERAL (
+			SELECT COALESCE(SUM(%[3]s), 0) AS consumables, COALESCE(SUM(%[5]s), 0) AS fuel,
+			       COALESCE(SUM(%[6]s), 0) AS labour, COALESCE(SUM(%[7]s), 0) AS machine
+			%[1]s
+		) ops
 		WHERE fc.season_id = $1 AND f.deleted_at IS NULL%[4]s
-		ORDER BY c.name, f.name`, seasonOps, reportEstimatedCostExpr, reportRealCostExpr, fieldClause)
+		ORDER BY c.name, f.name`, seasonOps, reportEstimatedCostExpr, consumablesCostExpr, fieldClause,
+		fuelCostExpr, labourCostExpr, machineCostExpr)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -906,6 +946,8 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 			recordedAt  sql.NullTime
 			closedAt    sql.NullString
 			secondary   []byte
+			groupProd   sql.NullFloat64
+			groupArea   sql.NullFloat64
 		)
 		if err := rows.Scan(
 			&row.ID, &row.FieldID, &row.FieldName, &fieldArea,
@@ -913,11 +955,14 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 			&row.CropID, &row.CropName, &row.YieldUnit,
 			&plantedArea, &plantedAt, &harvestedAt, &production, &expected, &row.Notes,
 			&recordedQty, &recordedAt, &row.CreatedAt, &row.UpdatedAt,
-			&row.OperationsCount, &row.EstimatedCost, &row.RealCost,
+			&row.OperationsCount, &row.EstimatedCost,
+			&row.ConsumablesCost, &row.FuelCost, &row.LabourCost, &row.MachineCost,
+			&row.HarvestResourceID, &groupProd, &groupArea,
 			&row.Status, &closedAt, &secondary,
 		); err != nil {
 			return nil, err
 		}
+		row.RealCost = row.CostBreakdown.Total()
 		row.ClosedAt = nullStringPtr(closedAt)
 		row.SecondaryProducts = []domain.ReportSecondaryProduct{}
 		if len(secondary) > 0 {
@@ -937,6 +982,7 @@ func (repo *ReportRepo) GetFieldCropRows(seasonID int64, fieldID string) ([]doma
 		row.ProductionTotal = nullFloatPtr(production)
 		row.ExpectedYieldPerHa = nullFloatPtr(expected)
 		row.ComputeYield()
+		row.SetRevenueShare(groupProd.Float64, groupArea.Float64)
 		if row.PlantedAreaHa != nil && *row.PlantedAreaHa > 0 {
 			cost := row.RealCost
 			if cost <= 0 {

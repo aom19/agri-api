@@ -32,6 +32,8 @@ type Operator struct {
 	Status OperatorStatus `json:"status"`
 	// WorkHoursPerDay: programul operatorului în ore pe zi (T60); lipsă = programul fermei.
 	WorkHoursPerDay *float64 `json:"work_hours_per_day,omitempty"`
+	// HourlyRate: tariful pe oră, în lei, pentru manopera din costul lucrărilor (T77).
+	HourlyRate *float64 `json:"hourly_rate,omitempty"`
 }
 
 // FullName este numele afișat: prenume + nume.

@@ -1142,6 +1142,7 @@ type reportRepoMock struct {
 	getEstimatedConsumption  func(domain.ReportFilter) ([]domain.ReportResourceConsumption, error)
 	getRealConsumption       func(domain.ReportFilter) ([]domain.ReportResourceConsumption, error)
 	getMovementTotals        func(domain.ReportFilter) (*domain.ReportMovementTotals, error)
+	getHarvestSales          func(int64) (map[int64]float64, error)
 	getFieldCropRows         func(int64, string) ([]domain.ReportFieldCropRow, error)
 	getCompareName           func(domain.ReportCompareKind, int64) (string, error)
 }
@@ -1260,6 +1261,12 @@ func (m *reportRepoMock) GetMovementTotals(f domain.ReportFilter) (*domain.Repor
 		return m.getMovementTotals(f)
 	}
 	return &domain.ReportMovementTotals{}, nil
+}
+func (m *reportRepoMock) GetHarvestSales(seasonID int64) (map[int64]float64, error) {
+	if m.getHarvestSales != nil {
+		return m.getHarvestSales(seasonID)
+	}
+	return map[int64]float64{}, nil
 }
 func (m *reportRepoMock) GetFieldCropRows(seasonID int64, fieldID string) ([]domain.ReportFieldCropRow, error) {
 	if m.getFieldCropRows != nil {

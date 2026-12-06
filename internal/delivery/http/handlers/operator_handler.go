@@ -28,6 +28,8 @@ type CreateOperatorRequest struct {
 	Notes     string `json:"notes"`
 	// WorkHoursPerDay: programul în ore pe zi; lipsă = programul fermei.
 	WorkHoursPerDay *float64 `json:"work_hours_per_day"`
+	// HourlyRate: tariful pe oră, în lei (T77); lipsă = fără manoperă în cost.
+	HourlyRate *float64 `json:"hourly_rate"`
 }
 
 type UpdateOperatorRequest = CreateOperatorRequest
@@ -40,6 +42,7 @@ func (req CreateOperatorRequest) toOperator() *domain.Operator {
 		Email:           req.Email,
 		Notes:           req.Notes,
 		WorkHoursPerDay: req.WorkHoursPerDay,
+		HourlyRate:      req.HourlyRate,
 	}
 }
 

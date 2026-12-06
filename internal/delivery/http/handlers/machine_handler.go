@@ -44,6 +44,8 @@ type CreateMachineRequest struct {
 	FuelType           *domain.FuelType   `json:"fuel_type"`
 	Notes              string             `json:"notes"`
 	WorkingHours       *float64           `json:"working_hours"`
+	// HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.
+	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0"`
 }
 type UpdateMachineRequest struct {
 	Name               string             `json:"name" binding:"required"`
@@ -57,6 +59,8 @@ type UpdateMachineRequest struct {
 	Status             domain.AssetStatus `json:"status" binding:"required"`
 	Notes              string             `json:"notes"`
 	WorkingHours       *float64           `json:"working_hours"`
+	// HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.
+	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0"`
 }
 
 // Create creează o mașină nouă
@@ -86,6 +90,7 @@ func (h *MachineHandler) Create(c *gin.Context) {
 		RegistrationNumber: req.RegistrationNumber,
 		FuelType:           req.FuelType,
 		Notes:              req.Notes,
+		HourlyRate:         req.HourlyRate,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -192,6 +197,7 @@ func (h *MachineHandler) Update(c *gin.Context) {
 		FuelType:           req.FuelType,
 		Status:             req.Status,
 		Notes:              req.Notes,
+		HourlyRate:         req.HourlyRate,
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update machine"})

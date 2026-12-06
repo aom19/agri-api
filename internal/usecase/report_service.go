@@ -423,6 +423,20 @@ func (service *ReportService) GetCrops(seasonID int64, fieldID string) (*domain.
 	if err != nil {
 		return nil, err
 	}
+	sales, err := service.repo.GetHarvestSales(season.ID)
+	if err != nil {
+		return nil, err
+	}
+	// venitul: vânzările resursei de recoltă, împărțite pe terenuri după producție (T77)
+	for i := range items {
+		item := &items[i]
+		if item.HarvestResourceID == nil {
+			continue
+		}
+		if total, ok := sales[*item.HarvestResourceID]; ok && item.RevenueShare() > 0 {
+			item.AddRevenue(total*item.RevenueShare(), item.RealCost)
+		}
+	}
 	report.Items = items
 
 	byCrop := map[int64]*domain.ReportCropStat{}
@@ -452,8 +466,25 @@ func (service *ReportService) GetCrops(seasonID int64, fieldID string) (*domain.
 		}
 		stat.EstimatedCost += item.EstimatedCost
 		stat.RealCost += item.RealCost
+		stat.CostBreakdown.Add(item.CostBreakdown)
 		report.Totals.EstimatedCost += item.EstimatedCost
 		report.Totals.RealCost += item.RealCost
+		report.Totals.CostBreakdown.Add(item.CostBreakdown)
+		if item.Revenue.Revenue != nil {
+			stat.AddRevenue(*item.Revenue.Revenue, 0)
+			report.Totals.AddRevenue(*item.Revenue.Revenue, 0)
+		}
+	}
+	// profitul pe cultură și total: venitul minus tot costul real
+	for _, stat := range byCrop {
+		if stat.Revenue.Revenue != nil {
+			profit := *stat.Revenue.Revenue - stat.RealCost
+			stat.Profit = &profit
+		}
+	}
+	if report.Totals.Revenue.Revenue != nil {
+		profit := *report.Totals.Revenue.Revenue - report.Totals.RealCost
+		report.Totals.Profit = &profit
 	}
 	for _, cropID := range order {
 		stat := byCrop[cropID]

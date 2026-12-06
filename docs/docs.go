@@ -6852,6 +6852,10 @@ const docTemplate = `{
                 "fuel_type": {
                     "$ref": "#/definitions/domain.FuelType"
                 },
+                "hourly_rate": {
+                    "description": "HourlyRate: costul pe oră de lucru, fără motorină (amortizare, întreținere), în lei (T77).",
+                    "type": "number"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -7376,6 +7380,10 @@ const docTemplate = `{
                 "first_name": {
                     "type": "string"
                 },
+                "hourly_rate": {
+                    "description": "HourlyRate: tariful pe oră, în lei, pentru manopera din costul lucrărilor (T77).",
+                    "type": "number"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -7600,6 +7608,9 @@ const docTemplate = `{
         "domain.ReportCropStat": {
             "type": "object",
             "properties": {
+                "consumables_cost": {
+                    "type": "number"
+                },
                 "cost_per_ha": {
                     "type": "number"
                 },
@@ -7618,13 +7629,28 @@ const docTemplate = `{
                 "fields_count": {
                     "type": "integer"
                 },
+                "fuel_cost": {
+                    "type": "number"
+                },
+                "labour_cost": {
+                    "type": "number"
+                },
+                "machine_cost": {
+                    "type": "number"
+                },
                 "planted_area_ha": {
                     "type": "number"
                 },
                 "production_total": {
                     "type": "number"
                 },
+                "profit": {
+                    "type": "number"
+                },
                 "real_cost": {
+                    "type": "number"
+                },
+                "revenue": {
                     "type": "number"
                 },
                 "yield_per_ha": {
@@ -7667,11 +7693,23 @@ const docTemplate = `{
         "domain.ReportCropsTotals": {
             "type": "object",
             "properties": {
+                "consumables_cost": {
+                    "type": "number"
+                },
                 "estimated_cost": {
                     "type": "number"
                 },
                 "fields_count": {
                     "type": "integer"
+                },
+                "fuel_cost": {
+                    "type": "number"
+                },
+                "labour_cost": {
+                    "type": "number"
+                },
+                "machine_cost": {
+                    "type": "number"
                 },
                 "planted_area_ha": {
                     "type": "number"
@@ -7679,7 +7717,13 @@ const docTemplate = `{
                 "production_total": {
                     "type": "number"
                 },
+                "profit": {
+                    "type": "number"
+                },
                 "real_cost": {
+                    "type": "number"
+                },
+                "revenue": {
                     "type": "number"
                 },
                 "yield_per_ha": {
@@ -7692,6 +7736,9 @@ const docTemplate = `{
             "properties": {
                 "closed_at": {
                     "type": "string"
+                },
+                "consumables_cost": {
+                    "type": "number"
                 },
                 "cost_per_ha": {
                     "type": "number"
@@ -7720,6 +7767,9 @@ const docTemplate = `{
                 "field_name": {
                     "type": "string"
                 },
+                "fuel_cost": {
+                    "type": "number"
+                },
                 "harvest_recorded_at": {
                     "type": "string"
                 },
@@ -7731,6 +7781,12 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "labour_cost": {
+                    "type": "number"
+                },
+                "machine_cost": {
+                    "type": "number"
                 },
                 "notes": {
                     "type": "string"
@@ -7747,7 +7803,13 @@ const docTemplate = `{
                 "production_total": {
                     "type": "number"
                 },
+                "profit": {
+                    "type": "number"
+                },
                 "real_cost": {
+                    "type": "number"
+                },
+                "revenue": {
                     "type": "number"
                 },
                 "season_end": {
@@ -9485,6 +9547,11 @@ const docTemplate = `{
                 "fuel_type": {
                     "$ref": "#/definitions/domain.FuelType"
                 },
+                "hourly_rate": {
+                    "description": "HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.",
+                    "type": "number",
+                    "minimum": 0
+                },
                 "model": {
                     "type": "string"
                 },
@@ -9519,6 +9586,10 @@ const docTemplate = `{
                 },
                 "first_name": {
                     "type": "string"
+                },
+                "hourly_rate": {
+                    "description": "HourlyRate: tariful pe oră, în lei (T77); lipsă = fără manoperă în cost.",
+                    "type": "number"
                 },
                 "last_name": {
                     "type": "string"
@@ -9605,6 +9676,11 @@ const docTemplate = `{
                 "fuel_type": {
                     "$ref": "#/definitions/domain.FuelType"
                 },
+                "hourly_rate": {
+                    "description": "HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.",
+                    "type": "number",
+                    "minimum": 0
+                },
                 "model": {
                     "type": "string"
                 },
@@ -9642,6 +9718,10 @@ const docTemplate = `{
                 },
                 "first_name": {
                     "type": "string"
+                },
+                "hourly_rate": {
+                    "description": "HourlyRate: tariful pe oră, în lei (T77); lipsă = fără manoperă în cost.",
+                    "type": "number"
                 },
                 "last_name": {
                     "type": "string"

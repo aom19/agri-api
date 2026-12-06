@@ -71,6 +71,9 @@ func (r *reportRepoFake) GetMovementTotals(domain.ReportFilter) (*domain.ReportM
 func (r *reportRepoFake) GetFieldCropRows(int64, string) ([]domain.ReportFieldCropRow, error) {
 	return nil, nil
 }
+func (r *reportRepoFake) GetHarvestSales(int64) (map[int64]float64, error) {
+	return map[int64]float64{}, nil
+}
 func (r *reportRepoFake) GetCompareName(kind domain.ReportCompareKind, id int64) (string, error) {
 	if id == 404 {
 		return "", nil
