@@ -11,6 +11,9 @@ import (
 type Config struct {
 	AppName string
 	AppEnv  string
+	// FakeNow: ora simulată pentru monitoarele de depășiri și de zile uitate (T72); ignorată în
+	// producție. Exemplu: FAKE_NOW=2026-11-16T17:30.
+	FakeNow string
 
 	ServerHost   string
 	ServerPort   string
@@ -71,6 +74,7 @@ func LoadConfig() *Config {
 		AdminPassword:     getEnv("ADMIN_PASSWORD", ""),
 		AppName:           getEnv("APP_NAME", "agri-api"),
 		AppEnv:            getEnv("APP_ENV", "development"),
+		FakeNow:           getEnv("FAKE_NOW", ""),
 		ServerHost:        getEnv("SERVER_HOST", "0.0.0.0"),
 		ServerPort:        getEnv("SERVER_PORT", "8090"),
 		ClientOrigin:      getEnv("CLIENT_ORIGIN", "http://localhost:3000"),

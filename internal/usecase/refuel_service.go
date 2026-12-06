@@ -85,7 +85,7 @@ func (service *RefuelService) Create(input domain.RefuelInput) (*RefuelResult, e
 		return nil, refuelInvalid(fmt.Sprintf("„%s” este electric și nu se alimentează cu combustibil", machine.Name))
 	}
 
-	latestMeter, err := service.checkHourMeter(tx, machine.ID, refueledAt, input.HourMeter)
+	latestMeter, err := service.checkHourMeter(tx, machine.ID, refueledAt, input.HourMeter, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +253,72 @@ func (service *RefuelService) List(filter domain.RefuelFilter, page *domain.Page
 	return &domain.RefuelPage{Page: domain.NewPage(items, total, request), Summary: summary}, nil
 }
 
+// Correct mută o alimentare la momentul corect (T72): operatorul a trecut-o mai târziu sau
+// managerul introduce zilele în urmă. Mișcarea de stoc primește data nouă; litrii lucrărilor se
+// recalculează singuri, pentru că se împart după momentul alimentărilor (T62).
+func (service *RefuelService) Correct(id int64, input domain.RefuelCorrection) (*RefuelResult, error) {
+	if input.HourMeter != nil && (*input.HourMeter < 0 || *input.HourMeter > maxHourMeter) {
+		return nil, refuelInvalid("orele de pe bord sunt în afara intervalului")
+	}
+	refueledAt, err := service.checkTime(&input.RefueledAt)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := service.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	refuel, err := service.refuels.LockForCancel(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if refuel == nil {
+		return nil, ErrRefuelNotFound
+	}
+	if refuel.CancelMovementID != nil {
+		return nil, refuelInvalid("alimentarea a fost anulată și nu se mai corectează")
+	}
+	latestMeter, err := service.checkHourMeter(tx, refuel.MachineID, refueledAt, input.HourMeter, refuel.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := service.refuels.Correct(tx, refuel.ID, refueledAt, input.HourMeter); err != nil {
+		return nil, err
+	}
+	if latestMeter {
+		if err := service.refuels.SetMachineMeter(tx, refuel.MachineID, *input.HourMeter); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	saved, err := service.refuels.GetByID(refuel.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &RefuelResult{Refuel: saved}, nil
+}
+
+// checkTime: momentul alimentării (lipsă = acum), nu în viitor și nu mai vechi de 31 de zile.
+func (service *RefuelService) checkTime(at *time.Time) (time.Time, error) {
+	now := service.now()
+	refueledAt := now
+	if at != nil && !at.IsZero() {
+		refueledAt = *at
+	}
+	if refueledAt.After(now.Add(refuelFutureLeeway)) {
+		return time.Time{}, refuelInvalid("alimentarea nu poate fi în viitor")
+	}
+	if refueledAt.Before(now.Add(-maxRefuelAge)) {
+		return time.Time{}, refuelInvalid("alimentările mai vechi de 31 de zile nu se mai pot trece")
+	}
+	return refueledAt.Truncate(time.Minute), nil
+}
+
 // validate curăță cererea și întoarce momentul alimentării.
 func (service *RefuelService) validate(input *domain.RefuelInput) (time.Time, error) {
 	if input.MachineID <= 0 {
@@ -276,18 +342,7 @@ func (service *RefuelService) validate(input *domain.RefuelInput) (time.Time, er
 		return time.Time{}, refuelInvalid(fmt.Sprintf("observațiile au cel mult %d de caractere", maxRefuelNoteLength))
 	}
 
-	now := service.now()
-	refueledAt := now
-	if input.RefueledAt != nil && !input.RefueledAt.IsZero() {
-		refueledAt = *input.RefueledAt
-	}
-	if refueledAt.After(now.Add(refuelFutureLeeway)) {
-		return time.Time{}, refuelInvalid("alimentarea nu poate fi în viitor")
-	}
-	if refueledAt.Before(now.Add(-maxRefuelAge)) {
-		return time.Time{}, refuelInvalid("alimentările mai vechi de 31 de zile nu se mai pot trece")
-	}
-	return refueledAt.Truncate(time.Minute), nil
+	return service.checkTime(input.RefueledAt)
 }
 
 func formatQuantity(value float64) string {
@@ -297,11 +352,11 @@ func formatQuantity(value float64) string {
 // checkHourMeter verifică orele de pe bord (T61, opționale): nu pot fi mai mici decât la
 // alimentarea anterioară a utilajului, nici mai mari decât la una ulterioară (alimentare trecută
 // mai târziu). Întoarce true când citirea e cea mai nouă, deci devine contorul utilajului.
-func (service *RefuelService) checkHourMeter(tx *sql.Tx, machineID int64, at time.Time, meter *float64) (bool, error) {
+func (service *RefuelService) checkHourMeter(tx *sql.Tx, machineID int64, at time.Time, meter *float64, excludeID int64) (bool, error) {
 	if meter == nil {
 		return false, nil
 	}
-	before, after, err := service.refuels.MeterBounds(tx, machineID, at)
+	before, after, err := service.refuels.MeterBounds(tx, machineID, at, excludeID)
 	if err != nil {
 		return false, err
 	}

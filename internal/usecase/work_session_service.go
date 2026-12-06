@@ -143,16 +143,104 @@ func (s *WorkSessionService) Review(id, sessionID int64, startedAt, endedAt time
 	if session.EndedAt == nil {
 		return nil, &WorkSessionError{"Ziua de lucru e încă deschisă; se închide din „Opresc pentru azi”"}
 	}
-	if !endedAt.After(startedAt) {
-		return nil, &WorkSessionError{"Sfârșitul trebuie să fie după început"}
+	if err := s.checkInterval(startedAt, endedAt); err != nil {
+		return nil, err
 	}
-	if endedAt.After(s.now().Add(5 * time.Minute)) {
-		return nil, &WorkSessionError{"Sfârșitul nu poate fi în viitor"}
-	}
-	if endedAt.Sub(startedAt) > 24*time.Hour {
-		return nil, &WorkSessionError{"O zi de lucru nu poate depăși 24 de ore"}
+	if err := s.checkOverlap(id, startedAt, endedAt, sessionID); err != nil {
+		return nil, err
 	}
 	if err := s.sessions.Review(sessionID, startedAt, endedAt); err != nil {
+		return nil, err
+	}
+	return s.sessions.GetByID(id, sessionID)
+}
+
+// checkInterval: sfârșitul după început, nu în viitor, cel mult 24 de ore.
+func (s *WorkSessionService) checkInterval(startedAt, endedAt time.Time) error {
+	if !endedAt.After(startedAt) {
+		return &WorkSessionError{"Sfârșitul trebuie să fie după început"}
+	}
+	if endedAt.After(s.now().Add(5 * time.Minute)) {
+		return &WorkSessionError{"Sfârșitul nu poate fi în viitor"}
+	}
+	if endedAt.Sub(startedAt) > 24*time.Hour {
+		return &WorkSessionError{"O zi de lucru nu poate depăși 24 de ore"}
+	}
+	return nil
+}
+
+func (s *WorkSessionService) checkOverlap(id int64, startedAt, endedAt time.Time, excludeID int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	overlaps, err := s.sessions.Overlaps(tx, id, startedAt, endedAt, excludeID)
+	if err != nil {
+		return err
+	}
+	if overlaps {
+		return &WorkSessionError{"Intervalul se suprapune cu altă zi de lucru a lucrării"}
+	}
+	return nil
+}
+
+// AddDay adaugă o zi de lucru trecută, deja încheiată (T72): operatorul a uitat să apese sau
+// managerul introduce în urmă zilele unei lucrări. Lucrarea planificată trece în lucru. Progresul
+// (opțional, 0–99%) nu poate fi mai mic decât într-o zi de dinainte, nici mai mare decât într-una
+// de după; dacă e cel mai mare, devine progresul lucrării.
+func (s *WorkSessionService) AddDay(id int64, startedAt, endedAt time.Time, progress *int, actorID *int64) (*domain.WorkSession, error) {
+	op, err := s.ops.GetByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if op == nil {
+		return nil, ErrFieldOperationNotFound
+	}
+	if op.Status != string(domain.FieldOperationStatusPlanned) && op.Status != string(domain.FieldOperationStatusInProgress) {
+		return nil, &WorkSessionError{"Zilele de lucru se adaugă doar la lucrările planificate sau în lucru"}
+	}
+	if err := s.checkInterval(startedAt, endedAt); err != nil {
+		return nil, err
+	}
+	if progress != nil && (*progress < 0 || *progress >= 100) {
+		return nil, &WorkSessionError{"Progresul trebuie să fie între 0 și 99%; pentru 100% finalizează lucrarea"}
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	overlaps, err := s.sessions.Overlaps(tx, id, startedAt, endedAt, 0)
+	if err != nil {
+		return nil, err
+	}
+	if overlaps {
+		return nil, &WorkSessionError{"Intervalul se suprapune cu altă zi de lucru a lucrării"}
+	}
+	if progress != nil {
+		before, after, err := s.sessions.ProgressAround(tx, id, startedAt)
+		if err != nil {
+			return nil, err
+		}
+		if before != nil && *progress < *before {
+			return nil, &WorkSessionError{fmt.Sprintf("Progresul nu poate fi mai mic decât într-o zi de dinainte (%d%%)", *before)}
+		}
+		if after != nil && *progress > *after {
+			return nil, &WorkSessionError{fmt.Sprintf("Progresul nu poate fi mai mare decât într-o zi de după (%d%%)", *after)}
+		}
+	}
+	sessionID, err := s.sessions.AddClosed(tx, id, startedAt, endedAt, progress, actorID)
+	if err != nil {
+		return nil, err
+	}
+	if progress != nil && *progress > op.ProgressPercent {
+		if err := s.sessions.SetOperationProgress(tx, id, *progress); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.sessions.GetByID(id, sessionID)

@@ -26,6 +26,7 @@ type FieldOperationOverdueMonitor struct {
 	audit    *AuditService
 	log      OverdueMonitorLogger
 	interval time.Duration
+	now      func() time.Time
 }
 
 func NewFieldOperationOverdueMonitor(
@@ -44,13 +45,20 @@ func NewFieldOperationOverdueMonitor(
 		audit:    audit,
 		log:      log,
 		interval: interval,
+		now:      time.Now,
 	}
+}
+
+// WithClock înlocuiește ceasul (FAKE_NOW în dezvoltare).
+func (m *FieldOperationOverdueMonitor) WithClock(now func() time.Time) *FieldOperationOverdueMonitor {
+	m.now = now
+	return m
 }
 
 // Start rulează o verificare imediat și apoi la fiecare interval, până când ctx este anulat.
 func (m *FieldOperationOverdueMonitor) Start(ctx context.Context) {
 	m.log.Infof("Field operation overdue monitor started (interval %s)", m.interval)
-	m.runSafely(time.Now())
+	m.runSafely(m.now())
 
 	ticker := time.NewTicker(m.interval)
 	defer ticker.Stop()
@@ -59,8 +67,8 @@ func (m *FieldOperationOverdueMonitor) Start(ctx context.Context) {
 		case <-ctx.Done():
 			m.log.Infof("Field operation overdue monitor stopped")
 			return
-		case now := <-ticker.C:
-			m.runSafely(now)
+		case <-ticker.C:
+			m.runSafely(m.now())
 		}
 	}
 }

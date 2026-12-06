@@ -197,6 +197,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/refuels", perm(permMachinesRead), refuelHandler.List)
 	api.GET("/refuels/:id", perm(permMachinesRead), refuelHandler.GetByID)
 	api.POST("/refuels", perm(permRefuelsWrite), refuelHandler.Create)
+	api.PATCH("/refuels/:id", perm(permRefuelsWrite), refuelHandler.Correct)
 	api.POST("/refuels/:id/cancel", perm(permRefuelsWrite), refuelHandler.Cancel)
 
 	resourceHandler := handlers.NewResourceHandler(
@@ -308,6 +309,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	workSessionHandler := handlers.NewWorkSessionHandler(deps.WorkSessionService, deps.AuditService)
 	api.POST("/field-operations/:id/stop", perm(permFieldOperationsExecute), workSessionHandler.Stop)
 	api.GET("/field-operations/:id/sessions", perm(permFieldOperationsRead), workSessionHandler.List)
+	api.POST("/field-operations/:id/sessions", perm(permFieldOperationsWrite), workSessionHandler.Add)
 	api.PATCH("/field-operations/:id/sessions/:sessionId", perm(permFieldOperationsWrite), workSessionHandler.Review)
 	api.DELETE("/field-operations/:id", perm(permFieldOperationsWrite), fieldOperationHandler.Delete)
 

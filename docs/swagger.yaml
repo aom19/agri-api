@@ -2463,6 +2463,15 @@ definitions:
     required:
     - first_name
     type: object
+  handlers.addSessionRequest:
+    properties:
+      ended_at:
+        type: string
+      progress_percent:
+        type: integer
+      started_at:
+        type: string
+    type: object
   handlers.closeFieldCropRequest:
     properties:
       closed_at:
@@ -2518,6 +2527,15 @@ definitions:
           $ref: '#/definitions/domain.StockMovement'
         type: array
       operation: {}
+    type: object
+  handlers.correctRefuelRequest:
+    properties:
+      hour_meter:
+        type: number
+      refueled_at:
+        type: string
+    required:
+    - refueled_at
     type: object
   handlers.createRefuelRequest:
     properties:
@@ -3876,6 +3894,47 @@ paths:
       summary: Zilele de lucru ale lucrării
       tags:
       - field-operations
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID lucrare
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Începutul, sfârșitul și progresul
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.addSessionRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.WorkSession'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Adăugare zi de lucru trecută
+      tags:
+      - field-operations
   /field-operations/{id}/sessions/{sessionId}:
     patch:
       consumes:
@@ -5082,6 +5141,47 @@ paths:
       security:
       - BearerAuth: []
       summary: Alimentare
+      tags:
+      - refuels
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID alimentare
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Momentul și orele de pe bord
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.correctRefuelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.Refuel'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Corectare alimentare
       tags:
       - refuels
   /refuels/{id}/cancel:

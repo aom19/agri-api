@@ -30,6 +30,13 @@ type reviewSessionRequest struct {
 	EndedAt   time.Time `json:"ended_at"`
 }
 
+// addSessionRequest: o zi de lucru trecută, cu progresul opțional (0–99%).
+type addSessionRequest struct {
+	StartedAt       time.Time `json:"started_at"`
+	EndedAt         time.Time `json:"ended_at"`
+	ProgressPercent *int      `json:"progress_percent"`
+}
+
 func respondWorkSessionError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, usecase.ErrInvalidWorkSession):
@@ -119,6 +126,44 @@ func (h *WorkSessionHandler) List(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, sessions)
+}
+
+// Add adaugă o zi de lucru trecută (T72): managerul introduce zilele în urmă.
+// @Summary      Adăugare zi de lucru trecută
+// @Tags         field-operations
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path int true "ID lucrare"
+// @Param        payload body addSessionRequest true "Începutul, sfârșitul și progresul"
+// @Success      201 {object} domain.WorkSession
+// @Failure      400 {object} object{error=string}
+// @Failure      404 {object} object{error=string}
+// @Router       /field-operations/{id}/sessions [post]
+func (h *WorkSessionHandler) Add(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var req addSessionRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.StartedAt.IsZero() || req.EndedAt.IsZero() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Completează începutul și sfârșitul"})
+		return
+	}
+	session, err := h.service.AddDay(id, req.StartedAt, req.EndedAt, req.ProgressPercent, currentActorID(c))
+	if err != nil {
+		respondWorkSessionError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, session)
+	if h.audit != nil {
+		h.audit.Log("field_operation", strconv.FormatInt(id, 10), "session_added", currentActorID(c), map[string]interface{}{
+			"session_id":       session.ID,
+			"started_at":       req.StartedAt,
+			"ended_at":         req.EndedAt,
+			"progress_percent": req.ProgressPercent,
+		})
+	}
 }
 
 // Review corectează orele unei zile de lucru și o scoate din „de verificat”.

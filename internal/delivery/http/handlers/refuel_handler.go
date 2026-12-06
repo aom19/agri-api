@@ -30,6 +30,12 @@ type createRefuelRequest struct {
 	Notes      string     `json:"notes"`
 }
 
+// correctRefuelRequest: momentul corect al alimentării și citirea de bord (null = fără).
+type correctRefuelRequest struct {
+	RefueledAt *time.Time `json:"refueled_at" binding:"required"`
+	HourMeter  *float64   `json:"hour_meter"`
+}
+
 func respondRefuelError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, usecase.ErrRefuelNotFound), errors.Is(err, usecase.ErrResourceNotFound):
@@ -164,6 +170,41 @@ func (h *RefuelHandler) Create(c *gin.Context) {
 	h.after(c, result, "create")
 }
 
+// Correct mută alimentarea la momentul corect (T72); litrii lucrărilor se recalculează.
+// @Summary      Corectare alimentare
+// @Tags         refuels
+// @Accept       json
+// @Produce      json
+// @Security     BearerAuth
+// @Param        id path int true "ID alimentare"
+// @Param        payload body correctRefuelRequest true "Momentul și orele de pe bord"
+// @Success      200 {object} domain.Refuel
+// @Failure      400 {object} object{error=string}
+// @Failure      404 {object} object{error=string}
+// @Router       /refuels/{id} [patch]
+func (h *RefuelHandler) Correct(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var req correctRefuelRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Date invalide"})
+		return
+	}
+	result, err := h.service.Correct(id, domain.RefuelCorrection{
+		RefueledAt: *req.RefueledAt,
+		HourMeter:  req.HourMeter,
+		ActorID:    currentActorID(c),
+	})
+	if err != nil {
+		respondRefuelError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result.Refuel)
+	h.after(c, result, "correct")
+}
+
 // Cancel anulează o alimentare greșită; combustibilul se întoarce în stoc.
 // @Summary      Anulare alimentare
 // @Tags         refuels
@@ -200,5 +241,7 @@ func (h *RefuelHandler) after(c *gin.Context, result *usecase.RefuelResult, acti
 			"hour_meter":  refuel.HourMeter,
 		})
 	}
-	emitStockLow(h.notif, result.Movement)
+	if result.Movement != nil {
+		emitStockLow(h.notif, result.Movement)
+	}
 }

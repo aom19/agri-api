@@ -664,6 +664,21 @@ func (repo *FieldOperationRepo) GetTemplateResources(templateID int64) ([]domain
 	return items, rows.Err()
 }
 
+func (repo *FieldOperationRepo) LastWorkEnd(id int64) (*time.Time, error) {
+	var end sql.NullTime
+	err := repo.db.QueryRow(`
+		SELECT MAX(ended_at) FROM field_operation_sessions
+		WHERE field_operation_id = $1
+		HAVING COUNT(*) FILTER (WHERE ended_at IS NULL) = 0`, id).Scan(&end)
+	if err == sql.ErrNoRows || !end.Valid {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &end.Time, nil
+}
+
 func (repo *FieldOperationRepo) WorkedHoursSinceMeter(tx *sql.Tx, id, machineID int64) (float64, error) {
 	var seconds float64
 	err := tx.QueryRow(`

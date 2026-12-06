@@ -36,20 +36,31 @@ func (repo *RefuelRepo) GetMachine(tx *sql.Tx, machineID int64) (*repository.Ref
 	return machine, nil
 }
 
-func (repo *RefuelRepo) MeterBounds(tx *sql.Tx, machineID int64, at time.Time) (*float64, *float64, error) {
+func (repo *RefuelRepo) MeterBounds(tx *sql.Tx, machineID int64, at time.Time, excludeID int64) (*float64, *float64, error) {
 	var before, after sql.NullFloat64
 	err := tx.QueryRow(`
 		SELECT
 			(SELECT hour_meter::float8 FROM machine_refuels
-			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL AND refueled_at <= $2
+			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL AND refueled_at <= $2 AND id <> $3
 			 ORDER BY refueled_at DESC, id DESC LIMIT 1),
 			(SELECT hour_meter::float8 FROM machine_refuels
-			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL AND refueled_at > $2
-			 ORDER BY refueled_at, id LIMIT 1)`, machineID, at).Scan(&before, &after)
+			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL AND refueled_at > $2 AND id <> $3
+			 ORDER BY refueled_at, id LIMIT 1)`, machineID, at, excludeID).Scan(&before, &after)
 	if err != nil {
 		return nil, nil, err
 	}
 	return nullFloatPtr(before), nullFloatPtr(after), nil
+}
+
+func (repo *RefuelRepo) Correct(tx *sql.Tx, id int64, at time.Time, hourMeter *float64) error {
+	if _, err := tx.Exec(`UPDATE machine_refuels SET refueled_at = $2, hour_meter = $3 WHERE id = $1`, id, at, hourMeter); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+		UPDATE stock_movements SET operation_date = $2
+		WHERE id = (SELECT stock_movement_id FROM machine_refuels WHERE id = $1)`,
+		id, at.In(domain.FarmLocation()).Format("2006-01-02"))
+	return err
 }
 
 func (repo *RefuelRepo) SetMachineMeter(tx *sql.Tx, machineID int64, hours float64) error {
