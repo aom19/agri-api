@@ -23,6 +23,8 @@ func NewWorkSessionHandler(service *usecase.WorkSessionService, audit *usecase.A
 
 type stopWorkRequest struct {
 	ProgressPercent *int `json:"progress_percent"`
+	// EndedAt: momentul real al apăsării, când telefonul a trimis-o după ce a revenit semnalul (T71).
+	EndedAt *time.Time `json:"ended_at"`
 }
 
 type reviewSessionRequest struct {
@@ -89,7 +91,7 @@ func (h *WorkSessionHandler) Stop(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := h.service.Stop(id, *req.ProgressPercent, currentActorID(c), user)
+	item, err := h.service.StopAt(id, *req.ProgressPercent, req.EndedAt, currentActorID(c), user)
 	if err != nil {
 		respondWorkSessionError(c, err)
 		return

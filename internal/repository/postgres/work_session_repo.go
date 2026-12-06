@@ -67,6 +67,14 @@ func (repo *WorkSessionRepo) Close(tx *sql.Tx, sessionID int64, endedAt time.Tim
 	return err
 }
 
+func (repo *WorkSessionRepo) CorrectAutoClosedEnd(tx *sql.Tx, sessionID int64, endedAt time.Time) error {
+	_, err := tx.Exec(`
+		UPDATE field_operation_sessions SET
+			ended_at = GREATEST($2, started_at), auto_closed = FALSE, needs_review = FALSE, updated_at = NOW()
+		WHERE id = $1 AND auto_closed`, sessionID, endedAt)
+	return err
+}
+
 func (repo *WorkSessionRepo) SetProgress(tx *sql.Tx, sessionID int64, progress int, endedBy *int64) error {
 	_, err := tx.Exec(`
 		UPDATE field_operation_sessions SET

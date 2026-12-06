@@ -7,6 +7,7 @@ import (
 	"agri-api/internal/usecase"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -301,6 +302,10 @@ func optionalRFC3339(c *gin.Context, name string) (*time.Time, error) {
 
 // fieldOperationErrorStatus: 404 pentru lucrarea inexistentă, 409 când resursele sunt pe altă
 // lucrare în lucru, altfel 400 (validare).
+type startFieldOperationRequest struct {
+	StartedAt *time.Time `json:"started_at"`
+}
+
 func fieldOperationErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, usecase.ErrFieldOperationNotFound):
@@ -579,6 +584,12 @@ func (h *FieldOperationHandler) Start(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
 		return
 	}
+	// corpul e opțional: started_at = momentul real al apăsării, trimis după o pierdere a semnalului (T71)
+	var req startFieldOperationRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Ora pornirii nu e validă"})
+		return
+	}
 	oldItem, oldErr := h.service.GetByID(id)
 	var item *dto.FieldOperationResponse
 	if isOperatorRequest(c) {
@@ -587,9 +598,9 @@ func (h *FieldOperationHandler) Start(c *gin.Context) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
 			return
 		}
-		item, err = h.service.StartForAssignedUser(id, userID)
+		item, err = h.service.StartForAssignedUserAt(id, userID, req.StartedAt)
 	} else {
-		item, err = h.service.Start(id, currentActorID(c))
+		item, err = h.service.StartAt(id, currentActorID(c), req.StartedAt)
 	}
 	if err != nil {
 		c.JSON(fieldOperationErrorStatus(err), gin.H{"error": err.Error()})

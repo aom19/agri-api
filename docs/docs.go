@@ -10098,6 +10098,10 @@ const docTemplate = `{
         "handlers.stopWorkRequest": {
             "type": "object",
             "properties": {
+                "ended_at": {
+                    "description": "EndedAt: momentul real al apăsării, când telefonul a trimis-o după ce a revenit semnalul (T71).",
+                    "type": "string"
+                },
                 "progress_percent": {
                     "type": "integer"
                 }

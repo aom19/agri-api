@@ -16,6 +16,9 @@ type WorkSessionRepository interface {
 	LockLast(tx *sql.Tx, operationID int64) (*domain.WorkSession, error)
 	// Close închide ziua de lucru; cu progress nil, progresul ei rămâne cel de dinainte.
 	Close(tx *sql.Tx, sessionID int64, endedAt time.Time, progress *int, endedBy *int64, auto bool) error
+	// CorrectAutoClosedEnd pune ora reală de oprire pe o zi închisă singură (apăsare trimisă mai
+	// târziu de pe telefon, T71); ziua nu mai e de verificat.
+	CorrectAutoClosedEnd(tx *sql.Tx, sessionID int64, endedAt time.Time) error
 	// SetProgress pune progresul pe ziua de lucru dată, fără să-i schimbe orele.
 	SetProgress(tx *sql.Tx, sessionID int64, progress int, endedBy *int64) error
 	// SetOperationProgress pune progresul lucrării și suprafața realizată = procent × suprafața.
