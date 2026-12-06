@@ -295,6 +295,26 @@ type fieldRepoMock struct {
 	getByID func(string) (*domain.Field, error)
 	update  func(string, *domain.Field) error
 	delete  func(string) error
+	createMany func([]domain.Field) error
+	existingCadastral []string
+}
+
+func (m *fieldRepoMock) CreateMany(fields []domain.Field) error {
+	if m.createMany != nil {
+		return m.createMany(fields)
+	}
+	return nil
+}
+func (m *fieldRepoMock) ExistingCadastralNumbers(numbers []string) ([]string, error) {
+	var found []string
+	for _, n := range numbers {
+		for _, e := range m.existingCadastral {
+			if n == e {
+				found = append(found, n)
+			}
+		}
+	}
+	return found, nil
 }
 
 func (m *fieldRepoMock) Create(x *domain.Field) error {

@@ -5,7 +5,9 @@ import (
 	"agri-api/internal/repository"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"sort"
 	"strings"
 )
 
@@ -83,6 +85,79 @@ func (s *FieldService) UpdateField(id string, field *domain.Field) (*domain.Fiel
 	return s.fieldRepo.GetByID(id)
 }
 
+// MaxFieldImport: câte terenuri se pot importa deodată (T75).
+const MaxFieldImport = 500
+
+// ErrFieldImportInvalid: cel puțin un teren din import nu e valid; nu s-a salvat nimic.
+var ErrFieldImportInvalid = errors.New("field import invalid")
+
+// FieldImportError e problema unui teren din import, după poziția lui în listă.
+type FieldImportError struct {
+	Index   int    `json:"index"`
+	Message string `json:"message"`
+}
+
+// ImportFields creează terenurile dintr-un fișier GeoJSON/KML citit în interfață (T75): toate sau
+// niciunul. Întâi se verifică fiecare teren (contur, suprafață) și numerele cadastrale dublate în
+// fișier sau deja folosite; cu vreo problemă întoarce ErrFieldImportInvalid și lista problemelor.
+func (s *FieldService) ImportFields(fields []domain.Field) ([]domain.Field, []FieldImportError, error) {
+	if len(fields) == 0 {
+		return nil, nil, errors.Join(ErrFieldImportInvalid, errors.New("fișierul nu are terenuri de importat"))
+	}
+	if len(fields) > MaxFieldImport {
+		return nil, nil, errors.Join(ErrFieldImportInvalid, fmt.Errorf("se pot importa cel mult %d terenuri deodată", MaxFieldImport))
+	}
+
+	var problems []FieldImportError
+	seen := map[string]int{}
+	var cadastral []string
+	for i := range fields {
+		field := &fields[i]
+		if field.CadastralNumber != nil {
+			trimmed := strings.TrimSpace(*field.CadastralNumber)
+			field.CadastralNumber = &trimmed
+			if trimmed == "" {
+				field.CadastralNumber = nil
+			}
+		}
+		if err := validateFieldInput(field); err != nil {
+			problems = append(problems, FieldImportError{Index: i, Message: err.Error()})
+			continue
+		}
+		if field.CadastralNumber == nil {
+			continue
+		}
+		number := *field.CadastralNumber
+		if first, ok := seen[number]; ok {
+			problems = append(problems, FieldImportError{Index: i, Message: fmt.Sprintf("numărul cadastral %s apare de două ori în fișier (rândul %d)", number, first+1)})
+			continue
+		}
+		seen[number] = i
+		cadastral = append(cadastral, number)
+	}
+
+	existing, err := s.fieldRepo.ExistingCadastralNumbers(cadastral)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, number := range existing {
+		problems = append(problems, FieldImportError{Index: seen[number], Message: fmt.Sprintf("numărul cadastral %s aparține deja unui teren", number)})
+	}
+	if len(problems) > 0 {
+		sort.Slice(problems, func(a, b int) bool { return problems[a].Index < problems[b].Index })
+		return nil, problems, ErrFieldImportInvalid
+	}
+
+	created := make([]domain.Field, len(fields))
+	for i := range fields {
+		created[i] = domain.Field{Name: fields[i].Name, CadastralNumber: fields[i].CadastralNumber, AreaHa: fields[i].AreaHa, Geometry: fields[i].Geometry}
+	}
+	if err := s.fieldRepo.CreateMany(created); err != nil {
+		return nil, nil, err
+	}
+	return created, nil, nil
+}
+
 func (s *FieldService) DeleteField(id string) error {
 	if id == "" {
 		return errors.New("field id is required")
@@ -92,45 +167,55 @@ func (s *FieldService) DeleteField(id string) error {
 
 func validateFieldInput(field *domain.Field) error {
 	if field == nil {
-		return errors.New("field payload is required")
+		return errors.New("lipsesc datele terenului")
 	}
+	field.Name = strings.TrimSpace(field.Name)
 	if field.Name == "" {
-		return errors.New("name is required")
+		return errors.New("numele terenului este obligatoriu")
 	}
 	if field.AreaHa != nil && *field.AreaHa < 0 {
-		return errors.New("area_ha must be greater than or equal to 0")
+		return errors.New("suprafața nu poate fi negativă")
 	}
 	if field.CadastralNumber != nil && strings.TrimSpace(*field.CadastralNumber) == "" {
-		return errors.New("cadastral_number must not be blank")
+		return errors.New("numărul cadastral nu poate fi gol")
+	}
+
+	// T75: terenul poate fi fără contur (completat mai târziu), dar atunci are suprafață
+	if raw := strings.TrimSpace(string(field.Geometry)); raw == "" || raw == "null" {
+		field.Geometry = nil
+		if field.AreaHa == nil || *field.AreaHa <= 0 {
+			return errors.New("un teren fără contur pe hartă are nevoie de suprafață")
+		}
+		return nil
 	}
 
 	var geometry geoJSONPolygon
 	if err := json.Unmarshal(field.Geometry, &geometry); err != nil {
-		return errors.New("geometry must be a valid GeoJSON polygon")
+		return errors.New("conturul nu este un poligon GeoJSON valid")
 	}
 	if geometry.Type != "Polygon" {
-		return errors.New("geometry.type must be 'Polygon'")
+		return errors.New("conturul trebuie să fie un poligon (Polygon)")
 	}
 	if len(geometry.Coordinates) == 0 || len(geometry.Coordinates[0]) < 4 {
-		return errors.New("geometry must contain at least 4 points in outer ring")
+		return errors.New("conturul trebuie să aibă cel puțin 3 puncte")
 	}
 
 	ring := geometry.Coordinates[0]
 	for _, point := range ring {
 		if len(point) < 2 {
-			return errors.New("each geometry coordinate must have [lng, lat]")
+			return errors.New("fiecare punct al conturului are nevoie de [lng, lat]")
 		}
 		lng := point[0]
 		lat := point[1]
 		if lng < -180 || lng > 180 || lat < -90 || lat > 90 {
-			return errors.New("geometry coordinates are out of bounds")
+			return errors.New("coordonatele conturului nu sunt în grade (WGS84)")
 		}
 	}
 
 	first := ring[0]
 	last := ring[len(ring)-1]
 	if !almostEqual(first[0], last[0]) || !almostEqual(first[1], last[1]) {
-		return errors.New("polygon ring must be closed (first point equals last point)")
+		return errors.New("conturul trebuie închis (primul punct egal cu ultimul)")
 	}
 
 	return nil

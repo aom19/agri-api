@@ -267,6 +267,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/fields", perm(permFieldsRead), fieldHandler.GetAll)
 	api.GET("/fields/:id", perm(permFieldsRead), fieldHandler.GetByID)
 	api.POST("/fields", perm(permFieldsWrite), fieldHandler.Create)
+	api.POST("/fields/import", perm(permFieldsWrite), fieldHandler.Import)
 	api.PATCH("/fields/:id", perm(permFieldsWrite), fieldHandler.Update)
 	api.DELETE("/fields/:id", perm(permFieldsWrite), fieldHandler.Delete)
 
