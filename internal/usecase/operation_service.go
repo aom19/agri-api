@@ -13,6 +13,7 @@ var (
 	ErrTemplateUnitRequired      = errors.New("template unit is required")
 	ErrInvalidOperationType      = errors.New("invalid operation_type")
 	ErrInvalidTemplateCrew       = errors.New("invalid template crew")
+	ErrInvalidWeatherLimits      = errors.New("Pragurile de vreme sunt invalide: ploaia și vântul nu pot fi negative, iar minima nu poate trece de maximă")
 )
 
 // TemplateCrewError explică de ce un echipaj de sprijin al template-ului e refuzat.
@@ -92,6 +93,9 @@ func (s *OperationService) CreateTemplate(input *domain.OperationTemplate) (*dom
 	if err := validateSupportCrews(input.SupportCrews); err != nil {
 		return nil, err
 	}
+	if err := validateWeatherLimits(input.WeatherLimits); err != nil {
+		return nil, err
+	}
 
 	t := &domain.OperationTemplate{
 		OperationType: input.OperationType,
@@ -99,6 +103,7 @@ func (s *OperationService) CreateTemplate(input *domain.OperationTemplate) (*dom
 		Description:   input.Description,
 		Unit:          input.Unit,
 		CropID:        input.CropID,
+		WeatherLimits: input.WeatherLimits,
 	}
 	if err := s.templateRepo.Create(t); err != nil {
 		return nil, err
@@ -150,6 +155,9 @@ func (s *OperationService) UpdateTemplate(id int64, input *domain.OperationTempl
 	if err := validateSupportCrews(input.SupportCrews); err != nil {
 		return nil, err
 	}
+	if err := validateWeatherLimits(input.WeatherLimits); err != nil {
+		return nil, err
+	}
 
 	t := &domain.OperationTemplate{
 		OperationType: input.OperationType,
@@ -157,6 +165,7 @@ func (s *OperationService) UpdateTemplate(id int64, input *domain.OperationTempl
 		Description:   input.Description,
 		Unit:          input.Unit,
 		CropID:        input.CropID,
+		WeatherLimits: input.WeatherLimits,
 	}
 	if err := s.templateRepo.Update(id, t); err != nil {
 		return nil, err
@@ -196,4 +205,14 @@ func (s *OperationService) DeleteTemplate(id int64) error {
 		return ErrOperationTemplateNotFound
 	}
 	return s.templateRepo.Delete(id)
+}
+
+// validateWeatherLimits refuză praguri fără sens (T80).
+func validateWeatherLimits(limits domain.WeatherLimits) error {
+	if (limits.MaxPrecipitationMM != nil && *limits.MaxPrecipitationMM < 0) ||
+		(limits.MaxWindKmh != nil && *limits.MaxWindKmh < 0) ||
+		(limits.MinTemperatureC != nil && limits.MaxTemperatureC != nil && *limits.MinTemperatureC > *limits.MaxTemperatureC) {
+		return ErrInvalidWeatherLimits
+	}
+	return nil
 }

@@ -22,7 +22,10 @@ const (
 	openWeatherMapURL       = "https://api.openweathermap.org/data/2.5/weather"
 	openMeteoGeocodingURL   = "https://geocoding-api.open-meteo.com/v1/search"
 	weatherCacheTTL         = 10 * time.Minute
-	maxGeocodingResults     = 8
+	forecastCacheTTL        = time.Hour
+	// ForecastDays: Open-Meteo dă cel mult 16 zile de prognoză.
+	ForecastDays        = 16
+	maxGeocodingResults = 8
 )
 
 // ErrPlaceQueryTooShort: căutarea unei localități cere cel puțin 2 litere.
@@ -45,6 +48,12 @@ type WeatherService struct {
 	now               func() time.Time
 	mu                sync.Mutex
 	cache             map[string]weatherCacheEntry
+	forecastCache     map[string]forecastCacheEntry
+}
+
+type forecastCacheEntry struct {
+	forecast domain.WeatherForecast
+	cachedAt time.Time
 }
 
 func NewWeatherService(openWeatherAPIKey string) *WeatherService {
@@ -53,6 +62,7 @@ func NewWeatherService(openWeatherAPIKey string) *WeatherService {
 		openWeatherAPIKey: openWeatherAPIKey,
 		now:               time.Now,
 		cache:             make(map[string]weatherCacheEntry),
+		forecastCache:     make(map[string]forecastCacheEntry),
 	}
 }
 
@@ -68,6 +78,18 @@ type openMeteoCurrentWeatherResponse struct {
 		WindSpeed10M       float64 `json:"wind_speed_10m"`
 		WindDirection10M   int     `json:"wind_direction_10m"`
 	} `json:"current"`
+}
+
+type openMeteoDailyResponse struct {
+	Daily struct {
+		Time                        []string   `json:"time"`
+		WeatherCode                 []*int     `json:"weather_code"`
+		Temperature2MMax            []*float64 `json:"temperature_2m_max"`
+		Temperature2MMin            []*float64 `json:"temperature_2m_min"`
+		PrecipitationSum            []*float64 `json:"precipitation_sum"`
+		PrecipitationProbabilityMax []*int     `json:"precipitation_probability_max"`
+		WindSpeed10MMax             []*float64 `json:"wind_speed_10m_max"`
+	} `json:"daily"`
 }
 
 type openWeatherCurrentWeatherResponse struct {
@@ -332,6 +354,8 @@ func weatherDescription(code int) string {
 		80: "Averse slabe",
 		81: "Averse",
 		82: "Averse puternice",
+		85: "Averse slabe de ninsoare",
+		86: "Averse de ninsoare",
 		95: "Furtună",
 		96: "Furtună cu grindină",
 		99: "Furtună cu grindină",
@@ -442,4 +466,102 @@ func floatPtr(value float64) *float64 {
 
 func round1(value float64) float64 {
 	return math.Round(value*10) / 10
+}
+
+// GetForecastFor întoarce prognoza pe ForecastDays zile (Open-Meteo), păstrată o oră în cache:
+// prognoza se schimbă rar, iar calendarul și avertismentele o cer des (T80).
+func (service *WeatherService) GetForecastFor(ctx context.Context, location WeatherLocation) (domain.WeatherForecast, error) {
+	if location.Name == "" {
+		location.Name = "Teren"
+	}
+	cacheKey := fmt.Sprintf("%.4f:%.4f", location.Latitude, location.Longitude)
+
+	service.mu.Lock()
+	defer service.mu.Unlock()
+
+	if entry, ok := service.forecastCache[cacheKey]; ok && service.now().Sub(entry.cachedAt) < forecastCacheTTL {
+		forecast := entry.forecast
+		forecast.Location = location.Name
+		return forecast, nil
+	}
+	forecast, err := service.fetchOpenMeteoForecast(ctx, location)
+	if err != nil {
+		return domain.WeatherForecast{}, err
+	}
+	service.forecastCache[cacheKey] = forecastCacheEntry{forecast: forecast, cachedAt: service.now()}
+	return forecast, nil
+}
+
+func (service *WeatherService) fetchOpenMeteoForecast(ctx context.Context, location WeatherLocation) (domain.WeatherForecast, error) {
+	requestURL, err := url.Parse(openMeteoURL)
+	if err != nil {
+		return domain.WeatherForecast{}, err
+	}
+	query := requestURL.Query()
+	query.Set("latitude", fmt.Sprintf("%.5f", location.Latitude))
+	query.Set("longitude", fmt.Sprintf("%.5f", location.Longitude))
+	query.Set("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max")
+	query.Set("forecast_days", fmt.Sprint(ForecastDays))
+	query.Set("timezone", "Europe/Chisinau")
+	requestURL.RawQuery = query.Encode()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
+	if err != nil {
+		return domain.WeatherForecast{}, err
+	}
+	response, err := service.client.Do(request)
+	if err != nil {
+		return domain.WeatherForecast{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return domain.WeatherForecast{}, fmt.Errorf("open-meteo returned status %d", response.StatusCode)
+	}
+
+	var payload openMeteoDailyResponse
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		return domain.WeatherForecast{}, err
+	}
+	daily := payload.Daily
+	if len(daily.Time) == 0 {
+		return domain.WeatherForecast{}, errors.New("open-meteo response has no daily forecast")
+	}
+	days := make([]domain.ForecastDay, 0, len(daily.Time))
+	for i, date := range daily.Time {
+		code, ok := at(daily.WeatherCode, i)
+		if !ok {
+			continue // zilele de la capătul orizontului vin uneori fără valori
+		}
+		day := domain.ForecastDay{
+			Date:        date,
+			WeatherCode: code,
+			Condition:   weatherDescription(code),
+			Icon:        weatherIcon(code, 1),
+		}
+		if value, ok := at(daily.Temperature2MMin, i); ok {
+			day.TemperatureMinC = round1(value)
+		}
+		if value, ok := at(daily.Temperature2MMax, i); ok {
+			day.TemperatureMaxC = round1(value)
+		}
+		if value, ok := at(daily.PrecipitationSum, i); ok {
+			day.PrecipitationMM = round1(value)
+		}
+		if value, ok := at(daily.WindSpeed10MMax, i); ok {
+			day.WindMaxKmh = round1(value)
+		}
+		if value, ok := at(daily.PrecipitationProbabilityMax, i); ok {
+			day.PrecipitationProbability = intPtr(value)
+		}
+		days = append(days, day)
+	}
+	return domain.WeatherForecast{Location: location.Name, Source: "Open-Meteo", FetchedAt: service.now(), Days: days}, nil
+}
+
+func at[T any](values []*T, index int) (T, bool) {
+	var zero T
+	if index >= len(values) || values[index] == nil {
+		return zero, false
+	}
+	return *values[index], true
 }

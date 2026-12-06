@@ -701,3 +701,36 @@ func (repo *FieldOperationRepo) AddMachineHours(tx *sql.Tx, machineID int64, hou
 		WHERE id = $2 AND deleted_at IS NULL`, hours, machineID)
 	return err
 }
+
+// ListWeatherPlans întoarce lucrările planificate sau în lucru care au zile în [from, to) și un
+// template cu cel puțin un prag de vreme (T80).
+func (r *FieldOperationRepo) ListWeatherPlans(from, to time.Time) ([]domain.WeatherPlan, error) {
+	rows, err := r.db.Query(`
+		SELECT fo.id, fo.planned_start_at, fo.planned_end_at, t.weather_max_precipitation_mm,
+		       t.weather_max_wind_kmh, t.weather_min_temperature_c, t.weather_max_temperature_c
+		FROM field_operations fo
+		JOIN operation_templates t ON t.id = fo.operation_template_id
+		WHERE fo.deleted_at IS NULL
+		  AND fo.status IN ('planned', 'in_progress')
+		  AND fo.planned_start_at IS NOT NULL
+		  AND fo.planned_start_at < $2
+		  AND COALESCE(fo.planned_end_at, fo.planned_start_at) >= $1
+		  AND (t.weather_max_precipitation_mm IS NOT NULL OR t.weather_max_wind_kmh IS NOT NULL
+		       OR t.weather_min_temperature_c IS NOT NULL OR t.weather_max_temperature_c IS NOT NULL)
+		ORDER BY fo.planned_start_at, fo.id`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var plans []domain.WeatherPlan
+	for rows.Next() {
+		var plan domain.WeatherPlan
+		if err := rows.Scan(&plan.FieldOperationID, &plan.PlannedStartAt, &plan.PlannedEndAt,
+			&plan.Limits.MaxPrecipitationMM, &plan.Limits.MaxWindKmh, &plan.Limits.MinTemperatureC,
+			&plan.Limits.MaxTemperatureC); err != nil {
+			return nil, err
+		}
+		plans = append(plans, plan)
+	}
+	return plans, rows.Err()
+}

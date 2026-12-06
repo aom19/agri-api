@@ -63,6 +63,7 @@ type AppDeps struct {
 	ReportEmailService              *usecase.ReportEmailService
 	FieldOperationCompletionService *usecase.FieldOperationCompletionService
 	WeatherService                  *usecase.WeatherService
+	WeatherWarningService           *usecase.WeatherWarningService
 	AuditService                    *usecase.AuditService
 	MapService                      *usecase.MapService
 	AiAnalysisService               *usecase.AiAnalysisService
@@ -106,6 +107,9 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	// autentificat, ca să nu poată fi folosit de oricine drept proxy către cheia OpenWeather
 	weatherHandler := handlers.NewWeatherHandler(deps.WeatherService, handlers.WithFarmLocation(deps.SettingsService.WeatherLocation))
 	api.GET("/weather/current", weatherHandler.GetCurrent)
+	// T80: prognoza pe 16 zile pentru oricine autentificat; avertismentele, doar la planificare.
+	weatherPlanningHandler := handlers.NewWeatherPlanningHandler(deps.WeatherWarningService)
+	api.GET("/weather/forecast", weatherPlanningHandler.GetForecast)
 
 	// T74: oricine autentificat citește setările (antet, hărți); doar admin și manager le schimbă.
 	settingsHandler := handlers.NewSettingsHandler(deps.SettingsService, deps.WeatherService, deps.AuditService)
@@ -299,6 +303,7 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/field-operations", perm(permFieldOperationsRead), fieldOperationHandler.GetAll)
 	// Suprapunerile se verifică doar la planificare; altfel operatorul ar vedea lucrările altora.
 	api.GET("/field-operations/conflicts", perm(permFieldOperationsWrite), fieldOperationHandler.Conflicts)
+	api.GET("/weather/warnings", perm(permFieldOperationsWrite), weatherPlanningHandler.GetWarnings)
 	api.GET("/field-operations/status-counts", perm(permFieldOperationsRead), fieldOperationHandler.StatusCounts)
 	api.GET("/field-operations/:id", perm(permFieldOperationsRead), fieldOperationHandler.GetByID)
 	api.POST("/field-operations", perm(permFieldOperationsWrite), fieldOperationHandler.Create)

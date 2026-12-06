@@ -148,7 +148,8 @@ func TestRBAC_EveryPermissionIsCheckedByARoute(t *testing.T) {
 }
 
 // Rutele fără permisiune sunt doar cele ale contului propriu, cele publice de autentificare
-// și citirea setărilor fermei (antetul și hărțile le folosesc pentru orice rol).
+// citirea setărilor fermei (antetul și hărțile le folosesc pentru orice rol) și vremea (curentă și
+// prognoza pe zile, T80).
 func TestRBAC_RoutesWithoutPermission(t *testing.T) {
 	var open []string
 	for route, name := range routePermissions(t) {
@@ -163,6 +164,7 @@ func TestRBAC_RoutesWithoutPermission(t *testing.T) {
 		"GET /api/profile",
 		"GET /api/settings",
 		"GET /api/weather/current",
+		"GET /api/weather/forecast",
 		"PATCH /api/profile",
 		"POST /api/auth/change-password",
 		"POST /api/auth/confirm-email",

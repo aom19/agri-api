@@ -25,13 +25,15 @@ func (r *OperationTemplateRepo) GetAll() ([]domain.OperationTemplate, error) {
 func (r *OperationTemplateRepo) List(filter domain.ListFilter, page *domain.PageRequest) ([]domain.OperationTemplate, int, error) {
 	var args []interface{}
 	query := `SELECT t.id, t.operation_type, t.name, COALESCE(t.description, ''), t.unit, t.crop_id, c.name,
-		        t.created_at, t.updated_at
+		        t.created_at, t.updated_at, t.weather_max_precipitation_mm, t.weather_max_wind_kmh,
+		        t.weather_min_temperature_c, t.weather_max_temperature_c
 		 FROM operation_templates t
 		 LEFT JOIN crops c ON c.id = t.crop_id
 		 WHERE t.deleted_at IS NULL` + textSearchClause(filter.Query, &args, "t.name", "t.unit", operationTypeNameExpr("t.operation_type"))
 	result, total, err := listPage(r.db, query, args, "t.name, t.id", page, func(rows *sql.Rows) (domain.OperationTemplate, error) {
 		var t domain.OperationTemplate
-		err := rows.Scan(&t.ID, &t.OperationType, &t.Name, &t.Description, &t.Unit, &t.CropID, &t.CropName, &t.CreatedAt, &t.UpdatedAt)
+		err := rows.Scan(&t.ID, &t.OperationType, &t.Name, &t.Description, &t.Unit, &t.CropID, &t.CropName, &t.CreatedAt, &t.UpdatedAt,
+			&t.WeatherLimits.MaxPrecipitationMM, &t.WeatherLimits.MaxWindKmh, &t.WeatherLimits.MinTemperatureC, &t.WeatherLimits.MaxTemperatureC)
 		t.Resources = []domain.TemplateResource{}
 		t.MachineTypes = []string{}
 		t.ImplementTypes = []string{}
@@ -150,13 +152,15 @@ func (r *OperationTemplateRepo) GetByID(id int64) (*domain.OperationTemplate, er
 
 	err := r.db.QueryRow(
 		`SELECT t.id, t.operation_type, t.name, COALESCE(t.description, ''), t.unit, t.crop_id, c.name,
-		        t.created_at, t.updated_at
+		        t.created_at, t.updated_at, t.weather_max_precipitation_mm, t.weather_max_wind_kmh,
+		        t.weather_min_temperature_c, t.weather_max_temperature_c
 		 FROM operation_templates t
 		 LEFT JOIN crops c ON c.id = t.crop_id
 		 WHERE t.id = $1 AND t.deleted_at IS NULL`, id,
 	).Scan(
 		&t.ID, &t.OperationType, &t.Name, &t.Description, &t.Unit, &t.CropID, &t.CropName,
-		&t.CreatedAt, &t.UpdatedAt,
+		&t.CreatedAt, &t.UpdatedAt, &t.WeatherLimits.MaxPrecipitationMM, &t.WeatherLimits.MaxWindKmh,
+		&t.WeatherLimits.MinTemperatureC, &t.WeatherLimits.MaxTemperatureC,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -197,20 +201,25 @@ func (r *OperationTemplateRepo) GetByID(id int64) (*domain.OperationTemplate, er
 
 func (r *OperationTemplateRepo) Create(t *domain.OperationTemplate) error {
 	return r.db.QueryRow(
-		`INSERT INTO operation_templates (operation_type, name, description, unit, crop_id)
-		 VALUES ($1, $2, $3, $4, $5)
+		`INSERT INTO operation_templates (operation_type, name, description, unit, crop_id,
+		        weather_max_precipitation_mm, weather_max_wind_kmh, weather_min_temperature_c, weather_max_temperature_c)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		 RETURNING id, created_at, updated_at`,
-		t.OperationType, t.Name, t.Description, t.Unit, t.CropID,
+		t.OperationType, t.Name, t.Description, t.Unit, t.CropID, t.WeatherLimits.MaxPrecipitationMM,
+		t.WeatherLimits.MaxWindKmh, t.WeatherLimits.MinTemperatureC, t.WeatherLimits.MaxTemperatureC,
 	).Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt)
 }
 
 func (r *OperationTemplateRepo) Update(id int64, t *domain.OperationTemplate) error {
 	return r.db.QueryRow(
 		`UPDATE operation_templates
-		 SET operation_type=$1, name=$2, description=$3, unit=$4, crop_id=$6, updated_at=NOW()
+		 SET operation_type=$1, name=$2, description=$3, unit=$4, crop_id=$6,
+		     weather_max_precipitation_mm=$7, weather_max_wind_kmh=$8, weather_min_temperature_c=$9,
+		     weather_max_temperature_c=$10, updated_at=NOW()
 		 WHERE id=$5 AND deleted_at IS NULL
 		 RETURNING updated_at`,
-		t.OperationType, t.Name, t.Description, t.Unit, id, t.CropID,
+		t.OperationType, t.Name, t.Description, t.Unit, id, t.CropID, t.WeatherLimits.MaxPrecipitationMM,
+		t.WeatherLimits.MaxWindKmh, t.WeatherLimits.MinTemperatureC, t.WeatherLimits.MaxTemperatureC,
 	).Scan(&t.UpdatedAt)
 }
 

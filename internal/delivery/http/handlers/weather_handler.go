@@ -101,3 +101,46 @@ func (h *WeatherHandler) currentForFarm(c *gin.Context) (domain.CurrentWeather, 
 	}
 	return h.service.GetCurrentFor(c.Request.Context(), location)
 }
+
+// WeatherPlanningHandler servește prognoza pe zile și avertismentele de vreme pentru planificare (T80).
+type WeatherPlanningHandler struct {
+	service *usecase.WeatherWarningService
+}
+
+func NewWeatherPlanningHandler(service *usecase.WeatherWarningService) *WeatherPlanningHandler {
+	return &WeatherPlanningHandler{service: service}
+}
+
+// GetForecast returneaza prognoza pe 16 zile pentru locatia fermei.
+// @Summary      Prognoza meteo pe zile
+// @Tags         weather
+// @Produce      json
+// @Security     BearerAuth
+// @Success      200 {object} domain.WeatherForecast
+// @Failure      502 {object} object{error=string}
+// @Router       /weather/forecast [get]
+func (h *WeatherPlanningHandler) GetForecast(c *gin.Context) {
+	forecast, err := h.service.Forecast(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "Prognoza meteo este indisponibilă"})
+		return
+	}
+	c.JSON(http.StatusOK, forecast)
+}
+
+// GetWarnings returneaza lucrarile planificate in zile in care prognoza depaseste pragurile template-ului.
+// @Summary      Avertismente de vreme pe lucrari
+// @Tags         weather
+// @Produce      json
+// @Security     BearerAuth
+// @Success      200 {array} domain.FieldOperationWeatherWarning
+// @Failure      502 {object} object{error=string}
+// @Router       /weather/warnings [get]
+func (h *WeatherPlanningHandler) GetWarnings(c *gin.Context) {
+	warnings, err := h.service.Warnings(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "Prognoza meteo este indisponibilă"})
+		return
+	}
+	c.JSON(http.StatusOK, warnings)
+}
