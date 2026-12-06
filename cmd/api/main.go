@@ -136,7 +136,7 @@ func main() {
 	weatherService := usecase.NewWeatherService(cfg.OpenWeatherAPIKey)
 	settingsService := usecase.NewSettingsService(postgres.NewSettingsRepo(sqlDB), fieldRepo)
 	mapService := usecase.NewMapService(postgres.NewMapRepo(sqlDB), cropRepo)
-	aiAnalysisService := usecase.NewAiAnalysisService(postgres.NewAiAnalysisRepo(sqlDB), cropRepo, ai.NewClaudeAnalyzer(cfg.AnthropicAPIKey))
+	aiAnalysisService := usecase.NewAiAnalysisService(postgres.NewAiAnalysisRepo(sqlDB), cropRepo, ai.NewClaudeAnalyzer(cfg.AnthropicAPIKey, log))
 
 	// 2.7 Monitor: salvează periodic observațiile meteo pentru terenuri (istoric meteo în rapoarte)
 	if cfg.WeatherSnapshotInterval != "0" {

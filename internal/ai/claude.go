@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agri-api/internal/domain"
+	"agri-api/internal/logger"
 	"agri-api/internal/usecase"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -33,16 +34,17 @@ const (
 // ClaudeAnalyzer trimite analiza către Claude (implementează usecase.AiAnalysisModel).
 type ClaudeAnalyzer struct {
 	client anthropic.Client
+	log    *logger.Logger
 }
 
 // NewClaudeAnalyzer creează clientul. Fără cheie explicită, SDK-ul folosește ANTHROPIC_API_KEY sau
 // profilul din `ant auth login`; lipsa oricărei chei apare abia la prima cerere (ErrAiUnavailable).
-func NewClaudeAnalyzer(apiKey string) *ClaudeAnalyzer {
+func NewClaudeAnalyzer(apiKey string, log *logger.Logger) *ClaudeAnalyzer {
 	opts := []option.RequestOption{option.WithRequestTimeout(requestTimeout), option.WithMaxRetries(2)}
 	if apiKey != "" {
 		opts = append(opts, option.WithAPIKey(apiKey))
 	}
-	return &ClaudeAnalyzer{client: anthropic.NewClient(opts...)}
+	return &ClaudeAnalyzer{client: anthropic.NewClient(opts...), log: log}
 }
 
 func (a *ClaudeAnalyzer) Analyze(ctx context.Context, request domain.AiModelRequest) (*domain.AiModelResponse, error) {
@@ -70,7 +72,7 @@ func (a *ClaudeAnalyzer) Analyze(ctx context.Context, request domain.AiModelRequ
 		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
 	})
 	if err != nil {
-		return nil, translateError(err)
+		return nil, translateError(err, a.log)
 	}
 
 	switch message.StopReason {
@@ -103,7 +105,7 @@ func (a *ClaudeAnalyzer) Analyze(ctx context.Context, request domain.AiModelRequ
 
 // translateError traduce erorile API-ului în erorile aplicației, cu un mesaj pe care îl poate
 // arăta interfața. Erorile de rețea și 5xx au fost deja reîncercate de SDK.
-func translateError(err error) error {
+func translateError(err error, log *logger.Logger) error {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
 		switch {
@@ -119,5 +121,10 @@ func translateError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w: modelul nu a răspuns în %s", usecase.ErrAiUnavailable, requestTimeout)
 	}
-	return fmt.Errorf("%w: %v", usecase.ErrAiUnavailable, err)
+	// Altfel e o problemă de configurare (de ex. nicio cheie API) sau de rețea: mesajul SDK-ului e
+	// lung și tehnic, deci rămâne în jurnal, iar interfața primește doar ce trebuie făcut (T65).
+	if log != nil {
+		log.Warnf("analiza AI: cererea către Anthropic a eșuat: %v", err)
+	}
+	return fmt.Errorf("%w: cheia API Anthropic nu e configurată sau serviciul nu poate fi contactat; detaliile sunt în jurnalul serverului", usecase.ErrAiUnavailable)
 }
