@@ -57,6 +57,8 @@ type Config struct {
 
 	// Intervalul la care se salvează observațiile meteo pentru terenuri ("0" dezactivează)
 	WeatherSnapshotInterval string
+	// Intervalul la care se preiau prețurile de piață și cursul BNM ("0" dezactivează)
+	MarketPricesInterval string
 
 	// Contul de administrator creat la pornire dacă instalarea nu are niciunul (T23).
 	AdminEmail    string
@@ -104,6 +106,7 @@ func LoadConfig() *Config {
 
 		FieldOperationOverdueCheckInterval: getEnv("FIELD_OPERATION_OVERDUE_CHECK_INTERVAL", "1m"),
 		WeatherSnapshotInterval:            getEnv("WEATHER_SNAPSHOT_INTERVAL", "1h"),
+		MarketPricesInterval:               getEnv("MARKET_PRICES_INTERVAL", "12h"),
 	}
 }
 

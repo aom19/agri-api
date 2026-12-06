@@ -56,6 +56,7 @@ IRRIGATED = {"Plopi - Tarla Sud", "Plopi - Tarla Nord"}  # au pivot
 
 # ─── Resurse noi (idempotent), pe lângă cele din seed.sql ─────────────────────
 # (nume, tip, categorie, unitate, preț, stoc inițial, minim)
+STRAW_PRICE = 550  # lei/t, paie în baloți
 EXTRA_RESOURCES = [
     ("Samanta rapita hibrid",          "seed",    "kg", 95.00, 0, 20),
     ("Samanta floarea-soarelui hibrid", "seed",    "kg", 320.00, 0, 15),
@@ -63,7 +64,7 @@ EXTRA_RESOURCES = [
     ("Samanta soia",                   "seed",    "kg", 6.50, 0, 400),
     ("Samanta sfecla de zahar",        "seed",    "kg", 900.00, 0, 5),
     ("Samanta lucerna",                "seed",    "kg", 38.00, 0, 50),
-    ("Paie baloti",                    "harvest", "t",  180.00, 0, 0),
+    ("Paie baloti",                    "harvest", "t",  float(STRAW_PRICE), 0, 0),
 ]
 # Prețul de listă al resurselor din seed.sql (lei / unitate); achizițiile din sezoane pornesc de la el.
 BASE_PRICES = {
@@ -83,9 +84,11 @@ SUPPLIERS = {
 }
 BUYERS = ("Cereale Nord SA", "Agro-Export Bălți SRL", "Moldagrotehnica SRL", "Fermierul Vecin SRL")
 
-HARVEST_PRICES = {  # lei/t, pentru valoarea stocului de recoltă
-    "Grâu": 900, "Porumb": 850, "Orz": 800, "Floarea-soarelui": 1900, "Rapiță": 2100,
-    "Soia": 1950, "Sfeclă de zahăr": 280, "Lucernă": 650,
+# lei/t, pentru valoarea stocului de recoltă; vânzările ies cu 5–25% peste, aproape de prețurile
+# pieței din România în lei (T82: tabul „Sugestii vânzări” le pune pe același grafic)
+HARVEST_PRICES = {
+    "Grâu": 3000, "Porumb": 3000, "Orz": 2800, "Floarea-soarelui": 7400, "Rapiță": 8200,
+    "Soia": 6900, "Sfeclă de zahăr": 650, "Lucernă": 1800,
 }
 
 # ─── Șabloane (nume → tip, norme pe hectar). Cele din seed.sql sunt refolosite. ──
@@ -572,7 +575,7 @@ def sales_block(season: Season):
     out = ["-- ─── Vânzări din stoc, după recoltă (ieșiri fără lucrare, cu prețul de vânzare) ───", "DO $sale$ BEGIN"]
     for n, (resource, qty, when, notes) in enumerate(sorted(season.sales, key=lambda x: x[2]), start=1):
         crop = resource.removeprefix("Recoltă ")
-        base = HARVEST_PRICES[crop] if crop in HARVEST_PRICES else (180 if resource == "Paie baloti" else list_price(resource))
+        base = HARVEST_PRICES[crop] if crop in HARVEST_PRICES else (STRAW_PRICE if resource == "Paie baloti" else list_price(resource))
         price = r2(base * rng.uniform(1.05, 1.25))
         buyer = BUYERS[rng.randrange(len(BUYERS))]
         document = f"FV-{season.year}-{n:03d}"

@@ -67,6 +67,7 @@ type AppDeps struct {
 	AuditService                    *usecase.AuditService
 	MapService                      *usecase.MapService
 	AiAnalysisService               *usecase.AiAnalysisService
+	SalePriceService                *usecase.SalePriceService
 	SettingsService                 *usecase.SettingsService
 	RefuelService                   *usecase.RefuelService
 	OperationPackageService         *usecase.OperationPackageService
@@ -165,6 +166,9 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.GET("/ai-analyses", perm(permAiAnalysisRead), aiAnalysisHandler.List)
 	api.GET("/ai-analyses/:id", perm(permAiAnalysisRead), aiAnalysisHandler.Get)
 	api.POST("/ai-analyses", perm(permAiAnalysisWrite), aiAnalysisHandler.Create)
+
+	// T82: prețurile de vânzare (piața și ferma) pe luni
+	api.GET("/sales/price-history", perm(permResourcesRead), handlers.NewSalePriceHandler(deps.SalePriceService).PriceHistory)
 
 	// ─── Seasons, crops, field crops ─────────────────────────────────────────
 	cropHandler := handlers.NewCropHandler(deps.CropService, deps.AuditService)
