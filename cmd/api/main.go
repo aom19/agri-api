@@ -12,6 +12,7 @@ import (
 	httpdelivery "agri-api/internal/delivery/http"
 	"agri-api/internal/email"
 	"agri-api/internal/logger"
+	"agri-api/internal/market"
 	redisclient "agri-api/internal/redis"
 	"agri-api/internal/repository/postgres"
 	"agri-api/internal/usecase"
@@ -148,6 +149,18 @@ func main() {
 		go weatherSnapshotMonitor.Start(context.Background())
 	}
 
+	// 2.8 Monitor: preia prețurile de piață ale recoltei și cursul BNM (graficul de vânzări)
+	marketPriceRepo := postgres.NewMarketPriceRepo(sqlDB)
+	salePriceService := usecase.NewSalePriceService(marketPriceRepo)
+	if cfg.MarketPricesInterval != "0" {
+		marketInterval, err := time.ParseDuration(cfg.MarketPricesInterval)
+		if err != nil || marketInterval <= 0 {
+			marketInterval = 12 * time.Hour
+		}
+		marketSync := usecase.NewMarketPriceSync(marketPriceRepo, market.NewAgrifoodClient(), market.NewBNMClient(), log, marketInterval)
+		go marketSync.Start(context.Background())
+	}
+
 	// 3. Repository-urile pentru conturi, roluri și permisiuni
 	userRepo := postgres.NewUserRepo(sqlDB)
 	rbacRepo := postgres.NewRBACRepo(sqlDB)
@@ -247,6 +260,7 @@ func main() {
 		AuditService:                    auditService,
 		MapService:                      mapService,
 		AiAnalysisService:               aiAnalysisService,
+		SalePriceService:                salePriceService,
 		SettingsService:                 settingsService,
 		RefuelService:                   refuelService,
 		OperationPackageService:         usecase.NewOperationPackageService(postgres.NewOperationPackageRepo(sqlDB)),

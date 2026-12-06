@@ -25,6 +25,7 @@ var dataTables = []string{
 	"stock_movements", "resources",
 	"field_operations", "field_crops", "seasons", "crops",
 	"machines", "implements", "users", "fields", "operation_templates", "operation_packages",
+	"market_prices", "exchange_rates",
 }
 
 var testDB *sql.DB

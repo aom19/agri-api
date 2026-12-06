@@ -5628,6 +5628,42 @@ const docTemplate = `{
                 }
             }
         },
+        "/sales/price-history": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Pentru recoltă și orice resursă vândută: stocul, costul mediu, prețul pieței (Comisia Europeană, România, în euro și în lei la cursul BNM) și prețul mediu obținut de fermă, lună cu lună, pentru anul trecut și anul curent.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sales"
+                ],
+                "summary": "Prețurile de vânzare pe luni",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.SalePriceHistory"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/seasons": {
             "get": {
                 "security": [
@@ -7117,6 +7153,17 @@ const docTemplate = `{
                 }
             }
         },
+        "domain.ExchangeRate": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "type": "string"
+                },
+                "eur_mdl": {
+                    "type": "number"
+                }
+            }
+        },
         "domain.FarmSettings": {
             "type": "object",
             "properties": {
@@ -7887,6 +7934,25 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "domain.MarketProduct": {
+            "type": "string",
+            "enum": [
+                "wheat",
+                "corn",
+                "barley",
+                "rapeseed",
+                "sunflower",
+                "soy"
+            ],
+            "x-enum-varnames": [
+                "MarketWheat",
+                "MarketCorn",
+                "MarketBarley",
+                "MarketRapeseed",
+                "MarketSunflower",
+                "MarketSoy"
+            ]
         },
         "domain.NamedOption": {
             "type": "object",
@@ -9406,6 +9472,124 @@ const docTemplate = `{
                 "ResourceCategoryHarvest",
                 "ResourceCategoryOther"
             ]
+        },
+        "domain.SalePriceHistory": {
+            "type": "object",
+            "properties": {
+                "latest_rate": {
+                    "description": "LatestRate este ultimul curs BNM salvat; MarketUpdatedAt, ultima preluare a prețurilor.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.ExchangeRate"
+                        }
+                    ]
+                },
+                "market_source": {
+                    "type": "string"
+                },
+                "market_updated_at": {
+                    "type": "string"
+                },
+                "resources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.SalePriceResource"
+                    }
+                },
+                "years": {
+                    "description": "Years sunt anul trecut și anul curent, în ordine.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "domain.SalePriceMonth": {
+            "type": "object",
+            "properties": {
+                "farm_eur": {
+                    "type": "number"
+                },
+                "farm_lei": {
+                    "type": "number"
+                },
+                "farm_quantity": {
+                    "type": "number"
+                },
+                "market_eur": {
+                    "type": "number"
+                },
+                "market_lei": {
+                    "type": "number"
+                },
+                "month": {
+                    "type": "integer"
+                },
+                "year": {
+                    "type": "integer"
+                }
+            }
+        },
+        "domain.SalePriceResource": {
+            "type": "object",
+            "properties": {
+                "average_cost": {
+                    "description": "AverageCost este prețul mediu din stoc, în lei pe unitate.",
+                    "type": "number"
+                },
+                "crop_name": {
+                    "type": "string"
+                },
+                "last_farm_eur": {
+                    "type": "number"
+                },
+                "last_farm_lei": {
+                    "type": "number"
+                },
+                "last_farm_sale_date": {
+                    "type": "string"
+                },
+                "last_market_eur": {
+                    "description": "Ultima săptămână de piață și ultima vânzare a fermei.",
+                    "type": "number"
+                },
+                "last_market_lei": {
+                    "type": "number"
+                },
+                "last_market_week": {
+                    "type": "string"
+                },
+                "market_label": {
+                    "type": "string"
+                },
+                "market_product": {
+                    "description": "MarketProduct lipsește când produsul nu are un preț public de piață (ex. lucernă, paie).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.MarketProduct"
+                        }
+                    ]
+                },
+                "months": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/domain.SalePriceMonth"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "resource_id": {
+                    "type": "integer"
+                },
+                "stock_quantity": {
+                    "type": "number"
+                },
+                "unit": {
+                    "type": "string"
+                }
+            }
         },
         "domain.Season": {
             "type": "object",
