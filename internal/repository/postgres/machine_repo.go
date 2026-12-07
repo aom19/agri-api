@@ -107,7 +107,7 @@ func (machineRepo *MachineRepo) Create(machine *domain.Machine) error {
 
 	return machineRepo.db.QueryRow(
 		"INSERT INTO machines (name, code, type, brand, model, year, registration_number, fuel_type, asset_status, operating_hours, notes, hourly_rate) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
-		machine.Name, machine.Code, machine.Type, machine.Brand, machine.Model, machine.Year, registrationNumber, fuelType, machine.Status, operatingHours, machine.Notes,
+		machine.Name, machine.Code, machine.Type, machine.Brand, machine.Model, machine.Year, registrationNumber, fuelType, machine.Status, operatingHours, machine.Notes, machine.HourlyRate,
 	).Scan(&machine.ID)
 }
 
