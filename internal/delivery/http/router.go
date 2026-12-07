@@ -90,6 +90,13 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 		return middleware.RequirePermission(deps.PermissionRepo, name)
 	}
 
+	// erorile tehnice (Postgres, SQL, JSON) nu ajung la utilizator: mesaj clar, originalul în log
+	r.Use(middleware.SafeErrors(func(method, path, original string) {
+		if deps.Log != nil {
+			deps.Log.Warnw("eroare tehnică ascunsă clientului", "method", method, "path", path, "error", original)
+		}
+	}))
+
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 	r.Static("/uploads", "uploads")
 

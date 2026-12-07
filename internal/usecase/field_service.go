@@ -52,7 +52,7 @@ func (s *FieldService) CreateField(field *domain.Field) (*domain.Field, error) {
 		Geometry:        field.Geometry,
 	}
 	if err := s.fieldRepo.Create(f); err != nil {
-		return nil, err
+		return nil, cadastralTaken(err, f.CadastralNumber)
 	}
 	return f, nil
 }
@@ -79,10 +79,25 @@ func (s *FieldService) UpdateField(id string, field *domain.Field) (*domain.Fiel
 	existing.Geometry = field.Geometry
 
 	if err := s.fieldRepo.Update(id, existing); err != nil {
-		return nil, err
+		return nil, cadastralTaken(err, existing.CadastralNumber)
 	}
 
 	return s.fieldRepo.GetByID(id)
+}
+
+// FieldCadastralTakenError: numărul cadastral e deja al altui teren.
+type FieldCadastralTakenError struct{ Number string }
+
+func (e *FieldCadastralTakenError) Error() string {
+	return fmt.Sprintf("Există deja un teren cu numărul cadastral %s.", e.Number)
+}
+
+// cadastralTaken traduce încălcarea unicității numărului cadastral într-o eroare clară.
+func cadastralTaken(err error, number *string) error {
+	if errors.Is(err, repository.ErrDuplicateEntry) && number != nil {
+		return &FieldCadastralTakenError{Number: *number}
+	}
+	return err
 }
 
 // MaxFieldImport: câte terenuri se pot importa deodată (T75).

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
 )
 
@@ -165,5 +166,33 @@ func TestFieldService_ImportFields(t *testing.T) {
 	}
 	if _, _, err := svc.ImportFields(make([]domain.Field, usecase.MaxFieldImport+1)); !errors.Is(err, usecase.ErrFieldImportInvalid) {
 		t.Errorf("prea multe: %v", err)
+	}
+}
+
+// T84: un număr cadastral deja folosit dă un mesaj clar, nu eroarea Postgres.
+func TestFieldService_CadastralTaken(t *testing.T) {
+	existing := &domain.Field{ID: "f1", Name: "Vechi", AreaHa: ptr(3.0)}
+	repo := &fieldRepoMock{
+		create:  func(*domain.Field) error { return repository.ErrDuplicateEntry },
+		update:  func(string, *domain.Field) error { return repository.ErrDuplicateEntry },
+		getByID: func(string) (*domain.Field, error) { return existing, nil },
+	}
+	svc := usecase.NewFieldService(repo)
+	var taken *usecase.FieldCadastralTakenError
+
+	_, err := svc.CreateField(&domain.Field{Name: "Lot", AreaHa: ptr(2.0), CadastralNumber: ptr("2925501.003")})
+	if !errors.As(err, &taken) || err.Error() != "Există deja un teren cu numărul cadastral 2925501.003." {
+		t.Fatalf("CreateField: %v", err)
+	}
+	_, err = svc.UpdateField("f1", &domain.Field{Name: "Lot", AreaHa: ptr(2.0), CadastralNumber: ptr("2925501.004")})
+	if !errors.As(err, &taken) || taken.Number != "2925501.004" {
+		t.Fatalf("UpdateField: %v", err)
+	}
+
+	// alte erori trec neschimbate
+	other := errors.New("altceva")
+	repo.create = func(*domain.Field) error { return other }
+	if _, err := svc.CreateField(&domain.Field{Name: "Lot", AreaHa: ptr(2.0), CadastralNumber: ptr("1")}); !errors.Is(err, other) {
+		t.Fatalf("eroarea altă: %v", err)
 	}
 }

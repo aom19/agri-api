@@ -115,7 +115,7 @@ func (h *FieldHandler) Create(c *gin.Context) {
 		Geometry:        req.Geometry,
 	})
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(fieldErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -205,7 +205,7 @@ func (h *FieldHandler) Update(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(fieldErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -229,4 +229,13 @@ func (h *FieldHandler) Delete(c *gin.Context) {
 		name = field.Name
 	}
 	auditAndNotify(c, h.audit, h.notif, "field", id, "delete", "Teren șters", name, nil)
+}
+
+// fieldErrorStatus: 409 pentru un număr cadastral deja folosit, altfel 400.
+func fieldErrorStatus(err error) int {
+	var taken *usecase.FieldCadastralTakenError
+	if errors.As(err, &taken) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
 }

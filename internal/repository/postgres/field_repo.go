@@ -24,11 +24,11 @@ func (repo *FieldRepo) Create(field *domain.Field) error {
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at, updated_at`
 
-	return repo.db.QueryRow(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
+	return wrapUnique(repo.db.QueryRow(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
 		&field.ID,
 		&field.CreatedAt,
 		&field.UpdatedAt,
-	)
+	))
 }
 
 func (repo *FieldRepo) GetAll() ([]domain.Field, error) {
@@ -118,7 +118,7 @@ func (repo *FieldRepo) Update(id string, field *domain.Field) error {
 		WHERE id = $5 AND deleted_at IS NULL`
 
 	_, err := repo.db.Exec(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry), id)
-	return err
+	return wrapUnique(err)
 }
 
 func (repo *FieldRepo) CreateMany(fields []domain.Field) error {
