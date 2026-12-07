@@ -88,3 +88,27 @@ func TestFieldImport_WithAndWithoutPolygon(t *testing.T) {
 		t.Errorf("harta arată doar terenurile cu contur: %v %d", err, len(list))
 	}
 }
+
+// T84: un număr cadastral folosit deja de alt teren dă o eroare clară, nu mesajul Postgres.
+func TestField_CadastralTaken(t *testing.T) {
+	db := requireDB(t)
+	svc := usecase.NewFieldService(postgres.NewFieldRepo(db))
+	area := func(v float64) *float64 { return &v }
+	first, second := "2925501.010.01", "2925501.010.02"
+
+	if _, err := svc.CreateField(&domain.Field{Name: "Lot A", CadastralNumber: &first, AreaHa: area(5)}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.CreateField(&domain.Field{Name: "Lot B", CadastralNumber: &second, AreaHa: area(6)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var taken *usecase.FieldCadastralTakenError
+	if _, err := svc.CreateField(&domain.Field{Name: "Lot C", CadastralNumber: &first, AreaHa: area(7)}); !errors.As(err, &taken) || taken.Number != first {
+		t.Fatalf("creare cu număr folosit: %v", err)
+	}
+	if _, err := svc.UpdateField(b.ID, &domain.Field{Name: "Lot B", CadastralNumber: &first, AreaHa: area(6)}); !errors.As(err, &taken) {
+		t.Fatalf("editare cu număr folosit: %v", err)
+	}
+}
