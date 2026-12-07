@@ -6,8 +6,31 @@ Doar pentru dezvoltare, pe baza locală.
 |---|---|
 | `make seed` | Golește și repune datele fermei (`seed.sql`), apoi creează conturile de test. |
 | `make seed-accounts` | Doar conturile de test (`test_accounts.sql`). Nu golește nimic, se poate rula oricând. |
-| `make seed-seasons` | Trei sezoane complete pentru rapoarte (`seasons/`). |
+| `make seed-seasons` | Ferma pe cinci sezoane (T85), peste terenurile din baza principală: creează conturile de test și încarcă `seasons/sezoane.sql`. |
 | `make seed-farm` | Ferma simulată (T66) într-o bază separată, `agri_farm`: o recreează, aplică migrațiile, încarcă conturile de test și `farm/ferma.sql`. Pornește API-ul pe ea cu `make run DB_NAME=agri_farm`. |
+
+## Ferma pe cinci sezoane (T85)
+
+`seasons/sezoane.sql` e generat de `python3 seeds/seasons/generate.py` (determinist; nu edita fișierul SQL).
+Se încarcă în baza principală cu `make seed-seasons` și se poate rula de câte ori e nevoie.
+
+- **Ce rămâne:** terenurile (găsite după numărul cadastral; cele din `seasons/terenuri.json` care lipsesc se
+  creează) și conturile. Un teren redenumit sau cu altă suprafață nu e modificat.
+- **Ce se reface de la zero:** utilajele, echipamentele, resursele, template-urile, pachetele de lucrări,
+  sezoanele, culturile pe terenuri, lucrările, alimentările, mișcările de stoc, notificările, analizele AI și
+  istoricul meteo.
+- **Ferma:** ~1.080 ha pe 14 terenuri (viile nu primesc culturi), 17 utilaje, 28 de echipamente, 14 operatori
+  (Ion, Vasile, Elena și Petru Telefon sunt conturile de test; ceilalți sunt operatorii din `seed.sql`, regăsiți
+  după telefon), 7 culturi în asolament, 33 de template-uri și 9 pachete de lucrări.
+- **Sezoanele:** 2022/2023 – 2025/2026 sunt complete, cu anul lor: motorină și îngrășăminte scumpe în 2022,
+  secetă în 2024 (un porumb compromis), îngheț târziu în 2025, grindină în mai 2026. 2026/2027 are lucrările de
+  toamnă: o arătură în lucru, două planificate și una întârziată față de „azi” (7.12.2026, `TODAY` în generator).
+- **Terenurile mari:** lucrarea se împarte pe două echipaje care lucrează în paralel (două lucrări, „1/2” și „2/2”).
+- **Vânzările:** în tranșe, aproape de prețul pieței din tabul „Prețuri de piață”; o parte din recolta lui 2026
+  e încă în stoc.
+
+Regenerează fișierul după fiecare migrare care schimbă tabelele fermei (testul
+`TestSeasonsSeed_FiveSeasonsOnExistingFields` îl încarcă de două ori, peste terenurile din `seed.sql`).
 
 ## Ferma simulată (T66)
 
