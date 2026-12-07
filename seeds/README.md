@@ -6,20 +6,25 @@ Doar pentru dezvoltare, pe baza locală.
 |---|---|
 | `make seed` | Golește și repune datele fermei (`seed.sql`), apoi creează conturile de test. |
 | `make seed-accounts` | Doar conturile de test (`test_accounts.sql`). Nu golește nimic, se poate rula oricând. |
-| `make seed-seasons` | Ferma pe cinci sezoane (T85), peste terenurile din baza principală: creează conturile de test și încarcă `seasons/sezoane.sql`. |
+| `make seed-seasons` | Ferma pe cinci sezoane (T85, T93), pe terenurile din jurul Lingurii: creează conturile de test și încarcă `seasons/sezoane.sql` în baza principală. |
 | `make seed-farm` | Ferma simulată (T66) într-o bază separată, `agri_farm`: o recreează, aplică migrațiile, încarcă conturile de test și `farm/ferma.sql`. Pornește API-ul pe ea cu `make run DB_NAME=agri_farm`. |
 
-## Ferma pe cinci sezoane (T85)
+## Ferma pe cinci sezoane (T85, T93)
 
 `seasons/sezoane.sql` e generat de `python3 seeds/seasons/generate.py` (determinist; nu edita fișierul SQL).
 Se încarcă în baza principală cu `make seed-seasons` și se poate rula de câte ori e nevoie.
 
-- **Ce rămâne:** terenurile (găsite după numărul cadastral; cele din `seasons/terenuri.json` care lipsesc se
-  creează) și conturile. Un teren redenumit sau cu altă suprafață nu e modificat.
+- **Terenurile (T93):** cele din `seasons/terenuri.json`, 37 de terenuri (~1.980 ha) în jurul satului Lingura,
+  raionul Cantemir, la cel mult ~7 km de sat: 14 la Lingura, 5 la Popovca, 5 la Crăciun, 2 spre Cîrpești și 11
+  spre Tartaul. Contururile sunt trase după imaginea din satelit, pe blocurile de arabil (ocolesc pădurile,
+  satele și viile). Un teren care există deja în bază (după numărul cadastral) rămâne cum e, chiar redenumit
+  sau cu altă suprafață; cele care lipsesc se creează; terenurile din prima variantă a fermei, împrăștiate prin
+  raion (Cahul, Plopi, Gotești, Tartaul, Cîrpești vechi), se șterg. Alte terenuri adăugate de tine rămân.
+- **Ce mai rămâne:** conturile.
 - **Ce se reface de la zero:** utilajele, echipamentele, resursele, template-urile, pachetele de lucrări,
   sezoanele, culturile pe terenuri, lucrările, alimentările, mișcările de stoc, notificările, analizele AI și
   istoricul meteo.
-- **Ferma:** ~1.080 ha pe 14 terenuri (viile nu primesc culturi), 17 utilaje, 28 de echipamente, 14 operatori
+- **Ferma:** ~1.980 ha, 35 de terenuri cu culturi (cele două vii nu primesc culturi), 17 utilaje, 28 de echipamente, 14 operatori
   (Ion, Vasile, Elena și Petru Telefon sunt conturile de test; ceilalți sunt operatorii din `seed.sql`, regăsiți
   după telefon), 7 culturi în asolament, 33 de template-uri și 9 pachete de lucrări.
 - **Sezoanele:** 2022/2023 – 2025/2026 sunt complete, cu anul lor: motorină și îngrășăminte scumpe în 2022,
