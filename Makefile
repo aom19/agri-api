@@ -104,8 +104,9 @@ admin:
 	echo "UPDATE users SET role_id = (SELECT id FROM roles WHERE code = 'admin') WHERE LOWER(email) = LOWER(:'email');" \
 		| docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 -v email="$(email)"
 
-## Ferma pe cinci sezoane (T85), peste terenurile din baza $(DB_NAME): 2022/2023 – 2025/2026 complete și
-## 2026/2027 în curs. Terenurile și conturile rămân; utilajele, echipamentele, resursele, template-urile,
+## Ferma pe cinci sezoane (T85, T93) în baza $(DB_NAME): 2022/2023 – 2025/2026 complete și 2026/2027 în curs,
+## pe ~1.980 ha în jurul satului Lingura (terenurile vechi, împrăștiate prin raion, se scot; cele care există
+## deja rămân cum sunt). Conturile rămân; utilajele, echipamentele, resursele, template-urile,
 ## pachetele, sezoanele, lucrările, stocurile, notificările și istoricul meteo se refac de la zero.
 ## Lucrează direct pe $(DB_HOST):$(DB_PORT). Fișierul se regenerează cu `python3 seeds/seasons/generate.py`.
 seed-seasons:

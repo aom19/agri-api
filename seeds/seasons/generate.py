@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Ferma pe cinci sezoane (T85): generează seeds/seasons/sezoane.sql.
+Ferma pe cinci sezoane (T85, T93): generează seeds/seasons/sezoane.sql.
 
-Terenurile fermei rămân cele din bază (seeds/seasons/terenuri.json le descrie; cele care lipsesc se
-creează). Peste ele se pune, de la zero, o fermă de ~1.080 ha din sudul Moldovei: 17 utilaje, 28 de
+Terenurile fermei sunt cele din seeds/seasons/terenuri.json: 37 de terenuri, ~1.980 ha, în jurul satului
+Lingura din raionul Cantemir (T93). Cele care există deja în bază (după numărul cadastral) rămân cum
+sunt, cele care lipsesc se creează, iar terenurile din prima variantă a fermei, împrăștiate prin raion,
+se scot. Peste ele se pune, de la zero, o fermă din sudul Moldovei: 17 utilaje, 28 de
 echipamente, 14 operatori, 7 culturi în asolament, template-uri și pachete de lucrări. Sezoanele
 2022/2023 – 2025/2026 sunt complete (de la discuitul miriștii la vânzarea recoltei), iar 2026/2027
 are lucrările de toamnă, cu o arătură în lucru, câteva planificate și una întârziată față de „azi”.
@@ -326,34 +328,75 @@ PACKAGES = [
      [("cosit", 0), ("greblat", 2), ("balotat", 3), ("transport_baloti", 5)]),
 ]
 
-# ─── Terenurile: cele din bază, după numărul cadastral (cheie, număr cadastral) ───
+# ─── Terenurile (T93): în jurul satului Lingura, raionul Cantemir (cheie, număr cadastral) ───
+# Contururile sunt în seeds/seasons/terenuri.json, trase după imaginea din satelit pe blocurile de arabil
+# din jurul satelor Lingura, Popovca, Crăciun, Cîrpești și Tartaul: 37 de terenuri, ~1.980 ha.
 FIELD_KEYS = [
-    ("C", "221.002021.22332"), ("PM", "2925401.001.01"), ("GM", "2925501.001.01"), ("GE", "2925501.002.01"),
-    ("TM", "2925201.001.01"), ("GV", "2925501.003.01"), ("TC", "2925201.002.01"), ("PN", "2925401.002.01"),
-    ("PS", "2925401.003.01"), ("TMi", "2925201.003.01"), ("LN", "2925101.001.01"), ("CN", "2925301.001.01"),
-    ("CC", "2925301.002.01"), ("CS", "2925301.003.01"),
+    # Lingura
+    ("LN", "2925101.001.01"), ("LV", "2925101.004.01"), ("LD", "2925101.005.01"), ("LP", "2925101.006.01"),
+    ("LT", "2925101.007.01"), ("LPo", "2925101.008.01"), ("LI", "2925101.009.01"), ("LS", "2925101.010.01"),
+    ("LM", "2925101.011.01"), ("LH", "2925101.012.01"), ("LHm", "2925101.013.01"), ("LC", "2925101.014.01"),
+    # Popovca
+    ("PD", "2925102.001.01"), ("PF", "2925102.002.01"), ("PL", "2925102.003.01"), ("PP", "2925102.004.01"),
+    ("PH", "2925102.005.01"),
+    # Crăciun
+    ("CD", "2925103.001.01"), ("CP", "2925103.002.01"), ("CG", "2925103.003.01"), ("CF", "2925103.004.01"),
+    ("CH", "2925103.005.01"),
+    # Cîrpești
+    ("KV", "2925301.101.01"), ("KS", "2925301.102.01"),
+    # Tartaul
+    ("TP", "2925201.101.01"), ("TC", "2925201.102.01"), ("TD", "2925201.103.01"), ("TL", "2925201.104.01"),
+    ("TS", "2925201.105.01"), ("TM", "2925201.106.01"), ("TR", "2925201.107.01"), ("TF", "2925201.108.01"),
+    ("TSe", "2925201.109.01"), ("TV", "2925201.110.01"), ("TH", "2925201.111.01"),
     ("VE", "2925101.002.01"), ("VV", "2925101.003.01"),  # viile: fără culturi de câmp
+]
+# Terenurile din prima variantă a fermei (T85), împrăștiate prin tot raionul: seed-ul le scoate din bază.
+REMOVED_FIELDS = [
+    "221.002021.22332", "2925401.001.01", "2925401.002.01", "2925401.003.01", "2925501.001.01", "2925501.002.01",
+    "2925501.003.01", "2925201.001.01", "2925201.002.01", "2925201.003.01", "2925301.001.01", "2925301.002.01",
+    "2925301.003.01",
 ]
 # Asolamentul: cultura fiecărui teren în 2022/23, 2023/24, 2024/25, 2025/26, 2026/27
 ROTATION = {
-    "C":   ("Grâu", "Porumb", "Grâu", "Floarea-soarelui", "Grâu"),
-    "PM":  ("Porumb", "Grâu", "Rapiță", "Grâu", "Porumb"),
-    "GM":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Rapiță"),
-    "GE":  ("Rapiță", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),
-    "TM":  ("Grâu", "Rapiță", "Grâu", "Porumb", "Grâu"),
-    "GV":  ("Lucernă", "Lucernă", "Lucernă", "Lucernă", "Lucernă"),
-    "TC":  ("Orz", "Floarea-soarelui", "Grâu", "Rapiță", "Grâu"),
-    "PN":  ("Soia", "Grâu", "Floarea-soarelui", "Orz", "Porumb"),
-    "PS":  ("Porumb", "Floarea-soarelui", "Grâu", "Porumb", "Floarea-soarelui"),
-    "TMi": ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Floarea-soarelui"),
-    "LN":  ("Grâu", "Porumb", "Orz", "Rapiță", "Grâu"),
-    "CN":  ("Porumb", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),
-    "CC":  ("Grâu", "Porumb", "Soia", "Grâu", "Floarea-soarelui"),
-    "CS":  ("Floarea-soarelui", "Grâu", "Orz", "Porumb", "Grâu"),
+    "LN":  ("Grâu", "Porumb", "Orz", "Rapiță", "Grâu"),                                    # Lingura - Teren agricol Nord, 8 ha
+    "LV":  ("Grâu", "Porumb", "Orz", "Rapiță", "Grâu"),                                    # Lingura - După Vii, 49 ha
+    "LD":  ("Grâu", "Porumb", "Grâu", "Floarea-soarelui", "Grâu"),                         # Lingura - Dealul de Vest, 58 ha
+    "LP":  ("Porumb", "Floarea-soarelui", "Grâu", "Porumb", "Floarea-soarelui"),           # Lingura - La Pârâu, 51 ha
+    "LT":  ("Grâu", "Rapiță", "Grâu", "Porumb", "Grâu"),                                   # Lingura - Tarlaua Mare, 85 ha
+    "LPo": ("Grâu", "Porumb", "Grâu", "Floarea-soarelui", "Grâu"),                         # Lingura - Poiana, 86 ha
+    "LI":  ("Grâu", "Rapiță", "Grâu", "Porumb", "Grâu"),                                   # Lingura - Între Perdele, 70 ha
+    "LS":  ("Soia", "Grâu", "Floarea-soarelui", "Orz", "Porumb"),                          # Lingura - Șesul de Jos, 62 ha
+    "LM":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Floarea-soarelui"),             # Lingura - Marginea Satului, 36 ha
+    "LH":  ("Porumb", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),                       # Lingura - Hotarul Mare, 137 ha
+    "LHm": ("Porumb", "Floarea-soarelui", "Grâu", "Porumb", "Floarea-soarelui"),           # Lingura - Hotarul Mic, 47 ha
+    "LC":  ("Porumb", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),                       # Lingura - Capul Satului, 23 ha
+    "PD":  ("Porumb", "Grâu", "Rapiță", "Grâu", "Porumb"),                                 # Popovca - Dealul Morii, 56 ha
+    "PF":  ("Porumb", "Floarea-soarelui", "Grâu", "Porumb", "Floarea-soarelui"),           # Popovca - La Fermă, 61 ha
+    "PL":  ("Orz", "Floarea-soarelui", "Grâu", "Rapiță", "Grâu"),                          # Popovca - Lotul Mare, 54 ha
+    "PP":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Rapiță"),                       # Popovca - Lângă Pădure, 118 ha
+    "PH":  ("Rapiță", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),                       # Popovca - Hotarul Hîrtopului, 60 ha
+    "CD":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Rapiță"),                       # Crăciun - La Drum, 34 ha
+    "CP":  ("Lucernă", "Lucernă", "Lucernă", "Lucernă", "Lucernă"),                        # Crăciun - Sub Pădure, 45 ha
+    "CG":  ("Grâu", "Rapiță", "Grâu", "Porumb", "Grâu"),                                   # Crăciun - Grădina Mare, 29 ha
+    "CF":  ("Floarea-soarelui", "Grâu", "Orz", "Porumb", "Grâu"),                          # Crăciun - Fâșiile de Sus, 56 ha
+    "CH":  ("Grâu", "Porumb", "Grâu", "Floarea-soarelui", "Grâu"),                         # Crăciun - Hotarul de Est, 61 ha
+    "KV":  ("Soia", "Grâu", "Floarea-soarelui", "Orz", "Porumb"),                          # Cîrpești - Hotarul de Vest, 46 ha
+    "KS":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Floarea-soarelui"),             # Cîrpești - Sub Sat, 59 ha
+    "TP":  ("Grâu", "Porumb", "Grâu", "Floarea-soarelui", "Grâu"),                         # Tartaul - Podiș, 131 ha
+    "TC":  ("Grâu", "Porumb", "Soia", "Grâu", "Floarea-soarelui"),                         # Tartaul - Colțul Perdelei, 30 ha
+    "TD":  ("Orz", "Floarea-soarelui", "Grâu", "Rapiță", "Grâu"),                          # Tartaul - Dealul Viilor, 60 ha
+    "TL":  ("Rapiță", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),                       # Tartaul - Drumul Lingurii, 50 ha
+    "TS":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Floarea-soarelui"),             # Tartaul - La Stână, 66 ha
+    "TM":  ("Grâu", "Porumb", "Soia", "Grâu", "Floarea-soarelui"),                         # Tartaul - Tarlaua din Mijloc, 51 ha
+    "TR":  ("Porumb", "Floarea-soarelui", "Grâu", "Porumb", "Floarea-soarelui"),           # Tartaul - Lângă Râpă, 49 ha
+    "TF":  ("Orz", "Floarea-soarelui", "Grâu", "Rapiță", "Grâu"),                          # Tartaul - La Fântână, 29 ha
+    "TSe": ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Rapiță"),                       # Tartaul - Șesul Mare, 49 ha
+    "TV":  ("Grâu", "Porumb", "Orz", "Rapiță", "Grâu"),                                    # Tartaul - Lângă Vale, 37 ha
+    "TH":  ("Porumb", "Grâu", "Rapiță", "Grâu", "Porumb"),                                 # Tartaul - Hotarul de Vest, 29 ha
 }
-IRRIGATED = {"PN", "PS"}  # au pivot: culturile de primăvară suferă mai puțin de secetă
+IRRIGATED = {"LP", "LS"}  # lângă pârâu, cu pivot: culturile de primăvară suferă mai puțin de secetă
 # cultura compromisă: (teren, an de recoltă) → (data închiderii, notă)
-COMPROMISED = {("CC", 2024): (date(2024, 8, 12), "Porumb compromis de secetă: fără știuleți, tocat și încorporat în sol.")}
+COMPROMISED = {("TC", 2024): (date(2024, 8, 12), "Porumb compromis de secetă: fără știuleți, tocat și încorporat în sol.")}
 
 # Producția: medie și abatere (t/ha) într-un an normal, apoi cum a fost fiecare an
 YIELD = {"Grâu": (4.3, 0.3), "Orz": (4.0, 0.25), "Rapiță": (2.7, 0.2), "Floarea-soarelui": (2.2, 0.18), "Porumb": (5.2, 0.45), "Soia": (2.2, 0.2)}
@@ -368,7 +411,7 @@ SEASON_NOTES = {
     2023: "An apropiat de normal: motorină și îngrășăminte scumpe în toamna lui 2022, primăvară ploioasă, producții bune la păioase.",
     2024: "Secetă severă din iunie până în august: porumbul și floarea-soarelui mult sub plan, o coasă de lucernă mai puțin.",
     2025: "Înghețul târziu din aprilie a rărit rapița; vară uscată, toamnă bună la recoltat.",
-    2026: "An bun la păioase și la porumb; grindină pe 18 mai peste floarea-soarelui de la Cahul.",
+    2026: "An bun la păioase și la porumb; grindină pe 18 mai peste floarea-soarelui de pe Podiș, la Tartaul.",
     2027: "În curs: rapița și păioasele sunt semănate, arăturile de toamnă aproape gata.",
 }
 # zile față de calendarul obișnuit al recoltatului (seceta grăbește coacerea)
@@ -698,7 +741,7 @@ def plan_row_crop(rng, fc):
         add_op(rng, fc, "erb_prasitoare", md(y, 4, 15), 1)
         if small:
             add_op(rng, fc, "prasit", md(y, 5, 22))
-        if rng.random() < 0.55 or fc.field.key == "C":
+        if rng.random() < 0.55 or fc.field.key == "TP":
             add_op(rng, fc, "fungicid", md(y, 6, 14))
         shift = timedelta(days=HARVEST_SHIFT[y])
         add_op(rng, fc, "desicare", md(y, 8, 29) + shift, 1)
@@ -748,28 +791,28 @@ def plan_crops():
                 plan_row_crop(rng, fc)
 
     # ce n-a mers ca la carte
-    x = find_op("discuit", "TM", 2023)
+    x = find_op("discuit", "LT", 2023)
     x.fuel_factor, x.completion_notes = 1.31, "Consum mare de motorină: miriște înaltă și sol uscat, tare."
-    x = find_op("sem_grau", "TM", 2025)
+    x = find_op("sem_grau", "LT", 2025)
     x.rate_factor, x.completion_notes = 0.66, "Mult mai lent decât estimarea: sol uscat și bulgăros după secetă, viteză redusă la semănat."
-    x = find_op("arat", "TM", 2026)
+    x = find_op("arat", "LT", 2026)
     x.fuel_factor, x.completion_notes = 1.34, "Consum mare de motorină: teren tasat și umed, filtrul de aer înfundat."
-    x = find_op("pat", "PS", 2026)
+    x = find_op("pat", "LP", 2026)
     x.rate_factor, x.completion_notes = 0.62, "Mult mai lent decât estimarea: bulgări mari după iarna uscată, a trebuit trecut de două ori pe colțuri."
-    x = find_op("azot1", "GM", 2026)
+    x = find_op("azot1", "PP", 2026)
     x.use_factor, x.completion_notes = 1.22, "Distribuitorul a dat peste doză (reglaj greșit); corectat după verificare."
-    x = find_op("erb_prasitoare", "GM", 2025)
+    x = find_op("erb_prasitoare", "PP", 2025)
     x.use_factor, x.completion_notes = 1.15, "Suprapuneri la capete: ghidajul GPS al mașinii de erbicidat a fost oprit o parte din zi."
-    find_op("fungicid", "C", 2026).abandon = True  # după grindina din 18 mai
+    find_op("fungicid", "TP", 2026).abandon = True  # după grindina din 18 mai
 
     # decembrie 2026: ultimele arături. Una e în lucru, două sunt planificate și una a rămas neîncepută.
-    x = find_op("arat", "PS", 2027)
+    x = find_op("arat", "LP", 2027)
     x.earliest, x.force_option = at(date(2026, 12, 4), 7), 0
     x.notes.append("Amânată din noiembrie: teren prea umed după ploi.")
-    find_op("arat", "TMi", 2027).earliest = at(date(2026, 12, 8), 7)
-    x = find_op("arat", "CN", 2027)
+    find_op("arat", "LM", 2027).earliest = at(date(2026, 12, 8), 7)
+    x = find_op("arat", "LC", 2027)
     x.earliest, x.force_option = at(date(2026, 12, 9), 7), 1
-    x = find_op("arat", "CC", 2027)
+    x = find_op("arat", "TC", 2027)
     x.earliest, x.force_option, x.overdue = at(date(2026, 12, 2), 7), 1, True
     x.notes.append("Neîncepută: plugul Kverneland a stat două zile la schimbat cuțitele.")
 
@@ -1210,9 +1253,9 @@ def fid(f):
 def emit():
     out = []
     w = out.append
-    w("-- Ferma pe cinci sezoane (T85), generată de seeds/seasons/generate.py; nu edita manual.")
+    w("-- Ferma pe cinci sezoane (T85, T93), generată de seeds/seasons/generate.py; nu edita manual.")
     w("-- Se încarcă cu `make seed-seasons`, după seeds/test_accounts.sql.")
-    w(f"-- „Azi” pentru fermă: {TODAY.isoformat()}. Terenurile și conturile din bază rămân; restul datelor fermei")
+    w(f"-- „Azi” pentru fermă: {TODAY.isoformat()}. Conturile rămân, terenurile fermei sunt cele din jurul Lingurii; restul datelor")
     w("-- (utilaje, echipamente, resurse, template-uri, pachete, sezoane, lucrări, stocuri, meteo) se refac de la zero.")
     w("BEGIN;")
     w("")
@@ -1328,6 +1371,8 @@ UPDATE operation_templates SET weather_max_precipitation_mm = 10, weather_min_te
     w("")
 
     w("-- ─── Terenuri: cele din bază, găsite după numărul cadastral; cele care lipsesc se creează ───")
+    w("-- Terenurile din prima variantă a fermei (împrăștiate prin raion) se scot: ferma e acum în jurul Lingurii (T93).")
+    w("DELETE FROM fields WHERE cadastral_number IN (" + ", ".join(q(c) for c in REMOVED_FIELDS) + ");")
     w("CREATE TEMP TABLE farm_fields (key text PRIMARY KEY, field_id uuid NOT NULL) ON COMMIT DROP;")
     for f in FIELDS:
         geom = json.dumps(f.geometry, separators=(",", ":"))

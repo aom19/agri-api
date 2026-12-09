@@ -63,26 +63,35 @@ func runSeedSeasons(t *testing.T, db *sql.DB) {
 	}
 }
 
-// T85: `make seed-seasons` pune peste terenurile din bază o fermă pe cinci sezoane, cu cifre plauzibile.
-// Rulează de două ori, o dată peste terenurile din seed.sql și o dată peste propriile date.
+// T85, T93: `make seed-seasons` pune o fermă pe cinci sezoane, cu cifre plauzibile, pe terenurile din jurul
+// Lingurii. Rulează de două ori, o dată peste terenurile din seed.sql și o dată peste propriile date.
 func TestSeasonsSeed_FiveSeasonsOnExistingFields(t *testing.T) {
 	db := requireDB(t)
 	runSeed(t, db)
-	// terenurile din bază rămân cum sunt: un teren redenumit și cu altă suprafață nu e atins
-	if _, err := db.Exec(`UPDATE fields SET name = 'Tarlaua de la drum', area_ha = 211 WHERE cadastral_number = '2925401.001.01'`); err != nil {
+	// terenurile fermei care există deja în bază rămân cum sunt: unul redenumit și cu altă suprafață nu e atins
+	if _, err := db.Exec(`UPDATE fields SET name = 'Tarlaua de la drum', area_ha = 8.5 WHERE cadastral_number = '2925101.001.01'`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		runSeedSeasons(t, db)
 	}
 
-	var fields, renamed int
-	if err := db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE name = 'Tarlaua de la drum' AND area_ha = 211)
-		FROM fields WHERE deleted_at IS NULL`).Scan(&fields, &renamed); err != nil {
+	// T93: rămân doar terenurile din jurul Lingurii (37, ~1.980 ha); cele împrăștiate prin raion din seed.sql dispar
+	var fields, renamed, scattered int
+	var area, minLat, maxLat, minLon, maxLon float64
+	if err := db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE name = 'Tarlaua de la drum' AND area_ha = 8.5),
+			COUNT(*) FILTER (WHERE name LIKE 'Plopi%' OR name LIKE 'Gotesti%' OR name = 'Cahul'), SUM(area_ha),
+			MIN((geometry->'coordinates'->0->0->>1)::float8), MAX((geometry->'coordinates'->0->0->>1)::float8),
+			MIN((geometry->'coordinates'->0->0->>0)::float8), MAX((geometry->'coordinates'->0->0->>0)::float8)
+		FROM fields WHERE deleted_at IS NULL`).Scan(&fields, &renamed, &scattered, &area, &minLat, &maxLat, &minLon, &maxLon); err != nil {
 		t.Fatal(err)
 	}
-	if fields != 16 || renamed != 1 {
-		t.Errorf("cele 15 terenuri din seed.sql plus Cahul, cu terenul redenumit neatins: %d, %d", fields, renamed)
+	if fields != 37 || renamed != 1 || scattered != 0 || area < 1950 || area > 2050 {
+		t.Errorf("37 de terenuri (~2.000 ha), cu terenul redenumit neatins și fără cele vechi: %d, %d, %d, %.1f ha", fields, renamed, scattered, area)
+	}
+	// toate la cel mult ~7 km de Lingura (46.2298 N, 28.3231 E)
+	if minLat < 46.17 || maxLat > 46.29 || minLon < 28.24 || maxLon > 28.41 {
+		t.Errorf("terenurile trebuie să fie în jurul Lingurii: lat %.4f–%.4f, lon %.4f–%.4f", minLat, maxLat, minLon, maxLon)
 	}
 
 	var seasons, active, fieldCrops, compromised, packages, shortPackages, templates, bareTemplates int
@@ -97,8 +106,8 @@ func TestSeasonsSeed_FiveSeasonsOnExistingFields(t *testing.T) {
 		Scan(&seasons, &active, &fieldCrops, &compromised, &packages, &shortPackages, &templates, &bareTemplates); err != nil {
 		t.Fatal(err)
 	}
-	if seasons != 5 || active != 1 || fieldCrops != 70 || compromised != 1 {
-		t.Errorf("cinci sezoane (ultimul în curs), 14 culturi pe sezon, una compromisă: %d, %d, %d, %d", seasons, active, fieldCrops, compromised)
+	if seasons != 5 || active != 1 || fieldCrops != 175 || compromised != 1 {
+		t.Errorf("cinci sezoane (ultimul în curs), 35 de culturi pe sezon, una compromisă: %d, %d, %d, %d", seasons, active, fieldCrops, compromised)
 	}
 	if packages < 8 || shortPackages != 0 || templates < 30 || bareTemplates != 0 {
 		t.Errorf("pachete cu cel puțin două lucrări și template-uri complete: %d pachete (%d scurte), %d template-uri (%d incomplete)",
@@ -178,7 +187,7 @@ func TestSeasonsSeed_FiveSeasonsOnExistingFields(t *testing.T) {
 		counts[status] = n
 	}
 	_ = rows.Close()
-	if counts["in_progress"] != 1 || counts["canceled"] != 1 || counts["planned"] != 3 || counts["completed"] < 600 {
+	if counts["in_progress"] != 1 || counts["canceled"] != 1 || counts["planned"] != 3 || counts["completed"] < 1400 {
 		t.Errorf("o lucrare în lucru, una abandonată, trei planificate: %v", counts)
 	}
 	var review, parallel int
@@ -186,7 +195,7 @@ func TestSeasonsSeed_FiveSeasonsOnExistingFields(t *testing.T) {
 		(SELECT COUNT(*) FROM field_operations WHERE notes LIKE 'Lucrare împărțită pe două echipaje%')`).Scan(&review, &parallel); err != nil {
 		t.Fatal(err)
 	}
-	if review != 1 || parallel < 40 || parallel%2 != 0 {
+	if review != 1 || parallel < 30 || parallel%2 != 0 {
 		t.Errorf("o zi de verificat și lucrări împărțite pe două echipaje: %d, %d", review, parallel)
 	}
 
@@ -217,7 +226,7 @@ func TestSeasonsSeed_FiveSeasonsOnExistingFields(t *testing.T) {
 	// stocul rămâne explicat de mișcări, iar recolta înregistrată a intrat în stoc
 	assertMovementsExplainStocks(t, db)
 	var harvestIn int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_movements WHERE field_crop_id IS NOT NULL AND movement_type = 'in'`).Scan(&harvestIn); err != nil || harvestIn < 60 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_movements WHERE field_crop_id IS NOT NULL AND movement_type = 'in'`).Scan(&harvestIn); err != nil || harvestIn < 130 {
 		t.Errorf("recolta înregistrată trebuie să intre în stoc: %d, %v", harvestIn, err)
 	}
 
