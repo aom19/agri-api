@@ -1,6 +1,6 @@
 -- Curăță datele existente și repune baza: mașini, echipamente, operatori, resurse cu stocul inițial,
--- template-uri și terenuri. Sezoanele, culturile pe terenuri, lucrările și consumurile lor vin din
--- seed-urile pe sezoane (seeds/seasons, `make seed-seasons`), rulate după acesta.
+-- template-uri și terenuri. Ferma pe cinci sezoane (seeds/seasons, `make seed-seasons`, T85) se poate
+-- încărca după acesta: păstrează terenurile și reface restul (utilaje, resurse, template-uri, lucrări).
 -- Istoricul meteo nu se repune; îl reface procesul orar al API-ului.
 -- Toate tabelele sunt golite într-un singur TRUNCATE, fără CASCADE, ca tabelele care se referă
 -- între ele (ex. field_operations -> implements) să nu blocheze ștergerea, iar datele care nu sunt

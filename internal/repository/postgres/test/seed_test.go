@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"os"
 	"testing"
+	"time"
 
 	"agri-api/internal/repository"
 	"agri-api/internal/repository/postgres"
@@ -14,12 +15,8 @@ import (
 
 const seedFile = "../../../../seeds/seed.sql"
 
-// seedSeasonFiles sunt seed-urile pe sezoane, în ordinea din `make seed-seasons`.
-var seedSeasonFiles = []string{
-	"../../../../seeds/seasons/sezon_2023_2024.sql",
-	"../../../../seeds/seasons/sezon_2024_2025.sql",
-	"../../../../seeds/seasons/sezon_2025_2026.sql",
-}
+// seasonsSeedFile e ferma pe cinci sezoane (T85), încărcată de `make seed-seasons` după conturile de test.
+const seasonsSeedFile = "../../../../seeds/seasons/sezoane.sql"
 
 // runSeed rulează seeds/seed.sql ca `make seed`: tot fișierul, într-o singură tranzacție.
 func runSeed(t *testing.T, db *sql.DB) {
@@ -41,78 +38,178 @@ func runSeed(t *testing.T, db *sql.DB) {
 	}
 }
 
-// runSeedSeasons rulează seed-urile pe sezoane ca `make seed-seasons`; fiecare fișier are tranzacția lui
-// (BEGIN ... COMMIT), deci rulează pe o conexiune proprie, anulată la eroare ca să nu rămână în pool
-// cu tranzacția întreruptă.
+// runSeedSeasons încarcă ferma pe sezoane ca `make seed-seasons`: conturile de test, apoi sezoane.sql,
+// care are tranzacția lui (BEGIN ... COMMIT), deci rulează pe o conexiune proprie, anulată la eroare
+// ca să nu rămână în pool cu tranzacția întreruptă.
 func runSeedSeasons(t *testing.T, db *sql.DB) {
 	t.Helper()
+	runTestAccounts(t, db)
+	content, err := os.ReadFile(seasonsSeedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
-	for _, file := range seedSeasonFiles {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		conn, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = conn.ExecContext(ctx, string(content))
-		if err != nil {
-			_, _ = conn.ExecContext(ctx, "ROLLBACK")
-		}
-		_ = conn.Close()
-		if err != nil {
-			t.Fatalf("%s: %v", file, err)
-		}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.ExecContext(ctx, string(content))
+	if err != nil {
+		_, _ = conn.ExecContext(ctx, "ROLLBACK")
+	}
+	_ = conn.Close()
+	if err != nil {
+		t.Fatalf("sezoane.sql: %v", err)
 	}
 }
 
-// T21: după `make seed` și `make seed-seasons`, paginile Culturi, Rapoarte și Alocări au date.
-// Seed-urile rulează de două ori, ca după o a doua rulare pe aceeași bază.
-func TestSeed_FillsCropsReportsAndAssignments(t *testing.T) {
+// T85: `make seed-seasons` pune peste terenurile din bază o fermă pe cinci sezoane, cu cifre plauzibile.
+// Rulează de două ori, o dată peste terenurile din seed.sql și o dată peste propriile date.
+func TestSeasonsSeed_FiveSeasonsOnExistingFields(t *testing.T) {
 	db := requireDB(t)
+	runSeed(t, db)
+	// terenurile din bază rămân cum sunt: un teren redenumit și cu altă suprafață nu e atins
+	if _, err := db.Exec(`UPDATE fields SET name = 'Tarlaua de la drum', area_ha = 211 WHERE cadastral_number = '2925401.001.01'`); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
-		runSeed(t, db)
 		runSeedSeasons(t, db)
 	}
 
+	var fields, renamed int
+	if err := db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE name = 'Tarlaua de la drum' AND area_ha = 211)
+		FROM fields WHERE deleted_at IS NULL`).Scan(&fields, &renamed); err != nil {
+		t.Fatal(err)
+	}
+	if fields != 16 || renamed != 1 {
+		t.Errorf("cele 15 terenuri din seed.sql plus Cahul, cu terenul redenumit neatins: %d, %d", fields, renamed)
+	}
+
+	var seasons, active, fieldCrops, compromised, packages, shortPackages, templates, bareTemplates int
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM seasons), (SELECT COUNT(*) FROM seasons WHERE is_active AND end_date IS NULL),
+		(SELECT COUNT(*) FROM field_crops), (SELECT COUNT(*) FROM field_crops WHERE status = 'compromised'),
+		(SELECT COUNT(*) FROM operation_packages),
+		(SELECT COUNT(*) FROM operation_packages p WHERE (SELECT COUNT(*) FROM operation_package_steps s WHERE s.package_id = p.id) < 2),
+		(SELECT COUNT(*) FROM operation_templates),
+		(SELECT COUNT(*) FROM operation_templates t WHERE description = ''
+			OR NOT EXISTS (SELECT 1 FROM template_resources r WHERE r.template_id = t.id)
+			OR NOT EXISTS (SELECT 1 FROM template_machine_types m WHERE m.template_id = t.id))`).
+		Scan(&seasons, &active, &fieldCrops, &compromised, &packages, &shortPackages, &templates, &bareTemplates); err != nil {
+		t.Fatal(err)
+	}
+	if seasons != 5 || active != 1 || fieldCrops != 70 || compromised != 1 {
+		t.Errorf("cinci sezoane (ultimul în curs), 14 culturi pe sezon, una compromisă: %d, %d, %d, %d", seasons, active, fieldCrops, compromised)
+	}
+	if packages < 8 || shortPackages != 0 || templates < 30 || bareTemplates != 0 {
+		t.Errorf("pachete cu cel puțin două lucrări și template-uri complete: %d pachete (%d scurte), %d template-uri (%d incomplete)",
+			packages, shortPackages, templates, bareTemplates)
+	}
+
 	reports := usecase.NewReportService(postgres.NewReportRepo(db)).WithCrops(postgres.NewCropRepo(db))
-
-	// Culturi și raportul pe culturi: sezonul activ are culturi pe terenuri și producție
-	crops, err := reports.GetCrops(0, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if crops.Season == nil || len(crops.Items) == 0 || crops.Totals.ProductionTotal <= 0 || len(crops.Seasons) < 2 {
-		t.Errorf("culturi: sezon %+v, %d culturi pe terenuri, producție %.1f, %d sezoane",
-			crops.Season, len(crops.Items), crops.Totals.ProductionTotal, len(crops.Seasons))
-	}
-
-	// Rapoarte, pe cele 30 de zile dinaintea „azi”-ului fix al seed-ului pe sezoane (generate.py: TODAY),
-	// deci fără lucrările planificate de atunci încolo
-	summary, err := reports.GetSummary(usecase.ReportQuery{From: "2026-09-15", To: "2026-10-15"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	current := summary.Current
-	if current.OperationsCompleted == 0 || current.OperationsInProgress == 0 ||
-		current.OverdueOperations == 0 || current.FuelUsedL <= 0 || current.RealCost <= 0 || current.EstimatedCost <= 0 {
-		t.Errorf("sumarul pe ultimele 30 de zile e incomplet: %+v", current)
-	}
-
-	// Alocări: operațiunile planificate sau în lucru, fiecare cu mașină și operator
-	operations := postgres.NewFieldOperationRepo(db)
-	for _, status := range []string{"planned", "in_progress"} {
-		active, err := operations.GetAll(repository.FieldOperationFilter{Status: status})
+	// sezoanele încheiate: fiecare cultură are cost, toate componentele lui, venit și randament
+	for season := int64(1); season <= 4; season++ {
+		past, err := reports.GetCrops(season, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(active) == 0 {
-			t.Errorf("nu există operațiuni %s", status)
+		if len(past.ByCrop) < 5 {
+			t.Fatalf("sezonul %d: cel puțin cinci culturi în asolament: %+v", season, past.ByCrop)
 		}
-		for _, op := range active {
+		for _, crop := range past.ByCrop {
+			if crop.CostPerHa != nil && crop.Revenue.Revenue != nil && crop.YieldPerHa != nil {
+				t.Logf("sezonul %d, %-17s %6.1f ha: %.2f t/ha, cost %6.0f lei/ha, venit %6.0f lei/ha", season, crop.CropName,
+					crop.PlantedAreaHa, *crop.YieldPerHa, *crop.CostPerHa, *crop.Revenue.Revenue/crop.PlantedAreaHa)
+			}
+			if crop.CostPerHa == nil || *crop.CostPerHa < 2500 || *crop.CostPerHa > 16000 {
+				t.Errorf("sezonul %d, %s: cost pe hectar neplauzibil: %v", season, crop.CropName, crop.CostPerHa)
+			}
+			if crop.FuelCost <= 0 || crop.LabourCost <= 0 || crop.MachineCost <= 0 || crop.ConsumablesCost <= 0 {
+				t.Errorf("sezonul %d, %s: toate componentele costului: %+v", season, crop.CropName, crop.CostBreakdown)
+			}
+			if crop.Revenue.Revenue == nil || *crop.Revenue.Revenue <= 0 || crop.YieldPerHa == nil {
+				t.Errorf("sezonul %d, %s: venit și randament: %+v, %v", season, crop.CropName, crop.Revenue, crop.YieldPerHa)
+			}
+		}
+		// ferma iese pe plus în fiecare an, chiar și în anul secetos
+		if past.Totals.Revenue.Revenue == nil || *past.Totals.Revenue.Revenue <= past.Totals.RealCost {
+			t.Errorf("sezonul %d: venit peste cost pe toată ferma: %+v, cost %.0f", season, past.Totals.Revenue, past.Totals.RealCost)
+		}
+	}
+	// vânzările din toamna lui 2026 țin de recolta sezonului trecut, nu de sezonul în curs
+	current, err := reports.GetCrops(5, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Totals.Revenue.Revenue != nil || current.Totals.RealCost <= 0 {
+		t.Errorf("sezonul în curs: costuri de toamnă, fără venit: %+v", current.Totals)
+	}
+
+	// toată motorina alimentată e pe lucrări
+	machines, err := postgres.NewReportRepo(db).GetMachineRows(domain.ReportFilter{
+		From: time.Date(2022, 7, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worked := 0
+	for _, m := range machines {
+		if m.RefueledL <= 0 {
+			continue // mașina agronomului și tractorul scos din exploatare
+		}
+		worked++
+		if m.UnallocatedL > 1 || m.MeterHours == nil {
+			t.Errorf("%s: alimentări împărțite pe lucrări și ore de bord: %+v", m.Name, m)
+		}
+	}
+	if worked != 15 {
+		t.Errorf("15 utilaje au lucrat și au fost alimentate: %d", worked)
+	}
+
+	counts := map[string]int{}
+	rows, err := db.Query(`SELECT status, COUNT(*) FROM field_operations GROUP BY status`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var status string
+		var n int
+		if err := rows.Scan(&status, &n); err != nil {
+			t.Fatal(err)
+		}
+		counts[status] = n
+	}
+	_ = rows.Close()
+	if counts["in_progress"] != 1 || counts["canceled"] != 1 || counts["planned"] != 3 || counts["completed"] < 600 {
+		t.Errorf("o lucrare în lucru, una abandonată, trei planificate: %v", counts)
+	}
+	var review, parallel int
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM field_operation_sessions WHERE needs_review),
+		(SELECT COUNT(*) FROM field_operations WHERE notes LIKE 'Lucrare împărțită pe două echipaje%')`).Scan(&review, &parallel); err != nil {
+		t.Fatal(err)
+	}
+	if review != 1 || parallel < 40 || parallel%2 != 0 {
+		t.Errorf("o zi de verificat și lucrări împărțite pe două echipaje: %d, %d", review, parallel)
+	}
+
+	// Rapoarte pe ultimele 30 de zile dinaintea „azi”-ului fix al seed-ului (generate.py: TODAY)
+	summary, err := reports.GetSummary(usecase.ReportQuery{From: "2026-11-07", To: "2026-12-07"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := summary.Current
+	if last.OperationsInProgress == 0 || last.OverdueOperations == 0 || last.FuelUsedL <= 0 || last.RealCost <= 0 {
+		t.Errorf("sumarul pe ultimele 30 de zile e incomplet: %+v", last)
+	}
+
+	// Alocări: lucrările planificate sau în lucru au utilaj și operator
+	operations := postgres.NewFieldOperationRepo(db)
+	for _, status := range []string{"planned", "in_progress"} {
+		open, err := operations.GetAll(repository.FieldOperationFilter{Status: status})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range open {
 			if op.MachineID == nil || op.OperatorID == nil {
-				t.Errorf("operațiunea #%d nu are mașină sau operator", op.ID)
+				t.Errorf("lucrarea #%d nu are utilaj sau operator", op.ID)
 			}
 		}
 	}
@@ -120,18 +217,18 @@ func TestSeed_FillsCropsReportsAndAssignments(t *testing.T) {
 	// stocul rămâne explicat de mișcări, iar recolta înregistrată a intrat în stoc
 	assertMovementsExplainStocks(t, db)
 	var harvestIn int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_movements WHERE field_crop_id IS NOT NULL AND movement_type = 'in'`).Scan(&harvestIn); err != nil || harvestIn == 0 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM stock_movements WHERE field_crop_id IS NOT NULL AND movement_type = 'in'`).Scan(&harvestIn); err != nil || harvestIn < 60 {
 		t.Errorf("recolta înregistrată trebuie să intre în stoc: %d, %v", harvestIn, err)
 	}
 
-	// T56: „Recoltare grau” cere o combină și propune 1–2 transporturi
-	templates, _, err := postgres.NewOperationTemplateRepo(db).List(domain.ListFilter{Query: "Recoltare grau"}, nil)
-	if err != nil || len(templates) != 1 {
-		t.Fatalf("template-ul de recoltare: %v, %d", err, len(templates))
+	// T56: „Recoltat grâu” cere o combină și propune 1–2 transporturi
+	found, _, err := postgres.NewOperationTemplateRepo(db).List(domain.ListFilter{Query: "Recoltat grâu"}, nil)
+	if err != nil || len(found) != 1 {
+		t.Fatalf("template-ul de recoltat: %v, %d", err, len(found))
 	}
-	harvest := templates[0]
+	harvest := found[0]
 	if len(harvest.MachineTypes) != 1 || harvest.MachineTypes[0] != "combine" || len(harvest.SupportCrews) != 1 ||
 		harvest.SupportCrews[0].Role != domain.CrewRoleTransport || harvest.SupportCrews[0].MinCount != 1 || harvest.SupportCrews[0].MaxCount != 2 {
-		t.Errorf("recoltarea: utilaje %v, echipaje %+v", harvest.MachineTypes, harvest.SupportCrews)
+		t.Errorf("recoltatul: utilaje %v, echipaje %+v", harvest.MachineTypes, harvest.SupportCrews)
 	}
 }

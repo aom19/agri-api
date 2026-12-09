@@ -1,673 +1,1500 @@
 #!/usr/bin/env python3
 """
-Generează seed-urile pe sezoane: sezon_2023_2024.sql, sezon_2024_2025.sql, sezon_2025_2026.sql.
+Ferma pe cinci sezoane (T85): generează seeds/seasons/sezoane.sql.
 
-Fiecare fișier e de sine stătător și se rulează DUPĂ seeds/seed.sql (are nevoie de terenuri, mașini,
-echipamente, operatori, resurse și șabloane). Conține:
-  - preludiu idempotent: resursele, șabloanele și resursele de recoltă care lipsesc;
-  - curățenia propriului sezon (poate fi rulat de mai multe ori);
-  - sezonul, culturile pe terenuri, lucrările (de la arat la recoltat și balotat) și toate
-    mișcările de stoc (aprovizionări, consumuri la finalizare, recolte, paie), cu invariantul
-    „stocul = suma mișcărilor” păstrat de funcția pg_temp.seed_move.
+Terenurile fermei rămân cele din bază (seeds/seasons/terenuri.json le descrie; cele care lipsesc se
+creează). Peste ele se pune, de la zero, o fermă de ~1.080 ha din sudul Moldovei: 17 utilaje, 28 de
+echipamente, 14 operatori, 7 culturi în asolament, template-uri și pachete de lucrări. Sezoanele
+2022/2023 – 2025/2026 sunt complete (de la discuitul miriștii la vânzarea recoltei), iar 2026/2027
+are lucrările de toamnă, cu o arătură în lucru, câteva planificate și una întârziată față de „azi”.
+
+Motorul e cel al fermei simulate (seeds/farm/generate.py, T66), dus pe mai mulți ani:
+  - lucrările sunt programate pe utilaje, echipamente și operatori, pe zile de lucru (T60), o dată
+    planificat și o dată „real”, cu ploile din istoricul meteo simulat și cu defecțiuni;
+  - pe terenurile mari lucrarea se împarte pe două echipaje care lucrează în paralel;
+  - alimentări zilnice (T59/T62), consum la finalizare după normă (T63), tarife pe oră (T77);
+  - achiziții la prețuri care se schimbă în timp (motorina și îngrășămintele scumpe în 2022),
+    recolte după cum a fost anul (seceta din 2024), vânzări în tranșe, aproape de prețul pieței;
+  - o cultură compromisă, o lucrare abandonată, lucrări peste normă, istoric meteo la 6 ore.
+
+Stocul, costul și prețul mediu ponderat sunt calculate aici, în ordine cronologică, la fel ca în
+aplicație (T50).
 
 Determinist: același fișier la fiecare rulare. Rulează: python3 seeds/seasons/generate.py
+Se încarcă cu `make seed-seasons` (vezi seeds/README.md), după seeds/test_accounts.sql.
 """
+import json
 import math
 import random
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field as dc_field
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
-OUT_DIR = Path(__file__).resolve().parent
-TODAY = date(2026, 10, 15)  # „azi” pentru sezonul în curs; fix, ca fișierele să fie deterministe
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "sezoane.sql"
+TZ = ZoneInfo("Europe/Chisinau")
+TODAY = date(2026, 12, 7)  # „azi” pentru fermă; fix, ca fișierul să fie determinist
+CUTOFF = datetime.combine(TODAY, time(0, 0))  # nimic nu s-a lucrat azi
+HORIZON = TODAY + timedelta(days=6)  # lucrările de după nu sunt încă planificate
+START = date(2022, 8, 1)
+YEARS = [2023, 2024, 2025, 2026, 2027]  # anul de recoltă al fiecărui sezon
 
-# ─── Sezoane ────────────────────────────────────────────────────────────────
-SEASONS = [
-    # (an de început, nume, sfârșit, activ, factor de an pentru randamente, notă)
-    (2023, "Sezon 2023/2024", "2024-10-31", False, 0.88, "An secetos: randamente sub așteptări la porumb și floarea-soarelui."),
-    (2024, "Sezon 2024/2025", "2025-10-31", False, 1.06, "An bun, cu precipitații normale."),
-    (2025, "Sezon 2025/2026", None, True, 0.97, "În curs. Grâul de pe Tartaul - Tarla Mica a fost compromis de îngheț și reînsămânțat cu porumb."),
-]
 
-# ─── Terenuri și rotația culturilor (2023/24 → 2024/25 → 2025/26) ───────────
-# „Vie” nu primește culturi de câmp; Cirpesti - Lot Sud rămâne liber în 2025/26.
-ROTATION = {
-    "Plopi - Tarla Mare":          ("Grâu", "Floarea-soarelui", "Porumb"),
-    "Gotesti - Tarla Mare":        ("Porumb", "Grâu", "Rapiță"),
-    "Gotesti - Tarla Est":         ("Rapiță", "Grâu", "Floarea-soarelui"),
-    "Tartaul - Tarla Mare":        ("Floarea-soarelui", "Porumb", "Grâu"),
-    "Gotesti - Tarla Vest":        ("Lucernă", "Lucernă", "Lucernă"),
-    "Tartaul - Tarla Centrala":    ("Orz", "Soia", "Grâu"),
-    "Plopi - Tarla Nord":          ("Grâu", "Porumb", "Sfeclă de zahăr"),
-    "Plopi - Tarla Sud":           ("Soia", "Grâu", "Porumb"),
-    "Tartaul - Tarla Mica":        ("Grâu", "Rapiță", "Grâu"),   # 2025/26: compromis, apoi porumb
-    "Lingura - Teren agricol Nord": ("Porumb", "Grâu", "Orz"),
-    "Cirpesti - Lot Nord":         ("Grâu", "Porumb", "Grâu"),
-    "Cirpesti - Lot Central":      ("Porumb", "Grâu", "Soia"),
-    "Cirpesti - Lot Sud":          ("Floarea-soarelui", "Grâu", None),
-}
-AREAS = {
-    "Plopi - Tarla Mare": 210.25, "Gotesti - Tarla Mare": 130.03, "Gotesti - Tarla Est": 92.34,
-    "Tartaul - Tarla Mare": 84.02, "Gotesti - Tarla Vest": 68.47, "Tartaul - Tarla Centrala": 53.5,
-    "Plopi - Tarla Nord": 52.41, "Plopi - Tarla Sud": 48.28, "Tartaul - Tarla Mica": 9.84,
-    "Lingura - Teren agricol Nord": 7.98, "Cirpesti - Lot Nord": 2.38, "Cirpesti - Lot Central": 1.91,
-    "Cirpesti - Lot Sud": 1.56,
-}
-IRRIGATED = {"Plopi - Tarla Sud", "Plopi - Tarla Nord"}  # au pivot
-
-# ─── Resurse noi (idempotent), pe lângă cele din seed.sql ─────────────────────
-# (nume, tip, categorie, unitate, preț, stoc inițial, minim)
-STRAW_PRICE = 550  # lei/t, paie în baloți
-EXTRA_RESOURCES = [
-    ("Samanta rapita hibrid",          "seed",    "kg", 95.00, 0, 20),
-    ("Samanta floarea-soarelui hibrid", "seed",    "kg", 320.00, 0, 15),
-    ("Samanta orz",                    "seed",    "kg", 4.20, 0, 500),
-    ("Samanta soia",                   "seed",    "kg", 6.50, 0, 400),
-    ("Samanta sfecla de zahar",        "seed",    "kg", 900.00, 0, 5),
-    ("Samanta lucerna",                "seed",    "kg", 38.00, 0, 50),
-    ("Paie baloti",                    "harvest", "t",  float(STRAW_PRICE), 0, 0),
-]
-# Prețul de listă al resurselor din seed.sql (lei / unitate); achizițiile din sezoane pornesc de la el.
-BASE_PRICES = {
-    "Motorina flota utilaje": 28.95, "Benzina pentru autoturisme": 31.20,
-    "Uree pentru fertilizare faziala": 7.85, "NPK pentru pregatire teren": 6.60,
-    "Samanta grau lot A": 4.75, "Samanta porumb lot B": 690.00,
-    "Erbicid camp est": 43.90, "Fungicid lot rapita": 96.50,
-    "Apa sistem pivot 1": 1.35, "Material absorbant atelier": 18.00,
-}
-# Prețul de achiziție urcă de la un sezon la altul; a doua tranșă de motorină e puțin mai scumpă,
-# ca prețul mediu ponderat să difere de prețul fiecărei achiziții (T50).
-SEASON_PRICE_FACTOR = (0.90, 0.95, 1.0)
-SECOND_TRANCHE_FACTOR = 1.06
-SUPPLIERS = {
-    "fuel": "Petrom Moldova SRL", "fertilizer": "Agrochim Nord SRL", "pesticide": "Syngenta Agro Moldova",
-    "seed": "Semințe Elite SRL", "water": "Apele Moldovei (stația Plopi)", "other": "Tehno Service SRL",
-}
-BUYERS = ("Cereale Nord SA", "Agro-Export Bălți SRL", "Moldagrotehnica SRL", "Fermierul Vecin SRL")
-
-# lei/t, pentru valoarea stocului de recoltă; vânzările ies cu 5–25% peste, aproape de prețurile
-# pieței din România în lei (T82: tabul „Sugestii vânzări” le pune pe același grafic)
-HARVEST_PRICES = {
-    "Grâu": 3000, "Porumb": 3000, "Orz": 2800, "Floarea-soarelui": 7400, "Rapiță": 8200,
-    "Soia": 6900, "Sfeclă de zahăr": 650, "Lucernă": 1800,
-}
-
-# ─── Șabloane (nume → tip, norme pe hectar). Cele din seed.sql sunt refolosite. ──
-TEMPLATES = {
-    # existente în seed.sql (normele de aici trebuie să fie egale cu cele din bază)
-    "Arat adanc standard":        ("plowing", {"Motorina flota utilaje": 18}, None),
-    "Pregatire pat germinativ":   ("seedbed_preparation", {"Motorina flota utilaje": 10, "NPK pentru pregatire teren": 180}, None),
-    "Semanat grau standard":      ("seeding",  {"Motorina flota utilaje": 9, "Samanta grau lot A": 220}, "Grâu"),
-    "Semanat porumb standard":    ("seeding",  {"Motorina flota utilaje": 8.5, "Samanta porumb lot B": 0.85}, "Porumb"),
-    "Fertilizare faziala grau":   ("fertilization", {"Motorina flota utilaje": 6, "Uree pentru fertilizare faziala": 160}, "Grâu"),
-    "Tratament fungicid rapita":  ("crop_treatment", {"Motorina flota utilaje": 4.8, "Fungicid lot rapita": 1, "Apa sistem pivot 1": 0.22}, "Rapiță"),
-    "Erbicidare camp est":        ("herbicide_application", {"Motorina flota utilaje": 4.5, "Erbicid camp est": 2.2, "Apa sistem pivot 1": 0.25}, None),
-    "Recoltare grau":             ("harvesting", {"Motorina flota utilaje": 14}, "Grâu"),
-    "Irigare pivot":              ("irrigation", {"Apa sistem pivot 1": 350}, None),
-    # noi (create idempotent de fiecare seed)
-    "Semanat rapita standard":    ("seeding",  {"Motorina flota utilaje": 7, "Samanta rapita hibrid": 4}, "Rapiță"),
-    "Semanat floarea-soarelui standard": ("seeding", {"Motorina flota utilaje": 8, "Samanta floarea-soarelui hibrid": 3.5}, "Floarea-soarelui"),
-    "Semanat orz standard":       ("seeding",  {"Motorina flota utilaje": 9, "Samanta orz": 180}, "Orz"),
-    "Semanat soia standard":      ("seeding",  {"Motorina flota utilaje": 8.5, "Samanta soia": 100}, "Soia"),
-    "Semanat sfecla standard":    ("seeding",  {"Motorina flota utilaje": 9, "Samanta sfecla de zahar": 2.5}, "Sfeclă de zahăr"),
-    "Semanat lucerna standard":   ("seeding",  {"Motorina flota utilaje": 8, "Samanta lucerna": 22}, "Lucernă"),
-    "Fertilizare lucerna":        ("fertilization", {"Motorina flota utilaje": 6, "NPK pentru pregatire teren": 150}, "Lucernă"),
-    "Tratament fungicid grau":    ("crop_treatment", {"Motorina flota utilaje": 4.8, "Fungicid lot rapita": 0.8, "Apa sistem pivot 1": 0.22}, "Grâu"),
-    "Recoltare porumb":           ("harvesting", {"Motorina flota utilaje": 16}, "Porumb"),
-    "Recoltare rapita":           ("harvesting", {"Motorina flota utilaje": 13}, "Rapiță"),
-    "Recoltare floarea-soarelui": ("harvesting", {"Motorina flota utilaje": 12}, "Floarea-soarelui"),
-    "Recoltare orz":              ("harvesting", {"Motorina flota utilaje": 13}, "Orz"),
-    "Recoltare soia":             ("harvesting", {"Motorina flota utilaje": 12}, "Soia"),
-    "Recoltare sfecla":           ("harvesting", {"Motorina flota utilaje": 22}, "Sfeclă de zahăr"),
-    "Cosit si balotat lucerna":   ("mowing", {"Motorina flota utilaje": 8}, "Lucernă"),
-    "Balotat paie":               ("baling", {"Motorina flota utilaje": 3}, None),
-}
-EXISTING_TEMPLATES = {"Arat adanc standard", "Pregatire pat germinativ", "Semanat grau standard", "Semanat porumb standard",
-                      "Fertilizare faziala grau", "Tratament fungicid rapita", "Erbicidare camp est", "Recoltare grau", "Irigare pivot"}
-
-# ha/oră pe tip de lucrare → durata planificată; irigarea e pe oră fixă
-RATES = {"soil_preparation": 1.6, "seeding": 3.2, "fertilization": 7.0, "spraying": 9.0, "harvesting": 2.4}
-# lucrările (T54) folosesc ritmul și echipajul grupei lor
-GROUP_OF = {"plowing": "soil_preparation", "seedbed_preparation": "soil_preparation",
-            "herbicide_application": "spraying", "crop_treatment": "spraying",
-            "mowing": "harvesting", "baling": "harvesting"}
-# echipajul: (tip mașină, tip echipament) pe tip de lucrare; șabloanele speciale suprascriu
-CREW = {
-    "soil_preparation": ("tractor", "plow"), "seeding": ("tractor", "seeder"), "fertilization": ("tractor", "fertilizer_spreader"),
-    "spraying": ("sprayer", None), "harvesting": ("combine", "header"), "irrigation": (None, None),
-}
-CREW_OVERRIDE = {"Pregatire pat germinativ": ("tractor", "disc_harrow"), "Balotat paie": ("tractor", "trailer"),
-                 "Cosit si balotat lucerna": ("tractor", "trailer")}
-MACHINES = {  # mașini active din seed.sql, pe tip (rotite pe terenuri)
-    "tractor": ["TR-JOHNDEERE-6R185-01", "TR-FENDT-724VARIO-02", "TR-CASEIH-PUMA240-04", "TR-VALTRA-T254-06", "TR-SAME-EXPLORER120-07"],
-    "combine": ["CB-CLAAS-LEXION780-01", "CB-JOHNDEERE-S780-02"],
-    "sprayer": ["SP-HARDI-ALPHAEVO-01"],
-}
-IMPLEMENTS = {"plow": "PL-LEMKEN-JUWEL8-01", "seeder": "SE-HORSCH-PRONTO6DC-01", "fertilizer_spreader": "FS-AMAZONE-ZA-TS4200-01",
-              "header": "HD-CLAAS-VARIO1080-01", "disc_harrow": "DH-KVERNELAND-QUALIDISC-01", "trailer": "TR-KRAMPE-HALFPIPE-01"}
-OPERATORS = 13  # conturi active cu rolul operator, luate prin OFFSET după id
-TRANSPORT_TRACTOR = "TR-FENDT-724VARIO-02"  # tractorul de transport al recoltei (cu remorca)
-
-# ─── Planul agronomic pe cultură: (șablon, lună, zi, an relativ: 0 = anul de început) ─────
-EXPECTED = {"Grâu": 5.8, "Orz": 5.2, "Rapiță": 3.2, "Porumb": 9.0, "Floarea-soarelui": 2.6, "Soia": 2.8, "Sfeclă de zahăr": 60.0, "Lucernă": 9.5}
-STRAW = {"Grâu": 2.4, "Orz": 2.0}  # t/ha paie balotate
-
-def plan(crop, field, lucerna_year):
-    y0, y1 = 0, 1
-    if crop == "Grâu":
-        return [("Arat adanc standard", 8, 25, y0), ("Pregatire pat germinativ", 9, 28, y0), ("Semanat grau standard", 10, 8, y0),
-                ("Fertilizare faziala grau", 3, 12, y1), ("Erbicidare camp est", 4, 18, y1), ("Tratament fungicid grau", 5, 10, y1),
-                ("Recoltare grau", 7, 5, y1), ("Balotat paie", 7, 12, y1)]
-    if crop == "Orz":
-        return [("Arat adanc standard", 8, 22, y0), ("Pregatire pat germinativ", 9, 20, y0), ("Semanat orz standard", 9, 30, y0),
-                ("Fertilizare faziala grau", 3, 6, y1), ("Erbicidare camp est", 4, 12, y1),
-                ("Recoltare orz", 6, 28, y1), ("Balotat paie", 7, 3, y1)]
-    if crop == "Rapiță":
-        return [("Arat adanc standard", 8, 5, y0), ("Pregatire pat germinativ", 8, 20, y0), ("Semanat rapita standard", 8, 28, y0),
-                ("Fertilizare faziala grau", 3, 5, y1), ("Tratament fungicid rapita", 4, 15, y1), ("Recoltare rapita", 6, 28, y1)]
-    if crop == "Porumb":
-        ops = [("Arat adanc standard", 10, 25, y0), ("Pregatire pat germinativ", 4, 10, y1), ("Semanat porumb standard", 4, 22, y1),
-               ("Erbicidare camp est", 5, 20, y1)]
-        if field in IRRIGATED:
-            ops += [("Irigare pivot", 6, 25, y1), ("Irigare pivot", 7, 20, y1)]
-        return ops + [("Recoltare porumb", 10, 2, y1)]
-    if crop == "Floarea-soarelui":
-        return [("Arat adanc standard", 10, 28, y0), ("Pregatire pat germinativ", 4, 5, y1), ("Semanat floarea-soarelui standard", 4, 14, y1),
-                ("Erbicidare camp est", 5, 12, y1), ("Recoltare floarea-soarelui", 9, 8, y1)]
-    if crop == "Soia":
-        return [("Arat adanc standard", 11, 2, y0), ("Pregatire pat germinativ", 4, 18, y1), ("Semanat soia standard", 4, 28, y1),
-                ("Erbicidare camp est", 5, 28, y1), ("Recoltare soia", 9, 24, y1)]
-    if crop == "Sfeclă de zahăr":
-        return [("Arat adanc standard", 10, 30, y0), ("Pregatire pat germinativ", 3, 22, y1), ("Semanat sfecla standard", 3, 30, y1),
-                ("Erbicidare camp est", 5, 5, y1), ("Erbicidare camp est", 6, 2, y1), ("Irigare pivot", 7, 10, y1), ("Recoltare sfecla", 10, 28, y1)]
-    if crop == "Lucernă":
-        if lucerna_year == 1:
-            return [("Arat adanc standard", 8, 20, y0), ("Pregatire pat germinativ", 3, 12, y1), ("Semanat lucerna standard", 3, 22, y1),
-                    ("Cosit si balotat lucerna", 5, 28, y1), ("Cosit si balotat lucerna", 7, 8, y1), ("Cosit si balotat lucerna", 8, 22, y1), ("Cosit si balotat lucerna", 9, 28, y1)]
-        return [("Fertilizare lucerna", 3, 8, y1), ("Cosit si balotat lucerna", 5, 15, y1), ("Cosit si balotat lucerna", 6, 28, y1),
-                ("Cosit si balotat lucerna", 8, 10, y1), ("Cosit si balotat lucerna", 9, 20, y1)]
-    raise ValueError(crop)
-
-LUCERNA_CUTS = {1: [1.8, 2.6, 2.2, 1.6], 2: [2.8, 3.2, 2.6, 1.9], 3: [2.6, 3.0, 2.4, 1.7]}  # t/ha pe coasă
-
-# ─── Utilitare SQL ───────────────────────────────────────────────────────────
 def q(s):
-    return "'" + str(s).replace("'", "''") + "'"
-
-def ts(d):
-    return q(d.strftime("%Y-%m-%d %H:%M:%S+00"))
-
-def r2(x): return round(x + 1e-9, 2)
-def r3(x): return round(x + 1e-9, 3)
-
-class Season:
-    def __init__(self, year, name, end, active, factor, note, index):
-        self.year, self.name, self.end, self.active, self.factor, self.note = year, name, end, active, factor, note
-        self.start = date(year, 8, 1)
-        self.rng = random.Random(1000 + year)
-        self.tag = f"[{name}]"
-        self.lines = []           # SQL în DO block
-        self.needs = {}           # resursă → cantitate consumată (pentru aprovizionări)
-        self.first_use = {}       # resursă → prima dată de folosire
-        self.ops = 0
-        self.index = index
-        self.op_counter = 0
-        self.sales = []           # (resursă, cantitate, dată, notă): ieșiri după recoltă
-
-    def emit(self, s=""):
-        self.lines.append(s)
-
-    def need(self, resource, qty, when):
-        self.needs[resource] = self.needs.get(resource, 0) + qty
-        if resource not in self.first_use or when < self.first_use[resource]:
-            self.first_use[resource] = when
-
-    # ── o lucrare completă, cu consum ──
-    def op(self, field, crop_var, template, start: datetime, area, status="completed", note="", crew_offset=0,
-           late=None, irrigate_hours=20, cancel_reason=None, in_progress=False, overdue=False, no_crop=False, crew=None):
-        tcode, norms, _ = TEMPLATES[template]
-        tcode = GROUP_OF.get(tcode, tcode)
-        mtype, itype = CREW_OVERRIDE.get(template, CREW[tcode])
-        machine = MACHINES[mtype][(crew_offset + self.op_counter) % len(MACHINES[mtype])] if mtype else None
-        implement = IMPLEMENTS[itype] if itype else None
-        operator_offset = (crew_offset + self.op_counter) % OPERATORS
-        if crew is not None:  # același echipaj ca altă lucrare (suprapunere voită)
-            machine, implement, operator_offset = crew
-        self.last_crew = (machine, implement, operator_offset)
-        self.op_counter += 1
-        hours = irrigate_hours if tcode == "irrigation" else max(1.5, area / RATES[tcode])
-        planned_end = start + timedelta(hours=hours)
-        rng = self.rng
-        actual_start = actual_end = None
-        machine_hours = area_done = None
-        completion_notes = ""
-        if status == "completed":
-            actual_start = start + timedelta(minutes=rng.randint(-20, 60))
-            if late is None:
-                late = rng.random() < 0.18
-            shift = rng.uniform(1, 6) if late else rng.uniform(-1.5, 0.5)
-            actual_end = planned_end + timedelta(hours=shift)
-            if actual_end <= actual_start:
-                actual_end = actual_start + timedelta(hours=1)
-            machine_hours = r2(hours * rng.uniform(0.92, 1.1)) if machine else None
-            area_done = r2(area * (1 if rng.random() < 0.8 else rng.uniform(0.95, 1.0)))
-            completion_notes = "Întârziere: " + rng.choice(["ploaie", "defecțiune minoră", "teren umed"]) if late else ""
-        elif status == "in_progress":
-            actual_start = start + timedelta(minutes=rng.randint(0, 45))
-        elif status == "canceled":
-            completion_notes = cancel_reason or ""
-        fc_expr = "NULL" if no_crop else "v_fc"
-        notes = note
-        if no_crop:
-            notes = f"{self.tag} {note}".strip()
-        # tipul lucrării vine din șablon (T14): operation_type rămâne NULL când există șablon
-        self.emit(f"  INSERT INTO field_operations (field_id, operation_type, operation_template_id,")
-        self.emit(f"      planned_start_at, planned_end_at, area_planned_ha, notes, status, field_crop_id,")
-        self.emit(f"      actual_start_at, actual_end_at, area_completed_ha, machine_hours, completion_notes,")
-        self.emit(f"      overdue_notified_at, created_at, updated_at)")
-        self.emit(f"  VALUES (v_field, NULL, (SELECT id FROM operation_templates WHERE name = {q(template)} AND deleted_at IS NULL),")
-        self.emit(f"      {ts(start)}, {ts(planned_end)}, {r2(area)}, {q(notes)}, {q(status)}, {fc_expr},")
-        self.emit(f"      {ts(actual_start) if actual_start else 'NULL'}, {ts(actual_end) if actual_end else 'NULL'}, {area_done if area_done is not None else 'NULL'}, {machine_hours if machine_hours is not None else 'NULL'}, {q(completion_notes)},")
-        self.emit(f"      {ts(planned_end + timedelta(minutes=1)) if overdue else 'NULL'}, {ts(start - timedelta(days=7))}, {ts(actual_end or start)})")
-        self.emit(f"  RETURNING id INTO v_op;")
-        # echipajele (T55): principalul face lucrarea; la recoltare, un tractor cu remorcă duce boabele
-        self.crew(0, "main", machine, implement, operator_offset)
-        if tcode == "harvesting" and mtype == "combine" and status == "completed":
-            self.crew(1, "transport", TRANSPORT_TRACTOR, IMPLEMENTS["trailer"], (operator_offset + 1) % OPERATORS)
-        self.ops += 1
-        # consumul din stoc, la finalizare
-        if status == "completed":
-            when = actual_end
-            for resource, norm in norms.items():
-                factor = rng.uniform(1.0, 1.12) if resource.startswith("Motorina") else (1.0 if tcode == "irrigation" else rng.uniform(0.97, 1.04))
-                qty = r3(norm * area_done * factor)
-                if qty <= 0:
-                    continue
-                label = "Combustibil raportat la finalizare" if resource.startswith("Motorina") else "Consum la finalizarea operațiunii"
-                self.emit(f"  PERFORM pg_temp.seed_move({q(resource)}, 'consumption', {qty}, {ts(when)}, v_op, NULL, {q(label)});")
-                self.need(resource, qty, when)
-        return actual_end or planned_end, area_done or area
-
-    def crew(self, position, role, machine, implement, operator_offset):
-        """Un echipaj al lucrării v_op: utilaj, echipament și operator (după OFFSET)."""
-        machine_sql = f"(SELECT id FROM machines WHERE name = {q(machine)})" if machine else "NULL::bigint"
-        implement_sql = f"(SELECT id FROM implements WHERE name = {q(implement)})" if implement else "NULL::bigint"
-        operator_sql = f"(SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.code = 'operator' AND u.deleted_at IS NULL ORDER BY u.id OFFSET {operator_offset} LIMIT 1)"
-        self.emit(f"  INSERT INTO field_operation_crews (field_operation_id, role, machine_id, implement_id, operator_id, position)")
-        self.emit(f"  SELECT v_op, {q(role)}, x.m, x.i, x.o, {position} FROM (SELECT {machine_sql} AS m, {implement_sql} AS i,")
-        self.emit(f"      {operator_sql} AS o) x")
-        self.emit(f"  WHERE x.m IS NOT NULL OR x.i IS NOT NULL OR x.o IS NOT NULL;")
-
-    def sell(self, resource, qty, when, label):
-        """Vânzarea unei părți din recoltă: ieșire din stoc, fără lucrare, etichetată pentru curățenie."""
-        when = when + timedelta(days=self.rng.randint(30, 60), hours=3)
-        if when.date() <= TODAY and qty > 0:
-            self.sales.append((resource, r2(qty), when, f"{self.tag} {label}"))
-
-    def harvest_in(self, crop, field, qty, when, cumulative, first):
-        notes = f"Recoltă {crop} - {field} ({self.name})"
-        self.emit(f"  PERFORM pg_temp.seed_move({q('Recoltă ' + crop)}, 'harvest', {qty}, {ts(when)}, NULL, v_fc, {q(notes)});")
-        self.sell("Recoltă " + crop, qty * (0.8 if crop == "Lucernă" else 0.85), when, f"Vânzare {crop} — contract, {field}")
-        self.emit(f"  UPDATE field_crops SET production_total = {cumulative}, harvest_recorded_quantity = {cumulative}, harvest_recorded_at = {ts(when)}, harvested_at = {q(when.date().isoformat())}, updated_at = NOW() WHERE id = v_fc;")
-
-    def straw_in(self, crop, field, qty, when):
-        notes = f"Paie {crop} - {field}, balotat"
-        self.emit(f"  PERFORM pg_temp.seed_move('Paie baloti', 'harvest', {qty}, {ts(when)}, NULL, v_fc, {q(notes)});")
-        self.sell("Paie baloti", qty * 0.6, when, f"Vânzare paie — {field}")
+    return "NULL" if s is None else "'" + str(s).replace("'", "''") + "'"
 
 
-def field_block(season: Season, field, crop, lucerna_year, field_index):
-    """Emite DO-block-ul pentru un teren: cultura pe teren + lucrările + mișcările."""
-    rng = season.rng
-    area = AREAS[field]
-    y = season.year
-    current = season.end is None
-    exp = EXPECTED[crop] * (1.15 if (crop == "Porumb" and field in IRRIGATED) else 1.0)
-    jitter = rng.uniform(0.94, 1.06)
-    season.emit(f"-- ── {field} ({area} ha): {crop}" + (f", anul {lucerna_year}" if crop == "Lucernă" else "") + " ──")
-    season.emit("DO $seed$")
-    season.emit("DECLARE v_season bigint; v_field uuid; v_fc bigint; v_op bigint;")
-    season.emit("BEGIN")
-    season.emit(f"  SELECT id INTO v_season FROM seasons WHERE name = {q(season.name)};")
-    season.emit(f"  SELECT id INTO v_field FROM fields WHERE name = {q(field)} AND deleted_at IS NULL;")
-    season.emit(f"  IF v_field IS NULL THEN RAISE NOTICE 'terenul {field} lipsește; sărit'; RETURN; END IF;")
-
-    ops = plan(crop, field, lucerna_year)
-    sow = next((o for o in ops if o[0].startswith("Semanat")), None)
-    planted = date(y + sow[3], sow[1], sow[2]) if sow else date(y + 1, 3, 1)
-    if crop == "Lucernă" and lucerna_year > 1:
-        planted = None  # semănată în anul 1
-    # starea și datele de închidere se completează după ce știm recolta
-    # Sezoanele încheiate se inserează direct „închise” (closed_at provizoriu, corectat după recoltă):
-    # indexul unic acceptă o singură cultură deschisă pe teren, iar fișierele pot fi rulate în orice ordine.
-    initial_status = "open" if current else "closed"
-    initial_closed = "NULL" if current else q(date(y + 1, 7, 15).isoformat())
-    season.emit(f"  INSERT INTO field_crops (field_id, season_id, crop_id, planted_area_ha, planted_at, expected_yield_per_ha, notes, status, closed_at, created_at, updated_at)")
-    season.emit(f"  VALUES (v_field, v_season, (SELECT id FROM crops WHERE name = {q(crop)}), {area}, {q(planted.isoformat()) if planted else 'NULL'}, {r2(exp)}, {q('Lucernă anul ' + str(lucerna_year) if crop == 'Lucernă' else '')}, {q(initial_status)}, {initial_closed}, {ts(datetime(y, 8, 1, 8))}, NOW())")
-    season.emit(f"  RETURNING id INTO v_fc;")
-
-    cumulative = 0.0
-    cut_index = 0
-    last_end = None
-    harvest_done = False
-    for (template, month, day, rel) in ops:
-        start = datetime(y + rel, month, day, 7, 0) + timedelta(days=rng.randint(-2, 3))
-        if current and start.date() > TODAY:
-            # lucrare în viitor: planificată
-            season.op(field, "v_fc", template, start, area, status="planned", crew_offset=field_index)
-            continue
-        # un fungicid pe sezon e anulat (ploaie), ca să existe și lucrări anulate
-        if template.startswith("Tratament fungicid") and field_index % 5 == 2:
-            season.op(field, "v_fc", template, start, area, status="canceled", crew_offset=field_index,
-                      cancel_reason="Anulată: ploi persistente în fereastra de tratament")
-            continue
-        end, done = season.op(field, "v_fc", template, start, area, crew_offset=field_index)
-        last_end = end
-        if template.startswith("Recoltare"):
-            production = r2(done * exp * season.factor * jitter)
-            cumulative = production
-            season.harvest_in(crop, field, production, end + timedelta(hours=20), cumulative, True)
-            harvest_done = True
-        elif template == "Cosit si balotat lucerna":
-            per_ha = LUCERNA_CUTS[lucerna_year][cut_index] * season.factor * jitter
-            cut_index += 1
-            qty = r2(done * per_ha)
-            cumulative = r2(cumulative + qty)
-            season.harvest_in(crop, field, qty, end + timedelta(hours=30), cumulative, cut_index == 1)
-            harvest_done = True
-        elif template == "Balotat paie":
-            qty = r2(done * STRAW[crop] * rng.uniform(0.9, 1.1))
-            season.straw_in(crop, field, qty, end + timedelta(hours=6))
-    # închiderea culturii
-    if not current or (harvest_done and crop != "Lucernă" and crop != "Sfeclă de zahăr"):
-        close_at = (last_end + timedelta(days=5)).date() if last_end else date(y + 1, 7, 15)
-        season.emit(f"  UPDATE field_crops SET status = 'closed', closed_at = {q(close_at.isoformat())}, harvested_at = COALESCE(harvested_at, {q(close_at.isoformat())}), updated_at = NOW() WHERE id = v_fc;")
-    season.emit("END $seed$;")
-    season.emit("")
+def num(x, digits=4):
+    return "NULL" if x is None else f"{round(x + 0.0, digits):.{digits}f}".rstrip("0").rstrip(".") if digits else str(int(x))
 
 
-def compromised_then_corn(season: Season, field, field_index):
-    """2025/26, Tartaul - Tarla Mica: grâu compromis de îngheț în februarie, apoi porumb în același sezon."""
-    rng = season.rng
-    area = AREAS[field]
-    y = season.year
-    season.emit(f"-- ── {field} ({area} ha): Grâu compromis (îngheț), apoi Porumb în același sezon ──")
-    season.emit("DO $seed$")
-    season.emit("DECLARE v_season bigint; v_field uuid; v_fc bigint; v_op bigint;")
-    season.emit("BEGIN")
-    season.emit(f"  SELECT id INTO v_season FROM seasons WHERE name = {q(season.name)};")
-    season.emit(f"  SELECT id INTO v_field FROM fields WHERE name = {q(field)} AND deleted_at IS NULL;")
-    season.emit(f"  IF v_field IS NULL THEN RETURN; END IF;")
-    season.emit(f"  INSERT INTO field_crops (field_id, season_id, crop_id, planted_area_ha, planted_at, expected_yield_per_ha, production_total, notes, status, closed_at, created_at, updated_at)")
-    season.emit(f"  VALUES (v_field, v_season, (SELECT id FROM crops WHERE name = 'Grâu'), {area}, '2025-10-09', 5.8, 0, 'Compromisă: îngheț 12–18.02.2026, plante distruse pe 90% din suprafață. Reînsămânțat cu porumb.', 'compromised', '2026-02-28', {ts(datetime(y, 8, 1, 8))}, NOW())")
-    season.emit(f"  RETURNING id INTO v_fc;")
-    for template, month, day, rel in [("Arat adanc standard", 8, 24, 0), ("Pregatire pat germinativ", 9, 29, 0), ("Semanat grau standard", 10, 9, 0)]:
-        season.op(field, "v_fc", template, datetime(y + rel, month, day, 7), area, crew_offset=field_index)
-    season.emit("  -- porumbul, pe același teren, în același sezon")
-    season.emit(f"  INSERT INTO field_crops (field_id, season_id, crop_id, planted_area_ha, planted_at, expected_yield_per_ha, notes, status, created_at, updated_at)")
-    season.emit(f"  VALUES (v_field, v_season, (SELECT id FROM crops WHERE name = 'Porumb'), {area}, '2026-04-20', 8.5, 'Reînsămânțare după grâul compromis.', 'open', {ts(datetime(y + 1, 3, 1, 8))}, NOW())")
-    season.emit(f"  RETURNING id INTO v_fc;")
-    cumulative = 0
-    for template, month, day in [("Pregatire pat germinativ", 4, 8), ("Semanat porumb standard", 4, 20), ("Erbicidare camp est", 5, 18), ("Recoltare porumb", 10, 5)]:
-        end, done = season.op(field, "v_fc", template, datetime(y + 1, month, day, 7), area, crew_offset=field_index)
-        if template.startswith("Recoltare"):
-            production = r2(done * 8.5 * season.factor * rng.uniform(0.95, 1.03))
-            season.harvest_in("Porumb", field, production, end + timedelta(hours=20), production, True)
-            season.emit(f"  UPDATE field_crops SET status = 'closed', closed_at = {q((end + timedelta(days=4)).date().isoformat())}, updated_at = NOW() WHERE id = v_fc;")
-    season.emit("END $seed$;")
-    season.emit("")
+def ts(dt):
+    return "NULL" if dt is None else q(dt.replace(tzinfo=TZ).isoformat())
 
 
-def autumn_without_crop(season: Season):
-    """Toamna 2026: lucrări pentru culturile sezonului următor, încă nedeschise → fără cultură (field_crop_id NULL).
-    Dau în dashboard: una în lucru, una întârziată (în lucru, cu sfârșitul planificat depășit), una planificată."""
-    season.emit("-- ── Toamna 2026: lucrări fără cultură (sezonul următor nu e deschis încă) ──")
-    season.emit("DO $seed$")
-    season.emit("DECLARE v_field uuid; v_fc bigint; v_op bigint;")
-    season.emit("BEGIN")
-    for field, template, start, status, overdue, note in [
-        ("Gotesti - Tarla Est", "Arat adanc standard", datetime(2026, 10, 14, 7), "in_progress", False, "Arat de toamnă pentru grâu 2026/2027"),
-        # planificată cu același tractor, plug și operator cât aratul de mai sus e încă în lucru:
-        # apare cu chip-ul „Suprapunere” și nu poate porni până nu se termină aratul
-        ("Plopi - Tarla Nord", "Arat adanc standard", datetime(2026, 10, 16, 8), "planned", "same_crew", "Arat de toamnă; același echipaj ca pe Gotesti - Tarla Est (suprapunere)"),
-        ("Tartaul - Tarla Mare", "Pregatire pat germinativ", datetime(2026, 10, 8, 7), "in_progress", True, "Pregătire pentru rapiță; a depășit termenul"),
-        ("Plopi - Tarla Sud", "Arat adanc standard", datetime(2026, 10, 21, 7), "planned", False, "Arat de toamnă"),
-        ("Cirpesti - Lot Sud", "Arat adanc standard", datetime(2026, 10, 27, 7), "planned", False, "Arat de toamnă pe lotul liber"),
-    ]:
-        season.emit(f"  SELECT id INTO v_field FROM fields WHERE name = {q(field)} AND deleted_at IS NULL;")
-        season.emit(f"  IF v_field IS NOT NULL THEN")
-        same_crew = overdue == "same_crew"
-        season.op(field, None, template, start, AREAS[field], status=status, note=note, overdue=overdue is True, no_crop=True, crew_offset=3,
-                  crew=season.last_crew if same_crew else None)
-        season.emit(f"  END IF;")
-    season.emit("END $seed$;")
-    season.emit("")
+def r2(x):
+    return round(x + 1e-9, 2)
 
 
-def prelude(season: Season):
-    out = []
-    out.append(f"-- Seed sezon {season.name} — generat de seeds/seasons/generate.py; nu edita manual, modifică generatorul.")
-    out.append("-- Rulează după seeds/seed.sql. Poate fi rulat de mai multe ori: își șterge întâi propriile date.")
-    out.append("BEGIN;")
-    out.append("")
-    out.append("-- ─── Funcție temporară: o mișcare de stoc care păstrează invariantul stoc = Σ mișcări ───")
-    out.append("""CREATE OR REPLACE FUNCTION pg_temp.seed_move(p_resource text, p_reason text, p_qty numeric, p_at timestamptz, p_op bigint, p_fc bigint, p_notes text,
-    p_price numeric DEFAULT NULL, p_party text DEFAULT '', p_doc text DEFAULT '')
-RETURNS void LANGUAGE plpgsql AS $f$
-DECLARE v_res bigint; v_price numeric; v_qty numeric; v_delta numeric; v_new numeric;
-BEGIN
-    SELECT r.id, r.price_per_unit, r.quantity INTO v_res, v_price, v_qty
-    FROM resources r WHERE r.name = p_resource FOR UPDATE;
-    IF v_res IS NULL THEN RAISE EXCEPTION 'resursa % nu există', p_resource; END IF;
-    v_delta := CASE WHEN p_reason IN ('purchase', 'harvest') THEN ROUND(p_qty, 4) ELSE -ROUND(p_qty, 4) END;
-    v_new := v_qty + v_delta;
-    IF v_new < 0 THEN RAISE EXCEPTION 'stoc negativ pentru % (% %)', p_resource, v_qty, v_delta; END IF;
-    -- costul și prețul mediu sunt provizorii: epilogul le recalculează în ordine cronologică
-    INSERT INTO stock_movements (resource_id, field_operation_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity,
-        unit_cost, total_cost, counterparty, document_number, document_unit_price, document_total, notes, field_crop_id, created_at)
-    VALUES (v_res, p_op, CASE WHEN v_delta > 0 THEN 'in' ELSE 'out' END, p_reason, (p_at AT TIME ZONE 'Europe/Chisinau')::date, v_delta, v_new,
-        v_price, ABS(v_delta) * v_price, p_party, p_doc, p_price, ROUND(ABS(v_delta) * p_price, 2), p_notes, p_fc, p_at);
-    UPDATE resources SET quantity = v_new, updated_at = NOW() WHERE id = v_res;
-END $f$;""")
-    out.append("")
-    out.append(f"-- ─── Curățenie: datele acestui sezon, dacă a mai fost rulat ───")
-    out.append(f"""DO $clean$
-DECLARE v_season bigint;
-BEGIN
-    SELECT id INTO v_season FROM seasons WHERE name = {q(season.name)};
-    IF v_season IS NOT NULL THEN
-        DELETE FROM stock_movements WHERE field_operation_id IN (SELECT id FROM field_operations WHERE field_crop_id IN (SELECT id FROM field_crops WHERE season_id = v_season));
-        DELETE FROM stock_movements WHERE field_crop_id IN (SELECT id FROM field_crops WHERE season_id = v_season);
-        DELETE FROM field_operations WHERE field_crop_id IN (SELECT id FROM field_crops WHERE season_id = v_season);
-        DELETE FROM field_crops WHERE season_id = v_season;
-        DELETE FROM seasons WHERE id = v_season;
-    END IF;
-    -- anulările făcute din aplicație peste mișcările sezonului (achiziții și vânzări) pleacă primele
-    DELETE FROM stock_movements WHERE reversal_of_id IN (SELECT id FROM stock_movements WHERE notes LIKE {q(season.tag + '%')});
-    -- aprovizionările și lucrările fără cultură ale sezonului sunt etichetate în notes
-    DELETE FROM stock_movements WHERE field_operation_id IN (SELECT id FROM field_operations WHERE notes LIKE {q(season.tag + '%')});
-    DELETE FROM field_operations WHERE notes LIKE {q(season.tag + '%')};
-    DELETE FROM stock_movements WHERE notes LIKE {q(season.tag + '%')};
-    UPDATE resources r SET quantity = COALESCE((SELECT SUM(sm.quantity_delta) FROM stock_movements sm WHERE sm.resource_id = r.id), 0);
-END $clean$;""")
-    out.append("")
-    out.append("-- ─── Resurse, resurse de recoltă și șabloane care lipsesc (idempotent) ───")
-    for name, cat, unit, price, qty, minimum in EXTRA_RESOURCES:
-        out.append(f"INSERT INTO resources (name, category, unit, price_per_unit, minimum_quantity, notes) SELECT {q(name)}, {q(cat)}, {q(unit)}, {price}, {minimum}, 'Creată de seed-ul pe sezoane' WHERE NOT EXISTS (SELECT 1 FROM resources WHERE name = {q(name)});")
-    for crop, price in HARVEST_PRICES.items():
-        rn = "Recoltă " + crop
-        out.append(f"INSERT INTO resources (name, category, unit, price_per_unit, notes) SELECT {q(rn)}, 'harvest', 't', {price}, 'Resursa de recoltă a culturii (seed pe sezoane)' WHERE NOT EXISTS (SELECT 1 FROM resources WHERE name = {q(rn)});")
-        out.append(f"UPDATE resources SET price_per_unit = {price} WHERE name = {q(rn)} AND price_per_unit = 0;")
-        out.append(f"UPDATE crops SET harvest_resource_id = (SELECT id FROM resources WHERE name = {q(rn)}) WHERE name = {q(crop)} AND harvest_resource_id IS NULL;")
-    for tname, (tcode, norms, crop) in TEMPLATES.items():
-        if tname in EXISTING_TEMPLATES:
-            continue
-        crop_expr = f"(SELECT id FROM crops WHERE name = {q(crop)})" if crop else "NULL"
-        out.append(f"INSERT INTO operation_templates (operation_type, name, description, unit, crop_id) SELECT {q(tcode)}, {q(tname)}, 'Șablon creat de seed-ul pe sezoane', 'ha', {crop_expr} WHERE NOT EXISTS (SELECT 1 FROM operation_templates WHERE name = {q(tname)} AND deleted_at IS NULL);")
-        for res, norm in norms.items():
-            out.append(f"INSERT INTO template_resources (template_id, resource_id, quantity_per_unit) SELECT (SELECT id FROM operation_templates WHERE name = {q(tname)} AND deleted_at IS NULL), (SELECT id FROM resources WHERE name = {q(res)}), {norm} WHERE NOT EXISTS (SELECT 1 FROM template_resources tr WHERE tr.template_id = (SELECT id FROM operation_templates WHERE name = {q(tname)} AND deleted_at IS NULL) AND tr.resource_id = (SELECT id FROM resources WHERE name = {q(res)}));")
-    out.append("")
-    out.append("-- ─── Sezonul ───")
-    end_expr = q(season.end) if season.end else "NULL"
-    if season.active:
-        out.append("UPDATE seasons SET is_active = FALSE WHERE is_active;")
-    out.append(f"INSERT INTO seasons (name, start_date, end_date, is_active, notes) VALUES ({q(season.name)}, {q(season.start.isoformat())}, {end_expr}, {str(season.active).lower()}, {q(season.note)});")
-    out.append("")
-    return out
+def at(d, h, m=0):
+    return datetime.combine(d, time(h, m))
 
 
-def list_price(resource):
-    if resource in BASE_PRICES:
-        return BASE_PRICES[resource]
-    for name, _cat, _unit, price, _qty, _min in EXTRA_RESOURCES:
-        if name == resource:
-            return price
-    raise KeyError(resource)
+def season_name(year):
+    return f"Sezon {year - 1}/{year}"
 
 
-def resource_category(resource):
-    for name, cat, *_ in EXTRA_RESOURCES:
-        if name == resource:
-            return cat
-    lowered = resource.lower()
-    for prefix, cat in (("motorina", "fuel"), ("benzina", "fuel"), ("uree", "fertilizer"), ("npk", "fertilizer"),
-                        ("samanta", "seed"), ("erbicid", "pesticide"), ("fungicid", "pesticide"), ("apa", "water")):
-        if lowered.startswith(prefix):
-            return cat
-    return "other"
+# ─── Oameni ──────────────────────────────────────────────────────────────────
+# Operatorii 1–3, Petru Telefon și managerul sunt conturile de test (seeds/test_accounts.sql); ceilalți
+# sunt operatorii fermei, aceiași ca în seeds/seed.sql: regăsiți după telefon, creați dacă lipsesc, fără
+# parolă utilizabilă până le pune managerul una (T68). Cei fără e-mail primesc o adresă tehnică.
+# (cheie, e-mail, prenume, nume, telefon, lei/oră, ore/zi)
+PEOPLE = [
+    ("op1", "operator1@agrierp.test", None, None, None, 115, 9),
+    ("op2", "operator2@agrierp.test", None, None, None, 125, 10),
+    ("op3", "operator3@agrierp.test", None, None, None, 105, 9),
+    ("petru", "operator-telefon@fara-email.local", None, None, None, 95, 9),
+    ("mihai", "mihai.popescu@agri.ro", "Mihai", "Popescu", "+37369100002", 115, 9),
+    ("gheorghe", None, "Gheorghe", "Dănilă", "+37369100003", 105, 9),
+    ("ionc", None, "Ion", "Constantin", "+37369100004", 105, 9),
+    ("vasilem", "vasile.marin@agri.ro", "Vasile", "Marin", "+37369100005", 120, 10),
+    ("dumitru", None, "Dumitru", "Florescu", "+37369100006", 100, 9),
+    ("nicolae", "nicolae.stancu@agri.ro", "Nicolae", "Stancu", "+37369100007", 95, 9),
+    ("florin", None, "Florin", "Gheorghiu", "+37369100008", 90, 9),
+    ("octavian", "octavian.rus@agri.ro", "Octavian", "Rus", "+37369100009", 95, 9),
+    ("petrum", None, "Petru", "Moldovan", "+37369100010", 85, 8),
+    ("radu", None, "Radu", "Nistor", "+37369100014", 90, 9),
+]
+MANAGER = "manager"
+
+# ─── Utilaje: cheie, nume, cod, tip, marcă, model, an, nr., contor în august 2022, lei/oră (fără motorină), note
+MACHINES = [
+    ("jd8", "TR-JOHNDEERE-8R370-01", "MCH-0001", "tractor", "John Deere", "8R 370", 2021, "AGR 101", 1250.0, 480, "Tractor greu: arat, scarificat, discuit"),
+    ("mag", "TR-CASEIH-MAGNUM340-02", "MCH-0002", "tractor", "Case IH", "Magnum 340", 2019, "AGR 102", 3480.0, 450, "Tractor greu: arat și discuit"),
+    ("fendt", "TR-FENDT-724VARIO-03", "MCH-0003", "tractor", "Fendt", "724 Vario", 2019, "AGR 103", 2990.0, 330, "Semănat păioase, pregătirea patului germinativ"),
+    ("jd6", "TR-JOHNDEERE-6R185-04", "MCH-0004", "tractor", "John Deere", "6R 185", 2018, "AGR 104", 4380.0, 300, "Semănat prășitoare, fertilizat, prășit"),
+    ("puma", "TR-CASEIH-PUMA240-05", "MCH-0005", "tractor", "Case IH", "Puma 240", 2020, "AGR 105", 1870.0, 320, "Pregătirea patului germinativ și semănat"),
+    ("valtra", "TR-VALTRA-T254-06", "MCH-0006", "tractor", "Valtra", "T254", 2022, "AGR 106", 140.0, 310, "Fertilizat, remorcă la recoltat"),
+    ("nh", "TR-NEWHOLLAND-T7270-07", "MCH-0007", "tractor", "New Holland", "T7.270", 2017, "AGR 107", 5560.0, 280, "Remorcă la recoltat, balotat paie"),
+    ("zetor", "TR-ZETOR-FORTERRA140-08", "MCH-0008", "tractor", "Zetor", "Forterra 140", 2016, "AGR 108", 5210.0, 190, "Cosit, balotat, erbicidat cu mașina tractată"),
+    ("mtz", "TR-BELARUS-MTZ1221-09", "MCH-0009", "tractor", "Belarus", "MTZ 1221.2", 2012, "AGR 109", 9640.0, 150, "Greblat și transport de baloți"),
+    ("claas", "CB-CLAAS-LEXION780-01", "MCH-0010", "combine", "Claas", "Lexion 780", 2019, "AGR 110", 1630.0, 1050, "Combina principală"),
+    ("s780", "CB-JOHNDEERE-S780-02", "MCH-0011", "combine", "John Deere", "S780", 2021, "AGR 111", 520.0, 1100, "A doua combină"),
+    ("hardi", "SP-HARDI-ALPHAEVO-01", "MCH-0012", "sprayer", "Hardi", "Alpha Evo 5100", 2020, "AGR 112", 1180.0, 340, "Erbicidat și tratamente, rampă de 36 m"),
+    ("kamaz", "ST-KAMAZ-65115-01", "MCH-0013", "small_truck", "KAMAZ", "65115", 2014, "AGR 113", 11200.0, 190, "Transport recoltă"),
+    ("man", "ST-MAN-TGS-02", "MCH-0014", "small_truck", "MAN", "TGS 26.400", 2017, "AGR 114", 7350.0, 200, "Transport recoltă"),
+    ("sprinter", "ST-MERCEDES-SPRINTER-03", "MCH-0015", "small_truck", "Mercedes", "Sprinter 519", 2019, "AGR 115", 3100.0, 110, "Aprovizionare la semănat: sămânță și îngrășăminte"),
+    ("duster", "CAR-DACIA-DUSTER-01", "MCH-0016", "car", "Dacia", "Duster", 2020, "AGR 116", 2260.0, 60, "Mașina agronomului"),
+    ("mf", "TR-MASSEY-7720-10", "MCH-0017", "tractor", "Massey Ferguson", "7720", 2014, "AGR 117", 8125.0, 250, "Scos din exploatare în 2022, de vânzare"),
+]
+MACHINE_STATUS = {"s780": ("maintenance", "Revizie după campania de porumb"), "mf": ("inactive", None)}
+MACHINE_FUEL = {"duster": "gasoline"}
+# operatorii obișnuiți ai fiecărui utilaj, în ordinea preferinței
+DRIVERS = {"jd8": ["op1", "dumitru"], "mag": ["mihai", "nicolae"], "fendt": ["gheorghe", "ionc"], "jd6": ["ionc", "gheorghe"],
+           "puma": ["dumitru", "nicolae"], "valtra": ["nicolae", "florin"], "nh": ["florin", "radu"], "zetor": ["radu", "florin"],
+           "mtz": ["petrum", "radu"], "claas": ["op2"], "s780": ["vasilem"], "hardi": ["op3"],
+           "kamaz": ["octavian", "petrum"], "man": ["petru", "octavian"], "sprinter": ["petrum", "petru", "octavian"]}
+# litri pe oră când utilajul e în echipajul de sprijin
+SUPPORT_LPH = {"kamaz": 11.0, "man": 10.0, "nh": 8.5, "valtra": 8.5, "sprinter": 4.5}
+# defecțiuni: utilajul nu lucrează în zilele astea (doar în programarea „reală”)
+BREAKDOWNS = {
+    "mag": [(date(2023, 4, 11), date(2023, 4, 18)), (date(2025, 10, 20), date(2025, 10, 24))],
+    "claas": [(date(2024, 7, 4), date(2024, 7, 7))],
+    "s780": [(date(2025, 9, 9), date(2025, 9, 13))],
+    "puma": [(date(2026, 4, 8), date(2026, 4, 15))],
+    "hardi": [(date(2023, 5, 8), date(2023, 5, 10)), (date(2026, 5, 20), date(2026, 5, 22))],
+}
+
+# ─── Echipamente: cheie, nume, cod, tip, marcă, model, an, lățime, capacitate
+IMPLEMENTS = [
+    ("plug1", "PL-LEMKEN-DIAMANT16-01", "IMP-0001", "plow", "Lemken", "Diamant 16 (8 brazde)", 2020, 4.0, None),
+    ("plug2", "PL-KVERNELAND-PG100-02", "IMP-0002", "plow", "Kverneland", "PG 100 (7 brazde)", 2018, 3.2, None),
+    ("disc1", "DH-VADERSTAD-CARRIERXL-01", "IMP-0003", "disc_harrow", "Väderstad", "Carrier XL 825", 2021, 8.25, None),
+    ("disc2", "DH-KVERNELAND-QUALIDISC-02", "IMP-0004", "disc_harrow", "Kverneland", "Qualidisc Pro 6001", 2019, 6.0, None),
+    ("scar", "CV-GASPARDO-ARTIGLIO-01", "IMP-0005", "cultivator", "Maschio Gaspardo", "Artiglio 500 (scarificator)", 2019, 5.0, None),
+    ("comb1", "CV-LEMKEN-KOMPAKTOR-02", "IMP-0006", "cultivator", "Lemken", "System-Kompaktor K 600", 2018, 6.0, None),
+    ("comb2", "CV-KONGSKILDE-VIBROFLEX-03", "IMP-0007", "cultivator", "Kongskilde", "Vibro Flex 7400", 2017, 7.4, None),
+    ("pras", "CV-GASPARDO-HL8-04", "IMP-0008", "cultivator", "Maschio Gaspardo", "HL 8 rânduri (prășitoare)", 2016, 5.6, None),
+    ("sem_c1", "SE-HORSCH-PRONTO6DC-01", "IMP-0009", "seeder", "Horsch", "Pronto 6 DC", 2021, 6.0, None),
+    ("sem_c2", "SE-VADERSTAD-RAPID800-02", "IMP-0010", "seeder", "Väderstad", "Rapid A 800S", 2019, 8.0, None),
+    ("sem_p1", "SE-KINZE-3600-03", "IMP-0011", "seeder", "Kinze", "3600 (16 rânduri)", 2020, 11.2, None),
+    ("sem_p2", "SE-GASPARDO-MTR8-04", "IMP-0012", "seeder", "Maschio Gaspardo", "MTR (8 rânduri)", 2016, 5.6, None),
+    ("spread1", "FS-AMAZONE-ZATS4200-01", "IMP-0013", "fertilizer_spreader", "Amazone", "ZA-TS 4200", 2020, 36.0, 4200),
+    ("spread2", "FS-RAUCH-AXIS-02", "IMP-0014", "fertilizer_spreader", "Rauch", "Axis H 30.2", 2018, 30.0, 3000),
+    ("spray_t", "SP-HARDI-COMMANDER-01", "IMP-0015", "sprayer", "Hardi", "Commander 4400 (tractată, 28 m)", 2017, 28.0, 4400),
+    ("rem1", "TR-KRAMPE-HALFPIPE-01", "IMP-0016", "trailer", "Krampe", "Halfpipe HP 20", 2018, None, 18000),
+    ("rem2", "TR-FLIEGL-GIGANT-02", "IMP-0017", "trailer", "Fliegl", "Gigant ASW 271", 2019, None, 20000),
+    ("plat", "TR-JOSKIN-WAGO-03", "IMP-0018", "trailer", "Joskin", "Wago TR 10000 (platformă de baloți)", 2015, None, 12000),
+    ("hdr_c1", "HD-CLAAS-VARIO1080-01", "IMP-0019", "header", "Claas", "Vario 1080", 2019, 10.8, None),
+    ("hdr_c2", "HD-JOHNDEERE-HD35F-02", "IMP-0020", "header", "John Deere", "HD35F", 2021, 10.7, None),
+    ("hdr_p1", "HD-GERINGHOFF-ROTADISC-03", "IMP-0021", "header", "Geringhoff", "Rota Disc 8 (porumb)", 2019, 5.6, None),
+    ("hdr_p2", "HD-JOHNDEERE-608C-04", "IMP-0022", "header", "John Deere", "608C (porumb)", 2021, 5.6, None),
+    ("hdr_f1", "HD-ZURN-SUNFLOWER-05", "IMP-0023", "header", "Zürn", "Sunflower 9.0", 2019, 9.0, None),
+    ("hdr_f2", "HD-NAS-876-06", "IMP-0024", "header", "NAS", "876 (floarea-soarelui)", 2021, 8.7, None),
+    ("cosit", "OT-KRONE-EASYCUT-01", "IMP-0025", "other", "Krone", "EasyCut B 870 (cositoare)", 2019, 8.7, None),
+    ("grebla", "OT-KUHN-GA8731-02", "IMP-0026", "other", "Kuhn", "GA 8731 (greblă)", 2018, 8.7, None),
+    ("presa1", "OT-KRONE-COMPRIMA-03", "IMP-0027", "other", "Krone", "Comprima V 180 (presă de baloți)", 2017, None, None),
+    ("presa2", "OT-CLAAS-ROLLANT-04", "IMP-0028", "other", "Claas", "Rollant 540 RC (presă de baloți)", 2020, None, None),
+]
+
+# ─── Resurse: cheie, nume, categorie, unitate, minim, stoc inițial, preț în august 2022, cât se cumpără o dată
+RESOURCES = [
+    ("motorina", "Motorină", "fuel", "L", 5000, 9000, 26.50, 0),
+    ("npk", "NPK 16:16:16", "fertilizer", "kg", 1000, 4000, 17.50, 1000),
+    ("azotat", "Azotat de amoniu 34,4%", "fertilizer", "kg", 1000, 0, 14.80, 1000),
+    ("sem_grau", "Sămânță grâu de toamnă (C1)", "seed", "kg", 0, 0, 7.60, 1000),
+    ("sem_orz", "Sămânță orz de toamnă (C1)", "seed", "kg", 0, 0, 7.20, 500),
+    ("sem_rapita", "Sămânță rapiță hibrid", "seed", "kg", 0, 0, 380.0, 10),
+    ("sem_porumb", "Sămânță porumb hibrid (sac 80.000 boabe)", "seed", "sac", 0, 0, 2100.0, 1),
+    ("sem_floarea", "Sămânță floarea-soarelui hibrid (sac 150.000 boabe)", "seed", "sac", 0, 0, 3200.0, 1),
+    ("sem_soia", "Sămânță soia (C1)", "seed", "kg", 0, 0, 14.50, 100),
+    ("sem_lucerna", "Sămânță lucernă", "seed", "kg", 0, 0, 95.0, 25),
+    ("erb_cereale", "Erbicid cereale păioase", "pesticide", "L", 20, 0, 410.0, 20),
+    ("erb_rapita", "Erbicid rapiță (preemergent)", "pesticide", "L", 20, 0, 290.0, 20),
+    ("erb_prasitoare", "Erbicid prășitoare (preemergent)", "pesticide", "L", 20, 0, 420.0, 20),
+    ("fungicid", "Fungicid sistemic", "pesticide", "L", 20, 20, 640.0, 20),
+    ("insecticid", "Insecticid", "pesticide", "L", 5, 6, 890.0, 5),
+    ("desicant", "Desicant (diquat)", "pesticide", "L", 0, 0, 185.0, 20),
+    ("plasa", "Plasă pentru baloți (rolă 3.000 m)", "other", "rolă", 2, 3, 3600.0, 2),
+    ("r_grau", "Recoltă Grâu", "harvest", "t", 0, 0, 3250.0, 0),
+    ("r_orz", "Recoltă Orz", "harvest", "t", 0, 0, 2850.0, 0),
+    ("r_rapita", "Recoltă Rapiță", "harvest", "t", 0, 0, 7400.0, 0),
+    ("r_floarea", "Recoltă Floarea-soarelui", "harvest", "t", 0, 0, 6600.0, 0),
+    ("r_porumb", "Recoltă Porumb", "harvest", "t", 0, 0, 3000.0, 0),
+    ("r_soia", "Recoltă Soia", "harvest", "t", 0, 0, 7700.0, 0),
+    ("r_lucerna", "Recoltă Lucernă (fân, baloți)", "harvest", "t", 0, 0, 2300.0, 0),
+    ("paie", "Paie baloți", "harvest", "t", 0, 0, 550.0, 0),
+]
+RES = {r[0]: i + 1 for i, r in enumerate(RESOURCES)}
+RES_ROW = {r[0]: r for r in RESOURCES}
+CROPS = [  # nume, cod, categorie, culoare, resursa de recoltă
+    ("Grâu", "wheat", "cereale", "#E3B505", "r_grau"), ("Porumb", "corn", "cereale", "#F28C28", "r_porumb"),
+    ("Orz", "barley", "cereale", "#D8C17A", "r_orz"), ("Floarea-soarelui", "sunflower", "oleaginoase", "#B8860B", "r_floarea"),
+    ("Rapiță", "rapeseed", "oleaginoase", "#B5C934", "r_rapita"), ("Soia", "soy", "leguminoase", "#6FA35A", "r_soia"),
+    ("Sfeclă de zahăr", "sugar_beet", "rădăcinoase", "#A05C7B", None), ("Lucernă", "alfalfa", "furaje", "#3E8E7E", "r_lucerna"),
+]
+HARVEST_RES = {c[0]: c[4] for c in CROPS if c[4]}
+SUPPLIERS = {"fuel": "Petrom Moldova SRL", "fertilizer": "Agrochim Sud SRL", "seed": "Semințe Elite SRL",
+             "pesticide": "Syngenta Agro Moldova", "other": "Agro Piese Cahul SRL"}
+BUYERS = {"r_grau": "Trans-Oil Cereale SA", "r_orz": "Trans-Oil Cereale SA", "r_rapita": "Agro-Export Sud SRL",
+          "r_floarea": "Floarea Soarelui SA", "r_porumb": "Cereale Prut SA", "r_soia": "Agro-Export Sud SRL",
+          "r_lucerna": "Ferma Zootehnică Cantemir", "paie": "Ferma Zootehnică Cantemir"}
+
+# Prețul de achiziție în timp: factor față de prețul din august 2022, pe noduri (interpolat).
+# Motorina și îngrășămintele pornesc din vârful lui 2022 și se așază în 2023–2024.
+PRICE_CURVES = {
+    "fuel": [(date(2022, 8, 1), 1.00), (date(2022, 11, 1), 0.98), (date(2023, 3, 1), 0.86), (date(2023, 7, 1), 0.78),
+             (date(2023, 10, 1), 0.86), (date(2024, 3, 1), 0.80), (date(2024, 8, 1), 0.76), (date(2025, 1, 1), 0.77),
+             (date(2025, 6, 1), 0.72), (date(2025, 10, 1), 0.74), (date(2026, 4, 1), 0.79), (date(2026, 8, 1), 0.77),
+             (date(2026, 12, 31), 0.76)],
+    "fertilizer": [(date(2022, 8, 1), 1.00), (date(2022, 11, 1), 1.05), (date(2023, 3, 1), 0.82), (date(2023, 8, 1), 0.62),
+                   (date(2024, 3, 1), 0.60), (date(2024, 8, 1), 0.58), (date(2025, 3, 1), 0.66), (date(2025, 9, 1), 0.64),
+                   (date(2026, 3, 1), 0.68), (date(2026, 12, 31), 0.66)],
+    "seed": [(date(2022, 8, 1), 1.00), (date(2023, 8, 1), 1.05), (date(2024, 8, 1), 1.09), (date(2025, 8, 1), 1.13),
+             (date(2026, 8, 1), 1.17), (date(2026, 12, 31), 1.18)],
+    "pesticide": [(date(2022, 8, 1), 1.00), (date(2023, 6, 1), 1.08), (date(2024, 6, 1), 1.02), (date(2025, 6, 1), 1.04),
+                  (date(2026, 12, 31), 1.07)],
+    "other": [(date(2022, 8, 1), 1.00), (date(2026, 12, 31), 1.15)],
+}
 
 
-def supplies(season: Season):
-    """Aprovizionări: suficiente pentru consumul sezonului, înaintea primei folosiri; motorina în două tranșe.
-    Fiecare e o achiziție cu furnizor, factură și prețul ei, care urcă de la un sezon la altul."""
-    out = ["-- ─── Aprovizionări (dimensionate după consumul sezonului, +5%) ───", "DO $sup$ BEGIN"]
-    factor = SEASON_PRICE_FACTOR[season.index]
-    invoice = 0
+# ─── Template-uri ────────────────────────────────────────────────────────────
+@dataclass
+class Tpl:
+    name: str
+    type: str
+    crop: str | None
+    norms: dict  # resursă → cantitate pe hectar
+    kind: str  # grupa de lucru: soil, fert, seed, spray, harvest, hay
+    options: list  # (utilaj, echipament, ha/oră), în ordinea preferinței
+    fuel: float  # normă de motorină, L/ha
+    support: tuple | None = None  # (rol, [(utilaj, echipament)])
+    desc: str = ""
 
-    def purchase(resource, qty, when, label, price):
-        nonlocal invoice
-        invoice += 1
-        supplier = SUPPLIERS[resource_category(resource)]
-        document = f"FA-{season.year}-{invoice:03d}"
-        out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'purchase', {qty}, {ts(when)}, NULL, NULL, {q(season.tag + ' ' + label)}, {price}, {q(supplier)}, {q(document)});")
 
-    for resource, total in sorted(season.needs.items()):
-        first = season.first_use[resource] - timedelta(days=6)
-        step = 500 if resource.startswith("Motorina") or resource.startswith("Apa") else (50 if total > 500 else 5)
-        qty = math.ceil(total * 1.05 / step) * step
-        label = "Alimentare bazin pivot" if resource.startswith("Apa") else "Recepție furnizor"
-        price = r2(list_price(resource) * factor)
-        if resource.startswith("Motorina"):
-            half = math.ceil(qty / 2 / step) * step
-            purchase(resource, half, first, label + " — tranșa 1", price)
-            purchase(resource, half, first + timedelta(days=150), label + " — tranșa 2", r2(price * SECOND_TRANCHE_FACTOR))
+SUPPLY = ("supply", [("sprinter", None), ("nh", "rem1")])
+TRANSPORT = ("transport", [("kamaz", None), ("man", None), ("nh", "rem1"), ("valtra", "rem2")])
+SPRAYERS = [("hardi", None, 28), ("zetor", "spray_t", 17)]
+TEMPLATES = {
+    "discuit": Tpl("Discuit miriște", "disking", None, {}, "soil", [("jd8", "disc1", 6.5), ("mag", "disc2", 4.6)], 8.5,
+                   desc="Dezmiriștit imediat după recoltare, la 10–12 cm, ca să se păstreze apa în sol."),
+    "scarificat": Tpl("Scarificat", "subsoiling", None, {}, "soil", [("jd8", "scar", 2.8), ("mag", "scar", 2.5)], 21,
+                      desc="Afânare adâncă (35–40 cm) fără întoarcerea brazdei, înaintea rapiței."),
+    "arat": Tpl("Arat de toamnă", "plowing", None, {}, "soil", [("jd8", "plug1", 2.1), ("mag", "plug2", 1.8)], 24,
+                desc="Arătură la 28–30 cm pentru culturile de primăvară."),
+    "pat": Tpl("Pregătire pat germinativ", "seedbed_preparation", None, {}, "soil",
+               [("puma", "comb2", 5.5), ("fendt", "comb1", 4.6), ("jd6", "comb1", 4.2)], 7.5,
+               desc="O trecere cu combinatorul în ziua sau în preziua semănatului."),
+    "npk": Tpl("Fertilizare de bază NPK", "fertilization", None, {"npk": 180}, "fert", [("valtra", "spread1", 16), ("jd6", "spread2", 13)], 2.2,
+               desc="NPK 16:16:16 înainte de pregătirea patului germinativ."),
+    "azot1": Tpl("Fertilizare cu azot, tranșa I", "fertilization", None, {"azotat": 150}, "fert", [("valtra", "spread1", 16), ("jd6", "spread2", 13)], 2.2,
+                 desc="Azotat de amoniu la pornirea în vegetație (sfârșit de februarie – martie)."),
+    "azot2": Tpl("Fertilizare cu azot, tranșa a II-a", "fertilization", None, {"azotat": 100}, "fert", [("valtra", "spread1", 16), ("jd6", "spread2", 13)], 2.2,
+                 desc="A doua tranșă de azot: la împăiere la păioase, la 6–8 frunze la porumb."),
+    "sem_grau": Tpl("Semănat grâu", "seeding", "Grâu", {"sem_grau": 220}, "seed", [("fendt", "sem_c1", 5.0), ("puma", "sem_c2", 6.2)], 6.5, SUPPLY,
+                    "Epoca optimă: 25 septembrie – 15 octombrie; 220 kg/ha, la 4–5 cm."),
+    "sem_orz": Tpl("Semănat orz", "seeding", "Orz", {"sem_orz": 190}, "seed", [("fendt", "sem_c1", 5.0), ("puma", "sem_c2", 6.2)], 6.5, SUPPLY,
+                   "Orz de toamnă, cu câteva zile înaintea grâului; 190 kg/ha."),
+    "sem_rapita": Tpl("Semănat rapiță", "seeding", "Rapiță", {"sem_rapita": 3.2}, "seed", [("fendt", "sem_c1", 5.2), ("puma", "sem_c2", 6.4)], 6.0, SUPPLY,
+                      "20–31 august, 3,2 kg/ha, la 2–3 cm."),
+    "sem_soia": Tpl("Semănat soia", "seeding", "Soia", {"sem_soia": 115}, "seed", [("fendt", "sem_c1", 4.8), ("puma", "sem_c2", 6.0)], 6.5, SUPPLY,
+                    "Când solul are 10–12 °C la adâncimea de semănat; 115 kg/ha."),
+    "sem_lucerna": Tpl("Semănat lucernă", "seeding", "Lucernă", {"sem_lucerna": 22}, "seed", [("fendt", "sem_c1", 4.8), ("puma", "sem_c2", 6.0)], 6.0, SUPPLY,
+                       "Sfârșit de august, 22 kg/ha, la 1–2 cm; cultura rămâne 4–5 ani."),
+    "sem_porumb": Tpl("Semănat porumb", "seeding", "Porumb", {"sem_porumb": 0.85}, "seed", [("jd6", "sem_p1", 7.0), ("fendt", "sem_p2", 3.6)], 5.5, SUPPLY,
+                      "Când solul are 8–10 °C; 68.000 boabe/ha (0,85 saci)."),
+    "sem_floarea": Tpl("Semănat floarea-soarelui", "seeding", "Floarea-soarelui", {"sem_floarea": 0.42}, "seed", [("jd6", "sem_p1", 7.2), ("fendt", "sem_p2", 3.7)], 5.5, SUPPLY,
+                       "Când solul are 7–8 °C; 63.000 boabe/ha (0,42 saci)."),
+    "erb_cereale": Tpl("Erbicidat cereale păioase", "herbicide_application", None, {"erb_cereale": 0.8}, "spray", SPRAYERS, 1.4,
+                       desc="Primăvara, la înfrățire; fără vânt peste 15 km/h."),
+    "erb_rapita": Tpl("Erbicidat rapiță", "herbicide_application", "Rapiță", {"erb_rapita": 2.0}, "spray", SPRAYERS, 1.4,
+                      desc="Preemergent, în primele 3 zile după semănat."),
+    "erb_prasitoare": Tpl("Erbicidat preemergent prășitoare", "herbicide_application", None, {"erb_prasitoare": 1.4}, "spray", SPRAYERS, 1.4,
+                          desc="Porumb, floarea-soarelui și soia: imediat după semănat, pe sol reavăn."),
+    "fungicid": Tpl("Tratament fungicid", "crop_treatment", None, {"fungicid": 0.8}, "spray", SPRAYERS, 1.4,
+                    desc="La apariția frunzei stindard la păioase; la floarea-soarelui, la buton floral."),
+    "fung_insect": Tpl("Tratament fungicid și insecticid", "crop_treatment", None, {"fungicid": 0.8, "insecticid": 0.15}, "spray", SPRAYERS, 1.4,
+                       desc="La înspicare: boli ale spicului și ploșnița cerealelor."),
+    "insecticid": Tpl("Tratament insecticid rapiță", "crop_treatment", "Rapiță", {"insecticid": 0.2}, "spray", SPRAYERS, 1.4,
+                      desc="Toamna pentru purici și viespe, primăvara pentru gândacul lucios."),
+    "desicare": Tpl("Desicare floarea-soarelui", "spraying", "Floarea-soarelui", {"desicant": 2.0}, "spray", SPRAYERS, 1.4,
+                    desc="La 30–35% umiditate a semințelor, cu 10 zile înaintea recoltatului."),
+    "prasit": Tpl("Prășit mecanic", "hoeing", None, {}, "soil", [("jd6", "pras", 4.0), ("zetor", "pras", 3.5)], 6.0,
+                  desc="O prașilă între rânduri la porumb și floarea-soarelui, la 4–6 frunze."),
+    "rec_grau": Tpl("Recoltat grâu", "harvesting", "Grâu", {}, "harvest", [("claas", "hdr_c1", 4.6), ("s780", "hdr_c2", 4.8)], 13, TRANSPORT,
+                    "La 14% umiditate; unul sau două transporturi, după distanță."),
+    "rec_orz": Tpl("Recoltat orz", "harvesting", "Orz", {}, "harvest", [("claas", "hdr_c1", 4.8), ("s780", "hdr_c2", 5.0)], 13, TRANSPORT,
+                   "Cu 7–10 zile înaintea grâului."),
+    "rec_rapita": Tpl("Recoltat rapiță", "harvesting", "Rapiță", {}, "harvest", [("claas", "hdr_c1", 4.2), ("s780", "hdr_c2", 4.4)], 12, TRANSPORT,
+                      "Dimineața și seara, ca să nu se scuture silicvele."),
+    "rec_soia": Tpl("Recoltat soia", "harvesting", "Soia", {}, "harvest", [("claas", "hdr_c1", 3.8), ("s780", "hdr_c2", 4.0)], 12, TRANSPORT,
+                    "La 13–14% umiditate, cu aparatul de tăiere cât mai jos."),
+    "rec_floarea": Tpl("Recoltat floarea-soarelui", "harvesting", "Floarea-soarelui", {}, "harvest", [("claas", "hdr_f1", 4.4), ("s780", "hdr_f2", 4.6)], 11, TRANSPORT,
+                       "La 9–10% umiditate, la 10 zile după desicare."),
+    "rec_porumb": Tpl("Recoltat porumb", "harvesting", "Porumb", {}, "harvest", [("s780", "hdr_p2", 3.0), ("claas", "hdr_p1", 2.9)], 17, TRANSPORT,
+                      "Boabe, sub 20% umiditate; două transporturi pe terenurile mari."),
+    "cosit": Tpl("Cosit lucernă", "mowing", "Lucernă", {}, "hay", [("zetor", "cosit", 5.5)], 5.0, desc="La îmbobocire – început de înflorire."),
+    "greblat": Tpl("Greblat lucernă", "raking", "Lucernă", {}, "hay", [("mtz", "grebla", 7.0)], 2.5, desc="La o zi-două după cosit, dimineața, pe rouă."),
+    "balotat": Tpl("Balotat lucernă", "baling", "Lucernă", {"plasa": 0.06}, "hay", [("zetor", "presa1", 4.2), ("nh", "presa2", 4.5)], 4.5,
+                   desc="Baloți rotunzi, la 16–18% umiditate."),
+    "paie": Tpl("Balotat paie", "baling", None, {"plasa": 0.04}, "hay", [("nh", "presa2", 5.0), ("zetor", "presa1", 4.4)], 3.8,
+                desc="După recoltatul păioaselor, pe terenurile de pe care se vând paiele."),
+    "transport_baloti": Tpl("Transport baloți", "bale_transport", None, {}, "hay", [("mtz", "plat", 6.0), ("valtra", "plat", 6.5)], 2.2,
+                            desc="Strânsul baloților de pe teren și dusul la depozit."),
+}
+TPL_ID = {k: i + 1 for i, k in enumerate(TEMPLATES)}
+
+# ─── Pachete de lucrări (T58): nume, descriere, pași (template, ziua de început față de prima lucrare)
+PACKAGES = [
+    ("Grâu: înființare după păioase sau rapiță", "De la dezmiriștit la semănat, când premergătoarea eliberează terenul în iunie–iulie.",
+     [("discuit", 0), ("npk", 48), ("pat", 53), ("sem_grau", 55)]),
+    ("Grâu: înființare după prășitoare", "După floarea-soarelui, soia sau porumb: totul în două săptămâni de la recoltare.",
+     [("discuit", 0), ("npk", 4), ("pat", 7), ("sem_grau", 9)]),
+    ("Păioase: întreținere de primăvară", "Cele două tranșe de azot, erbicidatul și tratamentele până la înspicare.",
+     [("azot1", 0), ("erb_cereale", 30), ("azot2", 42), ("fungicid", 65), ("fung_insect", 80)]),
+    ("Rapiță: înființare", "Dezmiriștit, scarificat, fertilizat, semănat și erbicidat preemergent.",
+     [("discuit", 0), ("scarificat", 8), ("npk", 22), ("pat", 27), ("sem_rapita", 31), ("erb_rapita", 33)]),
+    ("Porumb: înființare de primăvară", "Pe arătura de toamnă: îngrășământ, pat germinativ, semănat și erbicidat.",
+     [("npk", 0), ("pat", 22), ("sem_porumb", 28), ("erb_prasitoare", 31)]),
+    ("Floarea-soarelui: înființare de primăvară", "Pe arătura de toamnă: îngrășământ, pat germinativ, semănat și erbicidat.",
+     [("npk", 0), ("pat", 10), ("sem_floarea", 17), ("erb_prasitoare", 20)]),
+    ("Floarea-soarelui: desicare și recoltat", "Desicarea și, la zece zile, recoltatul.", [("desicare", 0), ("rec_floarea", 10)]),
+    ("Păioase: recoltat și eliberat terenul", "Recoltat, balotat paiele, strâns baloții și dezmiriștit.",
+     [("rec_grau", 0), ("paie", 5), ("transport_baloti", 9), ("discuit", 14)]),
+    ("Lucernă, o coasă", "Cositul, greblatul, balotatul și transportul baloților la o coasă de lucernă.",
+     [("cosit", 0), ("greblat", 2), ("balotat", 3), ("transport_baloti", 5)]),
+]
+
+# ─── Terenurile: cele din bază, după numărul cadastral (cheie, număr cadastral) ───
+FIELD_KEYS = [
+    ("C", "221.002021.22332"), ("PM", "2925401.001.01"), ("GM", "2925501.001.01"), ("GE", "2925501.002.01"),
+    ("TM", "2925201.001.01"), ("GV", "2925501.003.01"), ("TC", "2925201.002.01"), ("PN", "2925401.002.01"),
+    ("PS", "2925401.003.01"), ("TMi", "2925201.003.01"), ("LN", "2925101.001.01"), ("CN", "2925301.001.01"),
+    ("CC", "2925301.002.01"), ("CS", "2925301.003.01"),
+    ("VE", "2925101.002.01"), ("VV", "2925101.003.01"),  # viile: fără culturi de câmp
+]
+# Asolamentul: cultura fiecărui teren în 2022/23, 2023/24, 2024/25, 2025/26, 2026/27
+ROTATION = {
+    "C":   ("Grâu", "Porumb", "Grâu", "Floarea-soarelui", "Grâu"),
+    "PM":  ("Porumb", "Grâu", "Rapiță", "Grâu", "Porumb"),
+    "GM":  ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Rapiță"),
+    "GE":  ("Rapiță", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),
+    "TM":  ("Grâu", "Rapiță", "Grâu", "Porumb", "Grâu"),
+    "GV":  ("Lucernă", "Lucernă", "Lucernă", "Lucernă", "Lucernă"),
+    "TC":  ("Orz", "Floarea-soarelui", "Grâu", "Rapiță", "Grâu"),
+    "PN":  ("Soia", "Grâu", "Floarea-soarelui", "Orz", "Porumb"),
+    "PS":  ("Porumb", "Floarea-soarelui", "Grâu", "Porumb", "Floarea-soarelui"),
+    "TMi": ("Floarea-soarelui", "Grâu", "Porumb", "Grâu", "Floarea-soarelui"),
+    "LN":  ("Grâu", "Porumb", "Orz", "Rapiță", "Grâu"),
+    "CN":  ("Porumb", "Grâu", "Floarea-soarelui", "Grâu", "Porumb"),
+    "CC":  ("Grâu", "Porumb", "Soia", "Grâu", "Floarea-soarelui"),
+    "CS":  ("Floarea-soarelui", "Grâu", "Orz", "Porumb", "Grâu"),
+}
+IRRIGATED = {"PN", "PS"}  # au pivot: culturile de primăvară suferă mai puțin de secetă
+# cultura compromisă: (teren, an de recoltă) → (data închiderii, notă)
+COMPROMISED = {("CC", 2024): (date(2024, 8, 12), "Porumb compromis de secetă: fără știuleți, tocat și încorporat în sol.")}
+
+# Producția: medie și abatere (t/ha) într-un an normal, apoi cum a fost fiecare an
+YIELD = {"Grâu": (4.3, 0.3), "Orz": (4.0, 0.25), "Rapiță": (2.7, 0.2), "Floarea-soarelui": (2.2, 0.18), "Porumb": (5.2, 0.45), "Soia": (2.2, 0.2)}
+EXPECTED = {"Grâu": 4.5, "Orz": 4.2, "Rapiță": 2.8, "Floarea-soarelui": 2.3, "Porumb": 5.5, "Soia": 2.4, "Lucernă": 7.0}
+YEAR_FACTOR = {
+    2023: {"Porumb": 0.95, "Floarea-soarelui": 0.97, "Grâu": 1.03, "Orz": 1.02},
+    2024: {"Grâu": 0.95, "Orz": 0.97, "Rapiță": 0.90, "Porumb": 0.48, "Floarea-soarelui": 0.62, "Soia": 0.75, "Lucernă": 0.75},
+    2025: {"Grâu": 0.98, "Rapiță": 0.80, "Porumb": 0.82, "Floarea-soarelui": 0.86, "Soia": 0.95, "Lucernă": 0.92},
+    2026: {"Grâu": 1.08, "Orz": 1.05, "Rapiță": 1.05, "Porumb": 1.10, "Lucernă": 1.05},
+}
+SEASON_NOTES = {
+    2023: "An apropiat de normal: motorină și îngrășăminte scumpe în toamna lui 2022, primăvară ploioasă, producții bune la păioase.",
+    2024: "Secetă severă din iunie până în august: porumbul și floarea-soarelui mult sub plan, o coasă de lucernă mai puțin.",
+    2025: "Înghețul târziu din aprilie a rărit rapița; vară uscată, toamnă bună la recoltat.",
+    2026: "An bun la păioase și la porumb; grindină pe 18 mai peste floarea-soarelui de la Cahul.",
+    2027: "În curs: rapița și păioasele sunt semănate, arăturile de toamnă aproape gata.",
+}
+# zile față de calendarul obișnuit al recoltatului (seceta grăbește coacerea)
+HARVEST_SHIFT = {2023: 2, 2024: -8, 2025: -3, 2026: 0, 2027: 0}
+LUCERNE_CUTS = {  # (lună, zi, t/ha) pe coase
+    2023: [(5, 24, 1.9), (7, 6, 1.6), (8, 18, 1.2)],  # primul an de producție
+    2024: [(5, 10, 2.5), (6, 18, 1.9), (8, 2, 1.3)],
+    2025: [(5, 12, 2.4), (6, 20, 2.0), (7, 30, 1.5), (9, 10, 1.1)],
+    2026: [(5, 11, 2.5), (6, 19, 2.1), (7, 29, 1.6), (9, 9, 1.2)],
+}
+
+# ─── Vânzări: preț la recoltare (lei/t) pe ani și tranșe (când, parte, factor de preț) ───
+SALE_PRICE = {
+    "r_grau": {2023: 3250, 2024: 3500, 2025: 3400, 2026: 3450},
+    "r_orz": {2023: 2850, 2024: 3150, 2025: 3050, 2026: 3200},
+    "r_rapita": {2023: 7400, 2024: 8500, 2025: 8600, 2026: 9300},
+    "r_floarea": {2023: 6600, 2024: 9600, 2025: 8700, 2026: 8900},
+    "r_porumb": {2023: 3000, 2024: 3700, 2025: 3500, 2026: 3750},
+    "r_soia": {2023: 7700, 2024: 8100, 2025: 7300, 2026: 7900},
+    "r_lucerna": {2023: 2300, 2024: 2900, 2025: 2600, 2026: 2500},
+    "paie": {2023: 550, 2024: 800, 2025: 650, 2026: 620},
+}
+# „h”: din câmp, la N zile după fiecare zi de recoltare; altfel (lună, zi, an în plus). Ultima tranșă ia restul.
+TRANCHES = {
+    "r_grau": [("h", 1, 0.45, 1.00), ((9, 20, 0), 0.20, 1.04), ((11, 14, 0), 0.20, 1.08), ((2, 12, 1), 0.15, 1.12)],
+    "r_orz": [("h", 1, 0.60, 1.00), ((8, 22, 0), 0.40, 1.04)],
+    "r_rapita": [("h", 2, 0.65, 1.00), ((7, 24, 0), 0.35, 1.03)],
+    "r_floarea": [("h", 2, 0.50, 1.00), ((10, 24, 0), 0.30, 1.05), ((1, 20, 1), 0.20, 1.10)],
+    "r_porumb": [("h", 3, 0.40, 1.00), ((11, 20, 0), 0.30, 1.04), ((3, 10, 1), 0.30, 1.09)],
+    "r_soia": [("h", 3, 1.00, 1.00)],
+    "r_lucerna": [("h", 7, 0.40, 1.00), ("h", 25, 0.40, 1.03), ((1, 15, 1), 0.20, 1.12)],
+    "paie": [((8, 16, 0), 0.50, 1.00), ((10, 2, 0), 0.30, 1.06), ((12, 10, 0), 0.20, 1.12)],
+}
+
+
+# ─── Vremea ──────────────────────────────────────────────────────────────────
+@dataclass
+class Day:
+    tmean: float
+    amp: float
+    rain: float
+    code: int
+    humidity: int
+    wind: float
+    cloud: int
+
+
+WEATHER_LABELS = {0: "Senin", 1: "Mai mult senin", 2: "Parțial noros", 3: "Înnorat", 45: "Ceață", 61: "Ploaie slabă",
+                  63: "Ploaie", 65: "Ploaie puternică", 71: "Ninsoare slabă", 73: "Ninsoare", 80: "Averse slabe",
+                  81: "Averse", 95: "Furtună", 96: "Furtună cu grindină"}
+RAIN_PROB = {1: .22, 2: .22, 3: .25, 4: .28, 5: .30, 6: .28, 7: .20, 8: .16, 9: .20, 10: .25, 11: .29, 12: .27}
+# cum a fost anul: (an, lună) → (factor pentru ploaie, grade în plus)
+CLIMATE = {
+    (2022, 9): (0.7, 0.5), (2022, 10): (0.6, 1.0),
+    (2023, 4): (1.3, -0.5), (2023, 5): (1.2, 0.0),
+    (2024, 6): (0.45, 2.5), (2024, 7): (0.35, 3.0), (2024, 8): (0.4, 2.5), (2024, 9): (0.7, 1.5),
+    (2025, 5): (0.75, 0.5), (2025, 6): (0.7, 1.5), (2025, 7): (0.7, 1.5), (2025, 9): (0.8, 0.5),
+    (2026, 4): (1.3, 0.0),
+}
+
+
+def build_weather():
+    rng = random.Random(8501)
+    days, anomaly, wet = {}, 0.0, False
+    d = START - timedelta(days=1)
+    while d <= TODAY + timedelta(days=30):
+        doy = d.timetuple().tm_yday
+        rain_factor, warmer = CLIMATE.get((d.year, d.month), (1.0, 0.0))
+        anomaly = 0.72 * anomaly + rng.gauss(0, 2.0)
+        tmean = 11.0 + 12.5 * math.sin(2 * math.pi * (doy - 110) / 365) + anomaly + warmer
+        amp = 4.5 + 2.5 * math.sin(2 * math.pi * (doy - 110) / 365) + rng.uniform(-1, 1)
+        p = (RAIN_PROB[d.month] + (0.18 if wet else 0)) * rain_factor
+        rain = round(min(rng.expovariate(1 / 5.0), 45), 1) if rng.random() < p else 0.0
+        wet = rain > 0
+        cloud = min(100, int(rng.uniform(55, 100))) if rain else int(rng.choice([5, 15, 30, 45, 70, 90]))
+        if rain:
+            if tmean < 0.5:
+                code = 73 if rain > 4 else 71
+            elif d.month in (5, 6, 7, 8) and rain > 8:
+                code = 95 if rain > 18 else 81
+            else:
+                code = 65 if rain > 10 else (63 if rain > 3 else 61)
+        elif d.month in (11, 12, 1) and cloud >= 70 and rng.random() < 0.3:
+            code = 45
         else:
-            purchase(resource, qty, first, label, price)
-    out.append("END $sup$;")
-    out.append("")
-    return out
+            code = 0 if cloud < 10 else 1 if cloud < 25 else 2 if cloud < 60 else 3
+        humidity = int(max(30, min(98, 62 + (20 if rain else 0) + 14 * math.cos(2 * math.pi * (doy - 15) / 365) + rng.uniform(-8, 8))))
+        wind = round(max(3, rng.gammavariate(3, 4.2)), 1)
+        days[d] = Day(round(tmean, 1), round(max(2, amp), 1), rain, code, humidity, wind, cloud)
+        d += timedelta(days=1)
+    # înghețul târziu din aprilie 2025, grindina din 18 mai 2026 și începutul uscat al lui decembrie 2026
+    for n, t in ((7, 1.5), (8, -1.0), (9, 0.5)):
+        days[date(2025, 4, n)] = Day(t, 6.0, 0.0, 0, 55, 14.0, 5)
+    days[date(2026, 5, 18)] = Day(17.5, 5.0, 31.0, 96, 90, 34.0, 100)
+    for n in range(1, 12):
+        x = date(2026, 12, n)
+        days[x] = Day(round(2.5 + (n % 4) * 0.5, 1), 3.5, 0.0, 2 if n % 2 else 3, 78, 11.0, 50)
+    return days
 
 
-def sales_block(season: Season):
-    if not season.sales:
+WEATHER = build_weather()
+
+
+def workable(d, kind, real):
+    if not real:
+        return True
+    w, prev = WEATHER[d], WEATHER[d - timedelta(days=1)]
+    if kind == "harvest":
+        return w.rain < 1 and prev.rain < 6
+    if kind == "hay":
+        return w.rain < 1 and prev.rain < 4
+    if kind == "spray":
+        return w.rain < 0.5 and w.wind < 24
+    return w.rain < 4 and prev.rain < 12 and w.tmean > -2
+
+
+def window(d, kind):
+    m = d.month
+    if kind == "harvest" and m in (6, 7, 8):
+        return time(10, 0), time(20, 30)
+    if m in (5, 6, 7, 8):
+        return time(7, 0), time(19, 0)
+    if m in (4, 9):
+        return time(7, 30), time(18, 30)
+    if m in (3, 10):
+        return time(8, 0), time(17, 30)
+    return time(8, 0), time(16, 30)
+
+
+# ─── Terenuri ────────────────────────────────────────────────────────────────
+@dataclass
+class Field:
+    key: str
+    name: str
+    cadastral: str
+    area: float
+    geometry: dict
+    lat: float
+    lon: float
+
+
+def load_fields():
+    rows = {r["cadastral"]: r for r in json.loads((HERE / "terenuri.json").read_text(encoding="utf-8"))}
+    return [Field(key, rows[c]["name"], c, rows[c]["area"], rows[c]["geometry"], rows[c]["lat"], rows[c]["lon"]) for key, c in FIELD_KEYS]
+
+
+FIELDS = load_fields()
+FIELD = {f.key: f for f in FIELDS}
+
+
+# ─── Lucrări ─────────────────────────────────────────────────────────────────
+@dataclass
+class Crew:
+    role: str
+    machine: str
+    implement: str | None
+    operator: str
+
+
+@dataclass
+class FieldCrop:
+    id: int
+    field: Field
+    season: int
+    year: int
+    crop: str
+    prev: str | None
+    planted_at: date | None = None
+    harvested_at: date | None = None
+    production: float = 0.0
+    recorded_at: datetime | None = None
+    status: str = "open"
+    closed_at: date | None = None
+    notes: str = ""
+
+
+@dataclass
+class Op:
+    id: int
+    field: Field
+    fc: FieldCrop
+    tpl: str
+    earliest: datetime
+    area: float
+    seq: int
+    rate_factor: float = 1.0
+    fuel_factor: float = 1.0
+    use_factor: float = 1.0
+    abandon: bool = False
+    overdue: bool = False
+    force_option: int | None = None
+    group: int | None = None
+    crews: list = dc_field(default_factory=list)
+    rate: float = 0.0
+    planned: list = dc_field(default_factory=list)
+    sessions: list = dc_field(default_factory=list)
+    status: str = "planned"
+    notes: list = dc_field(default_factory=list)
+    completion_notes: str = ""
+    review_session: int | None = None
+
+    @property
+    def t(self):
+        return TEMPLATES[self.tpl]
+
+    @property
+    def hours(self):
+        return self.area / self.rate
+
+
+OPS: list[Op] = []
+FCS: list[FieldCrop] = []
+SPLIT_HOURS = 30  # peste atâtea ore cu un singur echipaj, lucrarea se împarte pe două
+GROUPS = [0]
+
+
+def add_op(rng, fc, tpl, d, spread=3, **kw):
+    """Adaugă lucrarea (sau cele două jumătăți, pe terenurile mari) în jurul zilei `d`."""
+    d = max(START, d + timedelta(days=rng.randint(-spread, spread)))
+    if d > HORIZON:
         return []
-    # prețurile de vânzare au generatorul lor, ca restul datelor sezonului să rămână aceleași
-    rng = random.Random(5000 + season.year)
-    out = ["-- ─── Vânzări din stoc, după recoltă (ieșiri fără lucrare, cu prețul de vânzare) ───", "DO $sale$ BEGIN"]
-    for n, (resource, qty, when, notes) in enumerate(sorted(season.sales, key=lambda x: x[2]), start=1):
-        crop = resource.removeprefix("Recoltă ")
-        base = HARVEST_PRICES[crop] if crop in HARVEST_PRICES else (STRAW_PRICE if resource == "Paie baloti" else list_price(resource))
-        price = r2(base * rng.uniform(1.05, 1.25))
-        buyer = BUYERS[rng.randrange(len(BUYERS))]
-        document = f"FV-{season.year}-{n:03d}"
-        out.append(f"  PERFORM pg_temp.seed_move({q(resource)}, 'sale', {qty}, {ts(when)}, NULL, NULL, {q(notes)}, {price}, {q(buyer)}, {q(document)});")
-    out.append("END $sale$;")
-    out.append("")
+    t, area = TEMPLATES[tpl], fc.field.area
+    parts = [(area, None)]
+    if len(t.options) >= 2 and t.options[0][1] != t.options[1][1] and area / t.options[0][2] > SPLIT_HOURS:
+        share = t.options[0][2] / (t.options[0][2] + t.options[1][2])
+        first = round(area * share, 2)
+        parts = [(first, 0), (round(area - first, 2), 1)]
+    group = None
+    if len(parts) > 1:
+        GROUPS[0] += 1
+        group = GROUPS[0]
+    created = []
+    for n, (part, option) in enumerate(parts, start=1):
+        op = Op(len(OPS) + 1, fc.field, fc, tpl, at(d, 7), part, len(OPS), rate_factor=rng.uniform(0.9, 1.08),
+                fuel_factor=rng.uniform(0.93, 1.07), force_option=option, group=group, **kw)
+        if group:
+            op.notes.append(f"Lucrare împărțită pe două echipaje ({n}/2).")
+        OPS.append(op)
+        created.append(op)
+    return created
+
+
+def md(year, month, day):
+    return date(year, month, day)
+
+
+def plan_small_grain(rng, fc, wheat):
+    y, prev = fc.year, fc.prev
+    if prev in ("Porumb",):
+        base = md(y - 1, 10, 12)
+        add_op(rng, fc, "discuit", base, 2)
+        add_op(rng, fc, "npk", base + timedelta(days=4), 1)
+        add_op(rng, fc, "pat", base + timedelta(days=7), 1)
+        sow = base + timedelta(days=9)
+    elif prev in ("Floarea-soarelui", "Soia"):
+        base = md(y - 1, 9, 18) if prev == "Floarea-soarelui" else md(y - 1, 9, 30)
+        add_op(rng, fc, "discuit", base, 2)
+        add_op(rng, fc, "npk", base + timedelta(days=7), 1)
+        add_op(rng, fc, "pat", base + timedelta(days=11), 1)
+        sow = base + timedelta(days=14)
+    else:  # după păioase sau rapiță: miriștea se discuiește vara și încă o dată înainte de semănat
+        add_op(rng, fc, "discuit", md(y - 1, 8, 6), 4)
+        add_op(rng, fc, "discuit", md(y - 1, 9, 9), 3)
+        add_op(rng, fc, "npk", md(y - 1, 9, 20), 2)
+        add_op(rng, fc, "pat", md(y - 1, 9, 26), 2)
+        sow = md(y - 1, 10, 2) if wheat else md(y - 1, 9, 29)
+    add_op(rng, fc, "sem_grau" if wheat else "sem_orz", sow, 1)
+    # grâul semănat devreme se erbicidează adesea din toamnă; restul, primăvara
+    autumn_herbicide = sow.month == 10 and sow.day < 8 and rng.random() < 0.5
+    if autumn_herbicide:
+        add_op(rng, fc, "erb_cereale", md(y - 1, 11, 6), 4)
+    add_op(rng, fc, "azot1", md(y, 3, 4), 4)
+    if not autumn_herbicide:
+        add_op(rng, fc, "erb_cereale", md(y, 4, 5))
+    if wheat and rng.random() < 0.6:
+        add_op(rng, fc, "azot2", md(y, 4, 17))
+    add_op(rng, fc, "fungicid", md(y, 5, 9))
+    if wheat and rng.random() < 0.5:
+        add_op(rng, fc, "fung_insect", md(y, 5, 27), 2)
+    shift = timedelta(days=HARVEST_SHIFT[y])
+    harvest = (md(y, 7, 6) if wheat else md(y, 6, 25)) + shift
+    add_op(rng, fc, "rec_grau" if wheat else "rec_orz", harvest, 2)
+    if rng.random() < 0.45:
+        add_op(rng, fc, "paie", harvest + timedelta(days=6), 1)
+        add_op(rng, fc, "transport_baloti", harvest + timedelta(days=10), 1)
+
+
+def plan_rape(rng, fc):
+    y = fc.year
+    first = fc.season == 1  # ferma e preluată la 1 august 2022: pregătirea începe imediat
+    add_op(rng, fc, "discuit", md(y - 1, 8, 2) if first else md(y - 1, 7, 22), 0 if first else 3)
+    add_op(rng, fc, "scarificat", md(y - 1, 8, 5) if first else md(y - 1, 7, 30), 0 if first else 2)
+    add_op(rng, fc, "npk", md(y - 1, 8, 15), 1)
+    add_op(rng, fc, "pat", md(y - 1, 8, 19), 1)
+    add_op(rng, fc, "sem_rapita", md(y - 1, 8, 23), 1)
+    add_op(rng, fc, "erb_rapita", md(y - 1, 8, 27), 0)
+    add_op(rng, fc, "insecticid", md(y - 1, 10, 6))
+    add_op(rng, fc, "azot1", md(y, 2, 27))
+    add_op(rng, fc, "azot2", md(y, 3, 24))
+    add_op(rng, fc, "insecticid", md(y, 4, 8), 2)
+    add_op(rng, fc, "fungicid", md(y, 4, 24), 2)
+    add_op(rng, fc, "rec_rapita", md(y, 6, 28) + timedelta(days=HARVEST_SHIFT[y]), 2)
+
+
+def plan_row_crop(rng, fc):
+    y, crop, prev = fc.year, fc.crop, fc.prev
+    if prev in ("Grâu", "Orz", "Rapiță", None):
+        add_op(rng, fc, "discuit", md(y - 1, 8, 8) if fc.season == 1 else md(y - 1, 7, 28), 3)
+        add_op(rng, fc, "arat", md(y - 1, 10, 24), 9)
+    else:  # după prășitoare: arat după recoltare
+        add_op(rng, fc, "arat", md(y - 1, 11, 5), 6)
+    small = fc.field.area < 140  # prașila doar pe terenurile unde ajunge o singură prășitoare
+    if crop == "Porumb":
+        add_op(rng, fc, "npk", md(y, 3, 22))
+        add_op(rng, fc, "pat", md(y, 4, 14), 2)
+        add_op(rng, fc, "sem_porumb", md(y, 4, 19), 2)
+        add_op(rng, fc, "erb_prasitoare", md(y, 4, 23), 1)
+        add_op(rng, fc, "azot2", md(y, 5, 27))
+        if small:
+            add_op(rng, fc, "prasit", md(y, 6, 3))
+        if (fc.field.key, y) not in COMPROMISED:
+            add_op(rng, fc, "rec_porumb", md(y, 10, 3) + timedelta(days=HARVEST_SHIFT[y] * 2), 3)
+    elif crop == "Floarea-soarelui":
+        add_op(rng, fc, "npk", md(y, 3, 26))
+        add_op(rng, fc, "pat", md(y, 4, 5), 2)
+        add_op(rng, fc, "sem_floarea", md(y, 4, 11), 2)
+        add_op(rng, fc, "erb_prasitoare", md(y, 4, 15), 1)
+        if small:
+            add_op(rng, fc, "prasit", md(y, 5, 22))
+        if rng.random() < 0.55 or fc.field.key == "C":
+            add_op(rng, fc, "fungicid", md(y, 6, 14))
+        shift = timedelta(days=HARVEST_SHIFT[y])
+        add_op(rng, fc, "desicare", md(y, 8, 29) + shift, 1)
+        add_op(rng, fc, "rec_floarea", md(y, 9, 9) + shift, 2)
+    else:  # soia
+        add_op(rng, fc, "pat", md(y, 4, 22), 2)
+        add_op(rng, fc, "sem_soia", md(y, 4, 27), 1)
+        add_op(rng, fc, "erb_prasitoare", md(y, 4, 30), 0)
+        add_op(rng, fc, "fungicid", md(y, 6, 20))
+        add_op(rng, fc, "rec_soia", md(y, 9, 24) + timedelta(days=HARVEST_SHIFT[y]), 2)
+
+
+def plan_lucerne(rng, fc):
+    y = fc.year
+    if fc.season == 1:  # înființată în august 2022
+        add_op(rng, fc, "discuit", md(2022, 8, 3), 0)
+        add_op(rng, fc, "npk", md(2022, 8, 12), 1)
+        add_op(rng, fc, "pat", md(2022, 8, 22), 1)
+        add_op(rng, fc, "sem_lucerna", md(2022, 8, 26), 1)
+    else:
+        add_op(rng, fc, "npk", md(y, 3, 14))
+    for month, day, _ in LUCERNE_CUTS.get(y, []):
+        cut = md(y, month, day) + timedelta(days=rng.randint(-2, 2))
+        add_op(rng, fc, "cosit", cut, 0)
+        add_op(rng, fc, "greblat", cut + timedelta(days=2), 0)
+        add_op(rng, fc, "balotat", cut + timedelta(days=3), 0)
+        add_op(rng, fc, "transport_baloti", cut + timedelta(days=5), 0)
+
+
+def find_op(tpl, key, year, nth=0):
+    return [o for o in OPS if o.tpl == tpl and o.field.key == key and o.fc.year == year][nth]
+
+
+def plan_crops():
+    rng = random.Random(8503)
+    for s, year in enumerate(YEARS, start=1):
+        for key, crops in ROTATION.items():
+            fc = FieldCrop(len(FCS) + 1, FIELD[key], s, year, crops[s - 1], crops[s - 2] if s > 1 else None)
+            FCS.append(fc)
+            if fc.crop in ("Grâu", "Orz"):
+                plan_small_grain(rng, fc, fc.crop == "Grâu")
+            elif fc.crop == "Rapiță":
+                plan_rape(rng, fc)
+            elif fc.crop == "Lucernă":
+                plan_lucerne(rng, fc)
+            else:
+                plan_row_crop(rng, fc)
+
+    # ce n-a mers ca la carte
+    x = find_op("discuit", "TM", 2023)
+    x.fuel_factor, x.completion_notes = 1.31, "Consum mare de motorină: miriște înaltă și sol uscat, tare."
+    x = find_op("sem_grau", "TM", 2025)
+    x.rate_factor, x.completion_notes = 0.66, "Mult mai lent decât estimarea: sol uscat și bulgăros după secetă, viteză redusă la semănat."
+    x = find_op("arat", "TM", 2026)
+    x.fuel_factor, x.completion_notes = 1.34, "Consum mare de motorină: teren tasat și umed, filtrul de aer înfundat."
+    x = find_op("pat", "PS", 2026)
+    x.rate_factor, x.completion_notes = 0.62, "Mult mai lent decât estimarea: bulgări mari după iarna uscată, a trebuit trecut de două ori pe colțuri."
+    x = find_op("azot1", "GM", 2026)
+    x.use_factor, x.completion_notes = 1.22, "Distribuitorul a dat peste doză (reglaj greșit); corectat după verificare."
+    x = find_op("erb_prasitoare", "GM", 2025)
+    x.use_factor, x.completion_notes = 1.15, "Suprapuneri la capete: ghidajul GPS al mașinii de erbicidat a fost oprit o parte din zi."
+    find_op("fungicid", "C", 2026).abandon = True  # după grindina din 18 mai
+
+    # decembrie 2026: ultimele arături. Una e în lucru, două sunt planificate și una a rămas neîncepută.
+    x = find_op("arat", "PS", 2027)
+    x.earliest, x.force_option = at(date(2026, 12, 4), 7), 0
+    x.notes.append("Amânată din noiembrie: teren prea umed după ploi.")
+    find_op("arat", "TMi", 2027).earliest = at(date(2026, 12, 8), 7)
+    x = find_op("arat", "CN", 2027)
+    x.earliest, x.force_option = at(date(2026, 12, 9), 7), 1
+    x = find_op("arat", "CC", 2027)
+    x.earliest, x.force_option, x.overdue = at(date(2026, 12, 2), 7), 1, True
+    x.notes.append("Neîncepută: plugul Kverneland a stat două zile la schimbat cuțitele.")
+
+
+plan_crops()
+
+
+# ─── Programarea pe utilaje, echipamente, operatori ──────────────────────────
+class Schedule:
+    def __init__(self, real):
+        self.real = real
+        self.cursor = {}
+        self.last_field = {}
+        self.field_group = {}
+        self.field_before = {}
+
+    def free_at(self, key):
+        return self.cursor.get(key, datetime.combine(START, time(0)))
+
+    def available(self, key, d):
+        if not self.real:
+            return True
+        return not any(a <= d <= b for a, b in BREAKDOWNS.get(key, []))
+
+    def place(self, op, crews, start):
+        """Zilele de lucru ale lucrării, de la `start`, pe ferestrele zilnice."""
+        kind = op.t.kind
+        machines = [c.machine for c in crews]
+        remaining, sessions, d = op.hours, [], start.date()
+        t = start
+        while remaining > 1e-6:
+            ws, we = window(d, kind)
+            begin = max(t, datetime.combine(d, ws))
+            end = datetime.combine(d, we)
+            sunday_ok = kind in ("harvest", "hay") and 6 <= d.month <= 10
+            if ((d.weekday() == 6 and not sunday_ok) or not workable(d, kind, self.real)
+                    or not all(self.available(m, d) for m in machines) or (end - begin).total_seconds() < 3600):
+                d += timedelta(days=1)
+                t = datetime.combine(d, window(d, kind)[0])
+                continue
+            hours = min(remaining, (end - begin).total_seconds() / 3600)
+            # din cinci în cinci minute, cum le-ar nota un om
+            stop = begin + timedelta(minutes=max(5, round(hours * 60 / 5) * 5))
+            sessions.append([begin, stop])
+            remaining -= hours
+            if op.abandon and self.real:
+                break
+            d += timedelta(days=1)
+            t = datetime.combine(d, window(d, kind)[0])
+        return sessions
+
+    def field_free(self, op):
+        # cele două jumătăți ale unei lucrări împărțite merg în paralel pe același teren
+        if op.group and self.field_group.get(op.field.key) == op.group:
+            return self.field_before[op.field.key]
+        return self.free_at("field:" + op.field.key)
+
+    def ready(self, keys, op, earliest):
+        t = earliest
+        for k in keys:
+            free = self.free_at(k)
+            if self.last_field.get(k) not in (None, op.field.key):
+                free += timedelta(minutes=40)  # drumul până la alt teren
+            t = max(t, free)
+        return max(t, self.field_free(op))
+
+    def commit(self, op, crews, sessions):
+        end = sessions[-1][1]
+        for c in crews:
+            for k in (c.machine, c.implement, c.operator):
+                if k:
+                    self.cursor[k] = end
+                    self.last_field[k] = op.field.key
+        fkey = "field:" + op.field.key
+        if op.group and self.field_group.get(op.field.key) == op.group:
+            self.cursor[fkey] = max(self.cursor[fkey], end + timedelta(hours=12))
+        else:
+            self.field_before[op.field.key] = self.free_at(fkey)
+            self.field_group[op.field.key] = op.group
+            self.cursor[fkey] = end + timedelta(hours=12)
+
+
+def crew_keys(machine, implement, operator):
+    return [machine, operator] + ([implement] if implement else [])
+
+
+def plan_pass():
+    sched = Schedule(real=False)
+    for op in sorted(OPS, key=lambda o: (o.earliest, o.seq)):
+        t = op.t
+        best = None
+        choices = list(enumerate(t.options))
+        if op.force_option is not None:
+            choices = [choices[op.force_option]]
+        for _, (machine, implement, rate) in choices:
+            for operator in DRIVERS[machine]:
+                start = sched.ready(crew_keys(machine, implement, operator), op, op.earliest)
+                if best is None or start < best[0]:
+                    best = (start, Crew("main", machine, implement, operator), rate)
+        start, main, rate = best
+        op.rate = rate * op.rate_factor
+        crews = [main]
+        if t.support:
+            role, sup_options = t.support
+            # recoltatul are nevoie de două transporturi pe suprafețele mari; restul, de unul
+            wanted = 2 if role == "transport" and op.area > 15 else 1
+            candidates = []
+            for machine, implement in sup_options:
+                for operator in DRIVERS[machine]:
+                    if operator != main.operator and machine != main.machine:
+                        candidates.append((sched.ready(crew_keys(machine, implement, operator), op, op.earliest), machine, implement, operator))
+            used = set()
+            for when, machine, implement, operator in sorted(candidates, key=lambda c: c[0]):
+                if len(crews) - 1 >= wanted:
+                    break
+                if machine in used or operator in used or (implement and implement in used):
+                    continue
+                if when > start and len(crews) > 1:
+                    continue  # al doilea transport doar dacă e liber de la început
+                start = max(start, when)  # recoltatul nu pornește fără transport
+                crews.append(Crew(role, machine, implement, operator))
+                used.update(k for k in (machine, implement, operator) if k)
+        op.crews = crews
+        op.planned = sched.place(op, crews, start)
+        sched.commit(op, crews, op.planned)
+
+
+def real_pass():
+    sched = Schedule(real=True)
+    names = {m[0]: f"{m[4]} {m[5]}" for m in MACHINES}
+    for op in sorted(OPS, key=lambda o: (o.planned[0][0], o.seq)):
+        if op.overdue:
+            op.sessions, op.status = [], "planned"
+            continue
+        keys = [k for c in op.crews for k in (c.machine, c.implement, c.operator) if k]
+        start = sched.ready(keys, op, op.planned[0][0])
+        sessions = sched.place(op, op.crews, start)
+        sched.commit(op, op.crews, sessions)
+        done = [s for s in sessions if s[0] < CUTOFF]
+        if op.abandon:
+            op.sessions, op.status = done, "canceled"
+            op.notes.append("Abandonată după prima zi: vânt puternic, apoi ploi; fereastra de tratament a trecut.")
+        elif len(done) == len(sessions):
+            op.sessions, op.status = done, "completed"
+        elif done:
+            op.sessions, op.status = done, "in_progress"
+            if len(done) >= 2:
+                op.review_session = len(done) - 2
+        else:
+            op.sessions, op.status = [], "planned"
+            op.planned = sessions  # replanificată după zilele pierdute
+        delay = (sessions[0][0].date() - op.planned[0][0].date()).days
+        if op.status != "planned" and delay >= 3 and not op.abandon:
+            reasons = []
+            for c in op.crews:
+                for a, b in BREAKDOWNS.get(c.machine, []):
+                    if op.planned[0][0].date() <= b and sessions[0][0].date() >= a:
+                        reasons.append(f"defecțiune la {names[c.machine]}")
+            op.notes.append(f"Începută cu {delay} zile întârziere" + (f" ({', '.join(reasons)})." if reasons else " din cauza vremii."))
+
+
+plan_pass()
+real_pass()
+
+
+# ─── Recolte și culturi pe terenuri ──────────────────────────────────────────
+def settle_crops():
+    rng = random.Random(8504)
+    by_fc = {}
+    for op in OPS:
+        by_fc.setdefault(op.fc.id, []).append(op)
+    harvests = []  # (moment, field_crop, resursă, cantitate)
+    lucerne_sown = None
+    for fc in FCS:
+        ops = sorted(by_fc.get(fc.id, []), key=lambda o: o.sessions[0][0] if o.sessions else o.planned[0][0])
+        sown = [o for o in ops if o.t.type == "seeding" and o.status == "completed"]
+        if sown:
+            fc.planted_at = max(o.sessions[-1][1] for o in sown).date()
+        factor = YEAR_FACTOR.get(fc.year, {}).get(fc.crop, 1.0)
+        # paiele se strâng de pe terenurile balotate
+        for op in ops:
+            if op.tpl == "paie" and op.status == "completed":
+                harvests.append((op.sessions[-1][1] + timedelta(hours=1), fc, "paie", round(op.area * rng.uniform(2.0, 2.6), 3)))
+        if fc.crop == "Lucernă":
+            if fc.season == 1:
+                lucerne_sown = fc.planted_at
+                fc.notes = "Lucernă înființată în august 2022; primul an de producție, trei coase."
+            else:
+                fc.planted_at = lucerne_sown
+                fc.notes = f"Lucernă, anul {fc.season} de la semănat."
+            total, bales = 0.0, [o for o in ops if o.tpl == "balotat" and o.status == "completed"]
+            for op, (_, _, per_ha) in zip(bales, LUCERNE_CUTS.get(fc.year, [])):
+                qty = round(op.area * per_ha * factor * rng.uniform(0.92, 1.08), 3)
+                total = round(total + qty, 3)
+                end = op.sessions[-1][1]
+                harvests.append((end + timedelta(hours=1), fc, "r_lucerna", qty))
+                fc.harvested_at, fc.recorded_at = end.date(), end + timedelta(hours=1)
+            fc.production = total
+            if date(fc.year, 10, 31) < TODAY:
+                fc.status, fc.closed_at = "closed", date(fc.year, 10, 31)
+            continue
+        if (fc.field.key, fc.year) in COMPROMISED:
+            fc.closed_at, fc.notes = COMPROMISED[(fc.field.key, fc.year)]
+            fc.status = "compromised"
+            continue
+        rec = [o for o in ops if o.t.type == "harvesting"]
+        if not rec or any(o.status != "completed" for o in rec):
+            continue
+        mean, sd = YIELD[fc.crop]
+        yld = max(0.4, rng.gauss(mean, sd)) * factor
+        if fc.field.key in IRRIGATED and fc.crop in ("Porumb", "Soia", "Floarea-soarelui"):
+            yld *= 1.45 if fc.year == 2024 else 1.2
+            fc.notes = "Irigat cu pivotul."
+        if any(o.abandon for o in ops):
+            yld = 1.55
+            fc.notes = "Grindina din 18 mai 2026 și tratamentul fungicid abandonat: producție mult sub așteptări."
+        end = max(o.sessions[-1][1] for o in rec)
+        fc.production = round(fc.field.area * yld, 3)
+        fc.harvested_at, fc.recorded_at = end.date(), end + timedelta(hours=1)
+        fc.status, fc.closed_at = "closed", end.date() + timedelta(days=1)
+        harvests.append((fc.recorded_at, fc, HARVEST_RES[fc.crop], fc.production))
+        straw = [o for o in ops if o.tpl in ("paie", "transport_baloti") and o.status == "completed"]
+        if straw:
+            fc.closed_at = max(fc.closed_at, max(o.sessions[-1][1] for o in straw).date() + timedelta(days=1))
+    return harvests
+
+
+HARVESTS = settle_crops()
+
+
+# ─── Alimentări ──────────────────────────────────────────────────────────────
+def fuel_burn():
+    """Litrii arși de fiecare utilaj, pe zi: (utilaj, zi) → [litri, primul început, operator]."""
+    burn = {}
+    for op in OPS:
+        if not op.sessions:
+            continue
+        main_fuel = op.t.fuel * op.area * op.fuel_factor / op.hours  # L/oră
+        for c in op.crews:
+            lph = main_fuel if c.role == "main" else SUPPORT_LPH[c.machine]
+            for s, e in op.sessions:
+                h = (e - s).total_seconds() / 3600
+                key = (c.machine, s.date())
+                cur = burn.setdefault(key, [0.0, s, c.operator])
+                cur[0] += lph * h
+                if s < cur[1]:
+                    cur[1], cur[2] = s, c.operator
+    return burn
+
+
+def machine_meters():
+    """Contorul fiecărui utilaj la începutul fiecărei zile și la sfârșit."""
+    worked = {}
+    for op in OPS:
+        for c in op.crews:
+            for s, e in op.sessions:
+                worked[(c.machine, s.date())] = worked.get((c.machine, s.date()), 0) + (e - s).total_seconds() / 3600
+    meters, final = {}, {}
+    for m in MACHINES:
+        key, meter = m[0], m[8]
+        for (mk, d) in sorted(k for k in worked if k[0] == key):
+            meters[(mk, d)] = meter
+            meter += worked[(mk, d)]
+        final[key] = round(meter, 1)
+    return meters, final
+
+
+BURN = fuel_burn()
+METERS, FINAL_METERS = machine_meters()
+
+
+# ─── Mișcări de stoc ─────────────────────────────────────────────────────────
+@dataclass
+class Move:
+    at: datetime
+    res: str
+    reason: str
+    delta: float
+    actor: str | None = MANAGER
+    op: int | None = None
+    fc: int | None = None
+    machine: str | None = None
+    price: float | None = None
+    party: str = ""
+    doc: str = ""
+    notes: str = ""
+    refuel: dict | None = None
+    order: int = 0
+
+
+def price_at(res, d):
+    curve = PRICE_CURVES[RES_ROW[res][2]]
+    for (d0, f0), (d1, f1) in zip(curve, curve[1:]):
+        if d0 <= d <= d1:
+            f = f0 + (f1 - f0) * (d - d0).days / max(1, (d1 - d0).days)
+            return RES_ROW[res][6] * f
+    return RES_ROW[res][6] * curve[-1][1]
+
+
+def build_moves():
+    rng = random.Random(8505)
+    moves = []
+    for key, name, cat, unit, minimum, qty, price, _ in RESOURCES:
+        if qty:
+            moves.append(Move(at(START - timedelta(days=1), 8), key, "inventory", qty, notes="Stoc inițial la preluarea fermei"))
+    for op in OPS:
+        if op.status != "completed":
+            continue
+        end = op.sessions[-1][1]
+        for res, norm in op.t.norms.items():
+            qty = norm * op.area * op.use_factor
+            qty = round(qty * 2) / 2 if RES_ROW[res][3] in ("sac", "rolă") else round(qty, 2)
+            if qty > 0:
+                moves.append(Move(end, res, "consumption", -qty, op=op.id, notes="Consum la finalizarea operațiunii"))
+    machine_names = {m[0]: m[1] for m in MACHINES}
+    for (machine, d), (liters, first, operator) in sorted(BURN.items(), key=lambda kv: (kv[1][1], kv[0][0])):
+        liters = max(10.0, round(liters * rng.uniform(0.97, 1.03)))
+        when = first - timedelta(minutes=rng.choice([15, 20, 25, 30]))
+        refuel = {"machine": machine, "liters": liters, "at": when, "meter": round(METERS[(machine, d)], 1), "by": operator}
+        moves.append(Move(when, "motorina", "refuel", -liters, actor=operator, machine=machine,
+                          notes="Alimentare " + machine_names[machine], refuel=refuel))
+    for when, fc, res, qty in HARVESTS:
+        crop = fc.crop if res != "paie" else "Paie"
+        moves.append(Move(when, res, "harvest", qty, fc=fc.id, notes=f"Recoltă {crop} - {fc.field.name} ({season_name(fc.year)})"))
+    # diferențele de la inventarul de sfârșit de an, la motorină
+    for year in range(2022, TODAY.year):
+        moves.append(Move(at(date(year, 12, 29), 15), "motorina", "inventory", -float(rng.randint(25, 70)),
+                          notes=f"Diferență la inventarul anual {year}"))
+    moves += sales(rng)
+    moves += purchases(moves, rng)
+    moves.sort(key=lambda m: (m.at, m.order, m.reason != "purchase"))
+    return moves
+
+
+def sales(rng):
+    """Vânzările recoltei fiecărui an, în tranșe; ce se vinde după „azi” rămâne în stoc."""
+    lots = {}
+    for when, fc, res, qty in HARVESTS:
+        lots.setdefault((res, fc.year), []).append((when, qty))
+    out = []
+    for (res, year), items in sorted(lots.items()):
+        items.sort()
+        total = sum(qty for _, qty in items)
+        sold, base = 0.0, SALE_PRICE[res][year]
+        plan = TRANCHES[res]
+        for n, (rule, *rest) in enumerate(plan):
+            if rule == "h":
+                days, share, factor = rest
+                for when, qty in items:
+                    part = qty if share >= 0.999 else math.floor(qty * share * 1000) / 1000
+                    out.append((at((when + timedelta(days=days)).date(), 11), res, part, base * factor * rng.uniform(0.98, 1.02)))
+                    sold += part
+            else:
+                share, factor = rest
+                when = at(date(year + rule[2], rule[0], rule[1]), 11)
+                remaining = round(total - sold, 3)
+                part = remaining if n == len(plan) - 1 else min(math.floor(total * share * 1000) / 1000, remaining)
+                if when >= CUTOFF:
+                    continue
+                out.append((when, res, part, base * factor * rng.uniform(0.99, 1.01)))
+                sold += part
+    moves, counters = [], {}
+    for when, res, qty, price in sorted(out):
+        if qty <= 0 or when >= CUTOFF:
+            continue
+        if when.weekday() == 6:
+            when += timedelta(days=1)
+        counters[when.year] = counters.get(when.year, 0) + 1
+        moves.append(Move(when, res, "sale", -qty, price=round(price, 2), party=BUYERS[res],
+                          doc=f"FV-{when.year}-{counters[when.year]:04d}", notes="Vânzare recoltă"))
+    return moves
+
+
+def purchases(moves, rng):
+    """Achiziții înaintea consumului: motorina în cisterne de 16–20 t, restul pe campanii."""
+    out, counters = [], {}
+    for key, name, cat, unit, minimum, qty0, price0, step in RESOURCES:
+        if cat == "harvest":
+            continue
+        flows = sorted((m.at, m.delta) for m in moves if m.res == key)
+        stock = 0.0
+        last_buy = at(START - timedelta(days=1), 9)
+        for i, (when, delta) in enumerate(flows):
+            if delta < 0 and stock + delta < (3500 if cat == "fuel" else 0):
+                if cat == "fuel":
+                    amount = rng.choice([16000, 18000, 20000])
+                else:
+                    horizon = when + timedelta(days=45)
+                    need = -sum(dl for w, dl in flows[i:] if dl < 0 and w <= horizon) - stock
+                    amount = math.ceil(need * 1.03 / step) * step
+                lead = 3 if cat == "fuel" else 7
+                buy = datetime.combine((when - timedelta(days=lead)).date(), time(9, 30))
+                while buy.weekday() >= 5:
+                    buy -= timedelta(days=1)
+                buy = max(buy, last_buy + timedelta(hours=1))
+                counters[buy.year] = counters.get(buy.year, 0) + 1
+                price = round(price_at(key, buy.date()) * rng.uniform(0.985, 1.015), 2)
+                out.append(Move(buy, key, "purchase", amount, price=price, party=SUPPLIERS[cat],
+                                doc=f"FF-{buy.year}-{counters[buy.year]:04d}", notes="Recepție de la furnizor"))
+                stock += amount
+                last_buy = buy
+            stock += delta
     return out
 
 
-def epilogue():
-    return [
-        "-- ─── Istoricul stocului în ordine cronologică: soldul, costul și prețul mediu ponderat (T50) ───",
-        "-- Achizițiile mută prețul mediu; celelalte mișcări ies (sau intră) la prețul mediu din acel moment.",
-        """DO $avg$
-DECLARE m record; v_res bigint; v_qty numeric; v_avg numeric; v_cost numeric;
+MOVES = build_moves()
+
+
+def ledger():
+    """Soldul, costul și prețul mediu ponderat, ca în aplicație (T50)."""
+    state = {k: [0.0, None] for k in RES}
+    for i, m in enumerate(MOVES, start=1):
+        m.id = i
+        qty, avg = state[m.res]
+        if m.reason == "purchase":
+            unit_cost = m.price
+            avg = m.price if avg is None or qty <= 0 else (qty * avg + m.delta * m.price) / (qty + m.delta)
+        else:
+            if avg is None:
+                avg = RES_ROW[m.res][6]
+            unit_cost = avg
+        qty = round(qty + m.delta, 4)
+        if qty < -1e-6:
+            raise SystemExit(f"stoc negativ: {m.res} la {m.at}: {qty}")
+        m.resulting, m.unit_cost, m.avg = qty, round(unit_cost, 4), round(avg, 4)
+        state[m.res] = [qty, avg]
+    return state
+
+
+FINAL_STOCK = ledger()
+
+
+# ─── SQL ─────────────────────────────────────────────────────────────────────
+def fid(f):
+    return f"pg_temp.fid({q(f.key)})"
+
+
+def emit():
+    out = []
+    w = out.append
+    w("-- Ferma pe cinci sezoane (T85), generată de seeds/seasons/generate.py; nu edita manual.")
+    w("-- Se încarcă cu `make seed-seasons`, după seeds/test_accounts.sql.")
+    w(f"-- „Azi” pentru fermă: {TODAY.isoformat()}. Terenurile și conturile din bază rămân; restul datelor fermei")
+    w("-- (utilaje, echipamente, resurse, template-uri, pachete, sezoane, lucrări, stocuri, meteo) se refac de la zero.")
+    w("BEGIN;")
+    w("")
+    w("""DO $$
+DECLARE tables text;
 BEGIN
-    FOR m IN
-        SELECT sm.id, sm.resource_id, sm.reason, sm.movement_type, sm.quantity_delta, sm.unit_cost, sm.document_unit_price,
-               r.price_per_unit AS current_price
-        FROM stock_movements sm JOIN resources r ON r.id = sm.resource_id
-        ORDER BY sm.resource_id, sm.created_at, sm.id
-    LOOP
-        IF v_res IS DISTINCT FROM m.resource_id THEN
-            IF v_res IS NOT NULL THEN UPDATE resources SET price_per_unit = COALESCE(v_avg, price_per_unit) WHERE id = v_res; END IF;
-            v_res := m.resource_id; v_qty := 0; v_avg := NULL;
-        END IF;
-        IF m.reason = 'purchase' AND m.movement_type = 'in' AND m.document_unit_price IS NOT NULL THEN
-            v_cost := m.document_unit_price;
-            v_avg := CASE WHEN v_avg IS NULL OR v_qty <= 0 THEN v_cost
-                          ELSE ROUND((v_qty * v_avg + m.quantity_delta * v_cost) / (v_qty + m.quantity_delta), 4) END;
-        ELSE
-            -- prima mișcare nu e o achiziție (stoc inițial, recoltă): pornește de la costul ei
-            IF v_avg IS NULL THEN v_avg := COALESCE(m.unit_cost, m.current_price); END IF;
-            v_cost := v_avg;
-        END IF;
-        v_qty := v_qty + m.quantity_delta;
-        UPDATE stock_movements
-        SET resulting_quantity = v_qty, unit_cost = v_cost, total_cost = ROUND(ABS(m.quantity_delta) * v_cost, 2), resulting_average_price = v_avg
-        WHERE id = m.id;
-    END LOOP;
-    IF v_res IS NOT NULL THEN UPDATE resources SET price_per_unit = COALESCE(v_avg, price_per_unit) WHERE id = v_res; END IF;
-END $avg$;""",
-        "",
-        SESSIONS_SQL,
-        "COMMIT;",
-        "",
-    ]
+    IF NOT EXISTS (SELECT 1 FROM users WHERE email = 'operator1@agrierp.test') THEN
+        RAISE EXCEPTION 'sezoane.sql: lipsesc conturile de test; rulează întâi seeds/test_accounts.sql';
+    END IF;
+    SELECT string_agg(quote_ident(t), ', ') INTO tables
+    FROM unnest(ARRAY['ai_analyses', 'user_notifications', 'notifications', 'machine_refuels', 'field_operation_sessions', 'field_operation_crews',
+        'field_operations', 'field_crops', 'seasons', 'weather_snapshots', 'stock_movements', 'implements', 'machines',
+        'template_resources', 'template_machine_types', 'template_implement_types', 'template_crews', 'operation_package_steps', 'operation_packages', 'operation_templates']) AS t
+    WHERE to_regclass('public.' || t) IS NOT NULL;
+    EXECUTE 'TRUNCATE TABLE ' || tables || ' RESTART IDENTITY';
+    UPDATE crops SET harvest_resource_id = NULL;
+    DELETE FROM resources;
+END $$;
+""")
+    w("-- ─── Oamenii: operatorii fermei (creați dacă lipsesc), tarife pe oră și program (T77) ───")
+    w("CREATE TEMP TABLE farm_people (key text PRIMARY KEY, user_id bigint) ON COMMIT DROP;")
+    w("SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT MAX(id) FROM users), 1));")
+    w("CREATE OR REPLACE FUNCTION pg_temp.uid(p text) RETURNS bigint LANGUAGE sql STABLE AS $f$ SELECT user_id FROM farm_people WHERE key = p $f$;")
+    for key, email, first, last, phone, rate, hours in PEOPLE:
+        if first:
+            email = email or "operator-" + "".join(ch for ch in phone if ch.isdigit()) + "@fara-email.local"
+            known = f"EXISTS (SELECT 1 FROM user_profiles WHERE phone_key = phone_key({q(phone)}))"
+            w(f"INSERT INTO users (email, password_hash, role_id, email_confirmed) SELECT {q(email)}, '!', (SELECT id FROM roles WHERE code = 'operator'), FALSE WHERE NOT {known} ON CONFLICT (email) DO NOTHING;")
+            w(f"INSERT INTO user_profiles (user_id, first_name, last_name, phone) SELECT id, {q(first)}, {q(last)}, {q(phone)} FROM users WHERE email = {q(email)} AND NOT {known} ON CONFLICT (user_id) DO NOTHING;")
+            w(f"INSERT INTO farm_people SELECT {q(key)}, COALESCE((SELECT user_id FROM user_profiles WHERE phone_key = phone_key({q(phone)})), (SELECT id FROM users WHERE email = {q(email)}));")
+        else:
+            w(f"INSERT INTO farm_people SELECT {q(key)}, id FROM users WHERE email = {q(email)};")
+        w(f"UPDATE user_profiles SET hourly_rate = {rate}, work_hours_per_day = {hours} WHERE user_id = pg_temp.uid({q(key)});")
+    w("INSERT INTO farm_people SELECT 'manager', id FROM users WHERE email = 'manager@agrierp.test';")
+    w("""DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM farm_people) <> """ + str(len(PEOPLE) + 1) + """ THEN
+        RAISE EXCEPTION 'sezoane.sql: lipsesc conturi (rulează seeds/test_accounts.sql)';
+    END IF;
+    IF EXISTS (SELECT 1 FROM farm_people p JOIN users u ON u.id = p.user_id WHERE u.deleted_at IS NOT NULL) THEN
+        UPDATE users SET deleted_at = NULL WHERE id IN (SELECT user_id FROM farm_people);
+    END IF;
+END $$;""")
+    w("")
+
+    w("-- ─── Utilaje și echipamente ───")
+    rows = []
+    for i, (key, name, code, typ, brand, model, year, reg, meter0, rate, notes) in enumerate(MACHINES, start=1):
+        status, extra = MACHINE_STATUS.get(key, ("active", None))
+        rows.append(f"({i}, {q(name)}, {q(code)}, {q(typ)}, {q(brand)}, {q(model)}, {year}, {q(reg)}, {q(MACHINE_FUEL.get(key, 'diesel'))}, "
+                    f"{FINAL_METERS[key]}, {q(status)}, {q(extra or notes)}, {rate})")
+    w("INSERT INTO machines (id, name, code, type, brand, model, year, registration_number, fuel_type, operating_hours, asset_status, notes, hourly_rate) VALUES\n    " + ",\n    ".join(rows) + ";")
+    rows = []
+    for i, (key, name, code, typ, brand, model, year, width, cap) in enumerate(IMPLEMENTS, start=1):
+        rows.append(f"({i}, {q(name)}, {q(code)}, {q(typ)}, {q(brand)}, {q(model)}, {year}, {num(width, 2)}, {num(cap, 0) if cap else 'NULL'}, 'active')")
+    w("INSERT INTO implements (id, name, code, type, brand, model, year, working_width, capacity, status) VALUES\n    " + ",\n    ".join(rows) + ";")
+    w("")
+
+    w("-- ─── Resurse (stocul și prețul mediu finale; istoricul e în mișcări) și culturi ───")
+    rows = []
+    for key, name, cat, unit, minimum, qty0, price0, _ in RESOURCES:
+        qty, avg = FINAL_STOCK[key]
+        rows.append(f"({RES[key]}, {q(name)}, {q(cat)}, {q(unit)}, {num(avg if avg is not None else price0)}, {num(qty)}, {minimum})")
+    w("INSERT INTO resources (id, name, category, unit, price_per_unit, quantity, minimum_quantity) VALUES\n    " + ",\n    ".join(rows) + ";")
+    w("INSERT INTO crops (name, code, category, yield_unit, color) VALUES\n    "
+      + ",\n    ".join(f"({q(name)}, {q(code)}, {q(cat)}, 't', {q(color)})" for name, code, cat, color, _ in CROPS)
+      + "\nON CONFLICT (name) DO NOTHING;")
+    for crop, res in HARVEST_RES.items():
+        w(f"UPDATE crops SET harvest_resource_id = {RES[res]} WHERE name = {q(crop)};")
+    w("")
+
+    w("-- ─── Template-uri: norme pe hectar (motorina doar ca normă: se scade din alimentări), tipuri de utilaje, echipaje ───")
+    machine_type = {m[0]: m[3] for m in MACHINES}
+    impl_type = {m[0]: m[3] for m in IMPLEMENTS}
+    rows, res_rows, mt_rows, it_rows, crew_rows = [], [], [], [], []
+    for key, t in TEMPLATES.items():
+        tid = TPL_ID[key]
+        crop_expr = f"(SELECT id FROM crops WHERE name = {q(t.crop)})" if t.crop else "NULL"
+        rows.append(f"({tid}, {q(t.type)}, {q(t.name)}, {q(t.desc)}, 'ha', {crop_expr})")
+        res_rows.append(f"({tid}, {RES['motorina']}, {t.fuel}, 'Normă de motorină')")
+        for res, norm in t.norms.items():
+            res_rows.append(f"({tid}, {RES[res]}, {norm}, '')")
+        for mt in sorted({machine_type[o[0]] for o in t.options}):
+            mt_rows.append(f"({tid}, {q(mt)})")
+        for it in sorted({impl_type[o[1]] for o in t.options if o[1]}):
+            it_rows.append(f"({tid}, {q(it)})")
+        if t.support:
+            role, sup = t.support
+            mts = "{" + ",".join(sorted({machine_type[m] for m, _ in sup})) + "}"
+            its = "{" + ",".join(sorted({impl_type[i] for _, i in sup if i})) + "}"
+            crew_rows.append(f"({tid}, {q(role)}, {q(mts)}, {q(its)}, 1, {2 if role == 'transport' else 1}, 0)")
+    w("INSERT INTO operation_templates (id, operation_type, name, description, unit, crop_id) VALUES\n    " + ",\n    ".join(rows) + ";")
+    # T80: aceleași praguri de vreme ca în migrația 077, după tipul lucrării
+    w("""UPDATE operation_templates SET weather_max_precipitation_mm = 2, weather_max_wind_kmh = 15,
+       weather_min_temperature_c = 10, weather_max_temperature_c = 25
+ WHERE operation_type IN ('spraying', 'herbicide_application', 'crop_treatment');
+UPDATE operation_templates SET weather_max_precipitation_mm = 5, weather_min_temperature_c = 5 WHERE operation_type = 'seeding';
+UPDATE operation_templates SET weather_max_precipitation_mm = 5, weather_max_wind_kmh = 30 WHERE operation_type = 'fertilization';
+UPDATE operation_templates SET weather_max_precipitation_mm = 1 WHERE operation_type IN ('harvesting', 'mowing', 'raking', 'baling');
+UPDATE operation_templates SET weather_max_precipitation_mm = 10, weather_min_temperature_c = 0
+ WHERE operation_type IN ('plowing', 'disking', 'subsoiling', 'seedbed_preparation', 'soil_preparation', 'hoeing');""")
+    w("INSERT INTO template_resources (template_id, resource_id, quantity_per_unit, notes) VALUES\n    " + ",\n    ".join(res_rows) + ";")
+    w("INSERT INTO template_machine_types (template_id, machine_type) VALUES\n    " + ",\n    ".join(mt_rows) + ";")
+    w("INSERT INTO template_implement_types (template_id, implement_type) VALUES\n    " + ",\n    ".join(it_rows) + ";")
+    w("INSERT INTO template_crews (template_id, role, machine_types, implement_types, min_count, max_count, position) VALUES\n    " + ",\n    ".join(crew_rows) + ";")
+    pkg_rows, step_rows = [], []
+    for pid, (name, description, steps) in enumerate(PACKAGES, start=1):
+        pkg_rows.append(f"({pid}, {q(name)}, {q(description)})")
+        for position, (tpl, offset) in enumerate(steps):
+            step_rows.append(f"({pid}, {position}, {TPL_ID[tpl]}, {offset})")
+    w("INSERT INTO operation_packages (id, name, description) VALUES\n    " + ",\n    ".join(pkg_rows) + ";")
+    w("INSERT INTO operation_package_steps (package_id, position, template_id, offset_days) VALUES\n    " + ",\n    ".join(step_rows) + ";")
+    w("")
+
+    w("-- ─── Terenuri: cele din bază, găsite după numărul cadastral; cele care lipsesc se creează ───")
+    w("CREATE TEMP TABLE farm_fields (key text PRIMARY KEY, field_id uuid NOT NULL) ON COMMIT DROP;")
+    for f in FIELDS:
+        geom = json.dumps(f.geometry, separators=(",", ":"))
+        w(f"INSERT INTO fields (name, cadastral_number, area_ha, geometry) SELECT {q(f.name)}, {q(f.cadastral)}, {f.area}, {q(geom)}\n"
+          f" WHERE NOT EXISTS (SELECT 1 FROM fields WHERE cadastral_number = {q(f.cadastral)} AND deleted_at IS NULL);")
+        w(f"INSERT INTO farm_fields SELECT {q(f.key)}, id FROM fields WHERE cadastral_number = {q(f.cadastral)} AND deleted_at IS NULL;")
+    w("CREATE OR REPLACE FUNCTION pg_temp.fid(p text) RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT field_id FROM farm_fields WHERE key = p $f$;")
+    w("")
+
+    w("-- ─── Sezoane și culturi pe terenuri ───")
+    rows = []
+    for s, year in enumerate(YEARS, start=1):
+        start = START if s == 1 else date(year - 1, 7, 15)
+        last = s == len(YEARS)
+        rows.append(f"({s}, {q(season_name(year))}, {q(start.isoformat())}, {'NULL' if last else q(date(year, 11, 30).isoformat())}, "
+                    f"{'TRUE' if last else 'FALSE'}, {q(SEASON_NOTES[year])})")
+    w("INSERT INTO seasons (id, name, start_date, end_date, is_active, notes) VALUES\n    " + ",\n    ".join(rows) + ";")
+    rows = []
+    for fc in FCS:
+        expected = EXPECTED.get(fc.crop)
+        prod = num(fc.production, 3) if fc.production else "NULL"
+        rows.append(f"({fc.id}, {fid(fc.field)}, {fc.season}, (SELECT id FROM crops WHERE name = {q(fc.crop)}), {fc.field.area}, "
+                    f"{q(fc.planted_at.isoformat()) if fc.planted_at else 'NULL'}, {q(fc.harvested_at.isoformat()) if fc.harvested_at else 'NULL'}, "
+                    f"{prod}, {expected}, {prod}, {ts(fc.recorded_at)}, {q(fc.status)}, {q(fc.closed_at.isoformat()) if fc.closed_at else 'NULL'}, {q(fc.notes)})")
+    w("INSERT INTO field_crops (id, field_id, season_id, crop_id, planted_area_ha, planted_at, harvested_at, production_total, expected_yield_per_ha,\n"
+      "    harvest_recorded_quantity, harvest_recorded_at, status, closed_at, notes) VALUES\n    " + ",\n    ".join(rows) + ";")
+    w("")
+
+    w("-- ─── Lucrări, echipaje și zile de lucru (T60) ───")
+    machine_id = {m[0]: i for i, m in enumerate(MACHINES, start=1)}
+    impl_id = {m[0]: i for i, m in enumerate(IMPLEMENTS, start=1)}
+    rows, crew_rows, sess_rows = [], [], []
+    sid = 0
+    for op in OPS:
+        p0, p1 = op.planned[0][0], op.planned[-1][1]
+        s0 = op.sessions[0][0] if op.sessions else None
+        s1 = op.sessions[-1][1] if op.status == "completed" else None
+        progress = 100 if op.status == "completed" else 0
+        done_hours = 0.0
+        sess = []
+        for k, (s, e) in enumerate(op.sessions):
+            done_hours += (e - s).total_seconds() / 3600
+            pct = 100 if (op.status == "completed" and k == len(op.sessions) - 1) else min(99, round(done_hours / op.hours * 100))
+            if op.abandon:
+                pct = 35
+            sess.append((s, e, pct, k == op.review_session))
+        if op.status == "in_progress":
+            progress = sess[-1][2]
+        if op.status == "canceled":
+            progress = 35
+        area_done = num(op.area, 2) if op.status == "completed" else "NULL"
+        rows.append(f"({op.id}, {fid(op.field)}, {TPL_ID[op.tpl]}, {ts(p0)}, {ts(p1)}, {op.area}, {q(' '.join(op.notes))}, {q(op.status)}, {op.fc.id}, "
+                    f"{ts(s0)}, {ts(s1)}, {area_done}, {q(op.completion_notes)}, {progress}, {ts(p0 - timedelta(days=3))})")
+        for pos, c in enumerate(op.crews):
+            crew_rows.append(f"({op.id}, {q(c.role)}, {machine_id[c.machine]}, {impl_id[c.implement] if c.implement else 'NULL'}, pg_temp.uid({q(c.operator)}), {pos})")
+        operator = op.crews[0].operator
+        for s, e, pct, review in sess:
+            sid += 1
+            ended_by = "NULL" if review else f"pg_temp.uid({q(operator)})"
+            sess_rows.append(f"({sid}, {op.id}, {ts(s)}, {ts(e)}, {pct}, {str(review).lower()}, {str(review).lower()}, pg_temp.uid({q(operator)}), {ended_by})")
+    for chunk in range(0, len(rows), 400):
+        w("INSERT INTO field_operations (id, field_id, operation_template_id, planned_start_at, planned_end_at, area_planned_ha, notes, status,\n"
+          "    field_crop_id, actual_start_at, actual_end_at, area_completed_ha, completion_notes, progress_percent, created_at) VALUES\n    " + ",\n    ".join(rows[chunk:chunk + 400]) + ";")
+    w("INSERT INTO field_operation_crews (field_operation_id, role, machine_id, implement_id, operator_id, position) VALUES\n    " + ",\n    ".join(crew_rows) + ";")
+    w("INSERT INTO field_operation_sessions (id, field_operation_id, started_at, ended_at, progress_percent, auto_closed, needs_review, started_by, ended_by) VALUES\n    " + ",\n    ".join(sess_rows) + ";")
+    w("")
+
+    w("-- ─── Mișcări de stoc în ordine cronologică (soldul, costul și prețul mediu calculate de generator) ───")
+    rows, refuel_rows = [], []
+    rid = 0
+    for m in MOVES:
+        typ = "adjustment" if m.reason == "inventory" else ("in" if m.delta > 0 else "out")
+        doc_total = r2(abs(m.delta) * m.price) if m.price is not None else None
+        rows.append(f"({m.id}, {RES[m.res]}, {m.op or 'NULL'}, {q(typ)}, {q(m.reason)}, {q(m.at.date().isoformat())}, {num(m.delta)}, {num(m.resulting)}, "
+                    f"{num(m.unit_cost)}, {num(r2(abs(m.delta) * m.unit_cost), 2)}, {num(m.avg)}, {q(m.party)}, {q(m.doc)}, "
+                    f"{num(m.price) if m.price is not None else 'NULL'}, {num(doc_total, 2) if doc_total is not None else 'NULL'}, {q(m.notes)}, "
+                    f"{m.fc or 'NULL'}, {machine_id[m.machine] if m.machine else 'NULL'}, {('pg_temp.uid(' + q(m.actor) + ')') if m.actor else 'NULL'}, {ts(m.at)})")
+        if m.refuel:
+            rid += 1
+            r = m.refuel
+            refuel_rows.append(f"({rid}, {machine_id[r['machine']]}, {RES['motorina']}, {num(r['liters'])}, {ts(r['at'])}, {r['meter']}, {m.id}, pg_temp.uid({q(r['by'])}), {ts(r['at'])})")
+    for chunk in range(0, len(rows), 500):
+        w("INSERT INTO stock_movements (id, resource_id, field_operation_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity,\n"
+          "    unit_cost, total_cost, resulting_average_price, counterparty, document_number, document_unit_price, document_total, notes,\n"
+          "    field_crop_id, machine_id, actor_id, created_at) VALUES\n    " + ",\n    ".join(rows[chunk:chunk + 500]) + ";")
+    for chunk in range(0, len(refuel_rows), 500):
+        w("INSERT INTO machine_refuels (id, machine_id, resource_id, liters, refueled_at, hour_meter, stock_movement_id, created_by, created_at) VALUES\n    " + ",\n    ".join(refuel_rows[chunk:chunk + 500]) + ";")
+    w("")
+
+    w("-- ─── Istoricul meteo: la 6 ore pe fiecare teren cu contur (simulat, aceleași zile ploioase ca în programare) ───")
+    rows = []
+    d = START
+    while d <= TODAY:
+        x = WEATHER[d]
+        rows.append(f"({q(d.isoformat())}, {x.tmean}, {x.amp}, {x.rain}, {x.code}, {q(WEATHER_LABELS[x.code])}, {x.humidity}, {x.wind}, {x.cloud})")
+        d += timedelta(days=1)
+    w("CREATE TEMP TABLE farm_weather (day date, tmean float8, amp float8, rain float8, code int, label text, humidity int, wind float8, cloud int) ON COMMIT DROP;")
+    w("INSERT INTO farm_weather VALUES\n    " + ",\n    ".join(rows) + ";")
+    w("""CREATE TEMP TABLE farm_points ON COMMIT DROP AS
+SELECT f.id AS field_id, AVG((pt ->> 1)::float8) AS lat, AVG((pt ->> 0)::float8) AS lon
+  FROM fields f, jsonb_array_elements(f.geometry -> 'coordinates' -> 0) AS pt
+ WHERE f.deleted_at IS NULL AND f.geometry IS NOT NULL
+ GROUP BY f.id;""")
+    w(f"""INSERT INTO weather_snapshots (field_id, latitude, longitude, observed_at, temperature_c, condition, weather_code, humidity_percent,
+    wind_speed_kmh, wind_direction_deg, precipitation_mm, cloud_cover_percent, source)
+SELECT p.field_id, ROUND(p.lat::numeric, 6)::float8, ROUND(p.lon::numeric, 6)::float8, (w.day + make_interval(hours => h.hour)) AT TIME ZONE 'Europe/Chisinau',
+       ROUND((w.tmean - w.amp * cos(2 * pi() * (h.hour - 4) / 24) + (46.2 - p.lat) * 2)::numeric, 1)::float8,
+       w.label, w.code, LEAST(100, w.humidity + CASE WHEN h.hour IN (2, 8) THEN 8 ELSE -6 END),
+       ROUND((w.wind * CASE WHEN h.hour = 14 THEN 1.25 ELSE 0.85 END)::numeric, 1)::float8,
+       (EXTRACT(DOY FROM w.day)::int * 37 + h.hour * 11) % 360,
+       ROUND((w.rain / 4)::numeric, 1)::float8, w.cloud, 'Open-Meteo (simulat)'
+FROM farm_weather w
+CROSS JOIN (VALUES (2), (8), (14), (20)) AS h(hour)
+CROSS JOIN farm_points p
+WHERE (w.day + make_interval(hours => h.hour)) < {q(TODAY.isoformat() + ' 09:00')}::timestamp;""")
+    w("")
+
+    w("-- ─── Secvențele, după id-urile explicite ───")
+    for t in ("machines", "implements", "resources", "operation_templates", "seasons", "field_crops", "field_operations",
+              "field_operation_crews", "field_operation_sessions", "stock_movements", "machine_refuels",
+              "operation_packages", "operation_package_steps"):
+        w(f"SELECT setval(pg_get_serial_sequence('{t}', 'id'), (SELECT COALESCE(MAX(id), 1) FROM {t}));")
+    w("""
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM resources r WHERE r.quantity <> COALESCE((SELECT SUM(quantity_delta) FROM stock_movements m WHERE m.resource_id = r.id), 0)) THEN
+        RAISE EXCEPTION 'sezoane.sql: stocul nu e suma mișcărilor';
+    END IF;
+    IF EXISTS (SELECT 1 FROM stock_movements WHERE resulting_quantity < 0) THEN
+        RAISE EXCEPTION 'sezoane.sql: o mișcare lasă stocul pe minus';
+    END IF;
+END $$;
+DROP FUNCTION pg_temp.uid(text);
+DROP FUNCTION pg_temp.fid(text);
+COMMIT;""")
+    OUT.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
-SESSIONS_SQL = """-- T60: zilele de lucru. Lucrările finalizate au una, de la pornire la sfârșit; cele în lucru au
--- ziua deschisă de la pornire (monitorul o închide la sfârșitul programului, „de verificat”).
-INSERT INTO field_operation_sessions (field_operation_id, started_at, ended_at, progress_percent)
-SELECT fo.id, fo.actual_start_at, fo.actual_end_at, 100
-FROM field_operations fo
-WHERE fo.status = 'completed' AND fo.deleted_at IS NULL
-  AND fo.actual_start_at IS NOT NULL AND fo.actual_end_at >= fo.actual_start_at
-  AND NOT EXISTS (SELECT 1 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id);
-INSERT INTO field_operation_sessions (field_operation_id, started_at)
-SELECT fo.id, COALESCE(fo.actual_start_at, fo.planned_start_at)
-FROM field_operations fo
-WHERE fo.status = 'in_progress' AND fo.deleted_at IS NULL
-  AND COALESCE(fo.actual_start_at, fo.planned_start_at) IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM field_operation_sessions ws WHERE ws.field_operation_id = fo.id);
-UPDATE field_operations SET progress_percent = 100 WHERE status = 'completed' AND progress_percent <> 100;
-"""
+emit()
 
 
-def generate(season: Season):
-    fields = list(ROTATION.items())
-    for i, (field, crops) in enumerate(fields):
-        crop = crops[season.index]
-        if crop is None:
-            season.emit(f"-- ── {field}: fără cultură în acest sezon (teren liber) ──")
-            season.emit("")
-            continue
-        if season.index == 2 and field == "Tartaul - Tarla Mica":
-            compromised_then_corn(season, field, i)
-            continue
-        lucerna_year = season.index + 1 if crop == "Lucernă" else 0
-        field_block(season, field, crop, lucerna_year, i)
-    if season.end is None:
-        autumn_without_crop(season)
-    body = season.lines
-    # aprovizionările trebuie să fie ÎNAINTE de consumuri (seed_move refuză stoc negativ)
-    sql = prelude(season) + supplies(season) + body + sales_block(season) + epilogue()
-    path = OUT_DIR / f"sezon_{season.year}_{season.year + 1}.sql"
-    path.write_text("\n".join(sql), encoding="utf-8")
-    return path, season.ops
+# ─── Rezumat ─────────────────────────────────────────────────────────────────
+def summary():
+    statuses = {}
+    for o in OPS:
+        statuses[o.status] = statuses.get(o.status, 0) + 1
+    print(f"{OUT.name}: {len(FCS)} culturi pe terenuri, {len(OPS)} lucrări {statuses}; {sum(len(o.sessions) for o in OPS)} zile de lucru; "
+          f"{sum(1 for m in MOVES if m.refuel)} alimentări; {len(MOVES)} mișcări de stoc")
+    for s, year in enumerate(YEARS, start=1):
+        parts = []
+        for crop in ("Grâu", "Orz", "Rapiță", "Floarea-soarelui", "Porumb", "Soia", "Lucernă"):
+            fcs = [fc for fc in FCS if fc.season == s and fc.crop == crop]
+            if not fcs:
+                continue
+            area = sum(fc.field.area for fc in fcs)
+            prod = sum(fc.production for fc in fcs)
+            parts.append(f"{crop} {area:.0f} ha" + (f" ({prod / area:.2f} t/ha)" if prod else ""))
+        print(f"  {season_name(year)}: " + ", ".join(parts))
+    fuel = {}
+    for m in MOVES:
+        if m.refuel:
+            fuel[m.at.year] = fuel.get(m.at.year, 0) + -m.delta
+    print("  motorină alimentată pe ani: " + ", ".join(f"{y}: {v:,.0f} L" for y, v in sorted(fuel.items())))
+    late = sum(1 for o in OPS if any(n.startswith("Începută cu") for n in o.notes))
+    print(f"  întârziate: {late}; în lucru: {[(o.field.name, o.tpl) for o in OPS if o.status == 'in_progress']}")
+    print(f"  planificate: {[(o.field.name, o.tpl, o.planned[0][0].isoformat()) for o in OPS if o.status == 'planned']}")
+    print("  stoc final: " + ", ".join(f"{RES_ROW[k][1]} {v[0]:,.1f}" for k, v in FINAL_STOCK.items() if v[0] > 0))
 
 
-if __name__ == "__main__":
-    for i, (year, name, end, active, factor, note) in enumerate(SEASONS):
-        s = Season(year, name, end, active, factor, note, i)
-        path, ops = generate(s)
-        print(f"{path.name}: {ops} lucrări, {len(s.needs)} resurse aprovizionate, {len(s.sales)} vânzări")
+summary()

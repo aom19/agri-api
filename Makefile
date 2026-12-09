@@ -104,19 +104,12 @@ admin:
 	echo "UPDATE users SET role_id = (SELECT id FROM roles WHERE code = 'admin') WHERE LOWER(email) = LOWER(:'email');" \
 		| docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 -v email="$(email)"
 
-## Trei sezoane complete (culturi, lucrări, consumuri, recolte, paie) pentru testarea rapoartelor.
-## Rulează după `make seed`. Fiecare sezon poate fi rulat și separat; fișierele se regenerează cu
-## `python3 seeds/seasons/generate.py`.
-seed-seasons: seed-season-2024 seed-season-2025 seed-season-2026
-
-seed-season-2024:
-	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 < seeds/seasons/sezon_2023_2024.sql
-
-seed-season-2025:
-	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 < seeds/seasons/sezon_2024_2025.sql
-
-seed-season-2026:
-	docker exec -i agri_postgres psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 < seeds/seasons/sezon_2025_2026.sql
+## Ferma pe cinci sezoane (T85), peste terenurile din baza $(DB_NAME): 2022/2023 – 2025/2026 complete și
+## 2026/2027 în curs. Terenurile și conturile rămân; utilajele, echipamentele, resursele, template-urile,
+## pachetele, sezoanele, lucrările, stocurile, notificările și istoricul meteo se refac de la zero.
+## Lucrează direct pe $(DB_HOST):$(DB_PORT). Fișierul se regenerează cu `python3 seeds/seasons/generate.py`.
+seed-seasons:
+	go run ./cmd/seedfarm -db $(DB_NAME) seeds/test_accounts.sql seeds/seasons/sezoane.sql
 
 ## ─── Teste ───────────────────────────────────────────────────────────────────
 
