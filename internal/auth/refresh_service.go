@@ -28,21 +28,21 @@ func (r *Repo) StoreRefreshToken(userID int64, refreshToken, accessJTI string, e
 }
 
 // ValidateRefreshToken returnează (userID, accessJTI, error)
-func (r *Repo) ValidateRefreshToken(refreshToken string) (int64, string, error) {
+// ConsumeRefreshToken verifică și revocă refresh token-ul într-un singur pas (T95): un UPDATE
+// condiționat, deci din mai multe cereri simultane cu același token doar una îl găsește activ;
+// celelalte primesc eroare. Întoarce utilizatorul și JTI-ul access token-ului emis odată cu el.
+func (r *Repo) ConsumeRefreshToken(refreshToken string) (int64, string, error) {
 	var userID int64
-	var expiresAt time.Time
-	var revoked bool
 	var accessJTI sql.NullString
-
-	err := r.db.QueryRow(`SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens WHERE token = $1`, refreshToken).Scan(&userID, &expiresAt, &revoked, &accessJTI)
+	err := r.db.QueryRow(`
+		UPDATE refresh_tokens SET revoked = TRUE
+		WHERE token = $1 AND revoked = FALSE AND expires_at > NOW()
+		RETURNING user_id, access_jti`, refreshToken).Scan(&userID, &accessJTI)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", errors.New("invalid, revoked or expired refresh token")
+	}
 	if err != nil {
-		return 0, "", errors.New("invalid or expired refresh token")
-	}
-	if revoked {
-		return 0, "", errors.New("refresh token has been revoked")
-	}
-	if time.Now().After(expiresAt) {
-		return 0, "", errors.New("refresh token has expired")
+		return 0, "", err
 	}
 	return userID, accessJTI.String, nil
 }
