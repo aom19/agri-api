@@ -362,7 +362,7 @@ func insertFieldOperation(tx *sql.Tx, op *domain.FieldOperation) error {
 			field_id, operation_type, operation_template_id,
 			planned_start_at, planned_end_at, area_planned_ha,
 			notes, status, field_crop_id
-		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8,
+		) VALUES ($1, NULLIF($2, ''), $3, $4, $5, COALESCE($6, (` + fieldAreaExpr + `)), $7, $8,
 			CASE WHEN $10 THEN NULL ELSE COALESCE($9, (` + openFieldCropExpr + `)) END)
 		RETURNING id, created_at, updated_at
 	`
@@ -382,6 +382,10 @@ func insertFieldOperation(tx *sql.Tx, op *domain.FieldOperation) error {
 	}
 	return writeCrews(tx, op.ID, op)
 }
+
+// fieldAreaExpr este suprafața terenului ($1): o lucrare nouă fără suprafață planificată o
+// primește pe a terenului (T94), altfel estimarea și consumul din stoc la finalizare ar fi 0.
+const fieldAreaExpr = `SELECT f.area_ha FROM fields f WHERE f.id = $1`
 
 // openFieldCropExpr este cultura deschisă a terenului ($1): cel mult una, prin indexul unic
 // parțial. Lucrarea se leagă de ea când nu primește explicit o cultură.
