@@ -129,7 +129,9 @@ func (service *AuthService) login(user *domain.User, password string) (*LoginRes
 }
 
 func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string, string, error) {
-	userID, oldJTI, err := service.refreshRepo.ValidateRefreshToken(refreshToken)
+	// verificare și revocare într-un singur pas (T95): token-ul se poate folosi o singură dată,
+	// chiar dacă două cereri îl trimit în același timp
+	userID, oldJTI, err := service.refreshRepo.ConsumeRefreshToken(refreshToken)
 	if err != nil {
 		return "", "", err
 	}
@@ -140,11 +142,6 @@ func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string
 	}
 	if user == nil {
 		return "", "", errors.New("user not found")
-	}
-
-	// Revocă refresh token-ul vechi (rotație)
-	if err := service.refreshRepo.RevokeRefreshToken(refreshToken); err != nil {
-		return "", "", err
 	}
 
 	// Blacklist access token-ul vechi — JTI din DB (nu depinde de client)

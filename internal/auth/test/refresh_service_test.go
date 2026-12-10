@@ -23,7 +23,6 @@ func newRepo(t *testing.T) (*auth.Repo, sqlmock.Sqlmock) {
 
 func TestRepo_RefreshTokens(t *testing.T) {
 	repo, mock := newRepo(t)
-	columns := []string{"user_id", "expires_at", "revoked", "access_jti"}
 	future := time.Now().Add(time.Hour)
 
 	mock.ExpectExec("INSERT INTO refresh_tokens").WithArgs(int64(1), "rt", "jti", future).WillReturnResult(sqlmock.NewResult(1, 1))
@@ -31,25 +30,22 @@ func TestRepo_RefreshTokens(t *testing.T) {
 		t.Errorf("StoreRefreshToken: %v", err)
 	}
 
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-		WillReturnRows(sqlmock.NewRows(columns).AddRow(int64(1), future, false, "jti"))
-	userID, jti, err := repo.ValidateRefreshToken("rt")
+	// T95: verificarea și revocarea sunt un singur UPDATE condiționat
+	consume := `UPDATE refresh_tokens SET revoked = TRUE\s+WHERE token = \$1 AND revoked = FALSE AND expires_at > NOW\(\)`
+	mock.ExpectQuery(consume).WithArgs("rt").
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "access_jti"}).AddRow(int64(1), "jti"))
+	userID, jti, err := repo.ConsumeRefreshToken("rt")
 	if err != nil || userID != 1 || jti != "jti" {
-		t.Errorf("ValidateRefreshToken: %v, %d, %q", err, userID, jti)
+		t.Errorf("ConsumeRefreshToken: %v, %d, %q", err, userID, jti)
 	}
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-		WillReturnRows(sqlmock.NewRows(columns).AddRow(int64(1), future, true, nil))
-	if _, _, err := repo.ValidateRefreshToken("rt"); err == nil {
-		t.Error("token revocat trebuie respins")
+	// revocat, expirat, inexistent sau deja folosit de o cerere paralelă: niciun rând
+	mock.ExpectQuery(consume).WithArgs("rt").WillReturnError(sql.ErrNoRows)
+	if _, _, err := repo.ConsumeRefreshToken("rt"); err == nil {
+		t.Error("token-ul fără rând activ trebuie respins")
 	}
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-		WillReturnRows(sqlmock.NewRows(columns).AddRow(int64(1), time.Now().Add(-time.Hour), false, "jti"))
-	if _, _, err := repo.ValidateRefreshToken("rt"); err == nil {
-		t.Error("token expirat trebuie respins")
-	}
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").WillReturnError(sql.ErrNoRows)
-	if _, _, err := repo.ValidateRefreshToken("rt"); err == nil {
-		t.Error("token inexistent trebuie respins")
+	mock.ExpectQuery(consume).WithArgs("rt").WillReturnError(errors.New("db down"))
+	if _, _, err := repo.ConsumeRefreshToken("rt"); err == nil || err.Error() != "db down" {
+		t.Errorf("eroarea bazei trebuie propagată: %v", err)
 	}
 
 	mock.ExpectExec("UPDATE refresh_tokens SET revoked = TRUE WHERE token").WillReturnResult(sqlmock.NewResult(0, 1))

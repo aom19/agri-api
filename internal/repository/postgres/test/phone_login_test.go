@@ -61,7 +61,7 @@ func TestPhoneLogin_OperatorWithOnlyNameAndPhone(t *testing.T) {
 	if _, err := operators.SetTemporaryPassword(gheorghe.ID, "Provizoriu2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := refreshTokens.ValidateRefreshToken(session.RefreshToken); err == nil {
+	if _, _, err := refreshTokens.ConsumeRefreshToken(session.RefreshToken); err == nil {
 		t.Error("sesiunea veche trebuie închisă")
 	}
 	if _, err := logins.LoginByPhone("0744555666", "Provizoriu2"); err != nil {

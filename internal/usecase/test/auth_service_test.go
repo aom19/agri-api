@@ -124,25 +124,22 @@ func TestAuthService_Login(t *testing.T) {
 
 func TestAuthService_RefreshAndLogout(t *testing.T) {
 	svc, users, _, mock := newAuthService(t, nil)
-	refreshColumns := []string{"user_id", "expires_at", "revoked", "access_jti"}
-	future := time.Now().Add(time.Hour)
-
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").WillReturnError(sql.ErrNoRows)
+	refreshColumns := []string{"user_id", "access_jti"}
+	mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WillReturnError(sql.ErrNoRows)
 	if _, _, err := svc.Refresh("invalid", ""); err == nil {
 		t.Error("refresh token invalid trebuie să dea eroare")
 	}
 
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-		WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(9), future, false, "jti"))
+	mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").
+		WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(9), "jti"))
 	if _, _, err := svc.Refresh("token", ""); err == nil {
 		t.Error("utilizator inexistent trebuie să dea eroare")
 	}
 
 	oldAccess, _ := svc.JWTService().GenerateAccess("1", 1, "admin", "Admin")
 	for _, accessToken := range []string{oldAccess, ""} {
-		mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-			WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(1), future, false, "jti-vechi"))
-		mock.ExpectExec("UPDATE refresh_tokens SET revoked = TRUE WHERE token").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").
+			WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(1), "jti-vechi"))
 		mock.ExpectExec("INSERT INTO refresh_tokens").WillReturnResult(sqlmock.NewResult(1, 1))
 		newAccess, newRefresh, err := svc.Refresh("token", accessToken)
 		if err != nil || newAccess == "" || newRefresh == "" {
@@ -150,15 +147,13 @@ func TestAuthService_RefreshAndLogout(t *testing.T) {
 		}
 	}
 
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-		WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(1), future, false, "jti-vechi"))
-	mock.ExpectExec("UPDATE refresh_tokens SET revoked = TRUE WHERE token").WillReturnError(errors.New("db down"))
+	mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WillReturnError(errors.New("db down"))
 	if _, _, err := svc.Refresh("token", ""); err == nil {
 		t.Error("eroarea la revocare trebuie propagată")
 	}
 
-	mock.ExpectQuery("SELECT user_id, expires_at, revoked, access_jti FROM refresh_tokens").
-		WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(1), future, false, "jti-vechi"))
+	mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").
+		WillReturnRows(sqlmock.NewRows(refreshColumns).AddRow(int64(1), "jti-vechi"))
 	users.getByID = func(int64) (*domain.User, error) { return nil, errors.New("db down") }
 	if _, _, err := svc.Refresh("token", ""); err == nil {
 		t.Error("eroarea de citire a utilizatorului trebuie propagată")
