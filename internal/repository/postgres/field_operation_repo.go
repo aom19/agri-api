@@ -553,13 +553,15 @@ func (repo *FieldOperationRepo) MarkStarted(id int64, at time.Time, by *int64) e
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`
+	// doar o lucrare încă activă: o pornire care ajunge după finalizare n-o readuce în lucru (T96)
+	res, err := tx.Exec(`
 		UPDATE field_operations SET
 			status          = $1,
 			actual_start_at = COALESCE(actual_start_at, $2),
 			updated_at      = NOW()
-		WHERE id = $3 AND deleted_at IS NULL
-	`, domain.FieldOperationStatusInProgress, at, id); err != nil {
+		WHERE id = $3 AND deleted_at IS NULL AND status IN ($4, $1)
+	`, domain.FieldOperationStatusInProgress, at, id, domain.FieldOperationStatusPlanned)
+	if err := requireActiveRow(res, err); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`
@@ -588,19 +590,39 @@ func (repo *FieldOperationRepo) Complete(tx *sql.Tx, id int64, completion domain
 			completion_notes  = $5,
 			progress_percent  = 100,
 			updated_at        = NOW()
-		WHERE id = $6 AND deleted_at IS NULL
+		WHERE id = $6 AND deleted_at IS NULL AND status IN ($7, $8)
 	`
-	if _, err := tx.Exec(query,
+	// condiția pe status e verificarea care contează (T96): Postgres blochează rândul, iar a doua
+	// finalizare simultană așteaptă commit-ul primei și apoi nu mai găsește lucrarea activă
+	res, err := tx.Exec(query,
 		domain.FieldOperationStatusCompleted,
 		at,
 		completion.AreaCompletedHa,
 		completion.MachineHours,
 		completion.Notes,
 		id,
-	); err != nil {
+		domain.FieldOperationStatusPlanned,
+		domain.FieldOperationStatusInProgress,
+	)
+	if err := requireActiveRow(res, err); err != nil {
 		return err
 	}
 	return closeSessionsOnCompletion(tx, id, at)
+}
+
+// requireActiveRow întoarce ErrFieldOperationNotActive când actualizarea n-a găsit lucrarea activă.
+func requireActiveRow(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return repository.ErrFieldOperationNotActive
+	}
+	return nil
 }
 
 // closeSessionsOnCompletion închide ziua de lucru deschisă la 100%. O lucrare finalizată fără

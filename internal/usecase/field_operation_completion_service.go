@@ -72,11 +72,8 @@ func (service *FieldOperationCompletionService) complete(
 	if existing == nil {
 		return nil, ErrFieldOperationNotFound
 	}
-	if existing.Status == string(domain.FieldOperationStatusCompleted) {
-		return nil, fmt.Errorf("%w: este deja finalizată", ErrFieldOperationNotCompletable)
-	}
-	if existing.Status == string(domain.FieldOperationStatusCanceled) {
-		return nil, fmt.Errorf("%w: este anulată", ErrFieldOperationNotCompletable)
+	if err := ensureCompletable(existing.Status); err != nil {
+		return nil, err
 	}
 	if err := validateCompletion(completion); err != nil {
 		return nil, err
@@ -116,6 +113,10 @@ func (service *FieldOperationCompletionService) complete(
 	defer func() { _ = tx.Rollback() }()
 
 	if err := service.ops.Complete(tx, existing.ID, completion, endAt); err != nil {
+		if errors.Is(err, repository.ErrFieldOperationNotActive) {
+			// altă finalizare (sau o anulare) a ajuns înaintea acesteia: nimic nu se scade (T96)
+			return nil, service.notActiveAnymore(reload)
+		}
 		return nil, err
 	}
 	// contorul utilajelor crește cu orele din zilele de lucru de după ultima citire de pe bord
@@ -383,4 +384,30 @@ func (service *FieldOperationCompletionService) estimate(existing *dto.FieldOper
 		AreaHa: operationArea(existing, areaCompleted),
 		Items:  items,
 	}, nil
+}
+
+// ensureCompletable refuză finalizarea unei lucrări deja finalizate sau anulate.
+func ensureCompletable(status string) error {
+	switch status {
+	case string(domain.FieldOperationStatusCompleted):
+		return fmt.Errorf("%w: este deja finalizată", ErrFieldOperationNotCompletable)
+	case string(domain.FieldOperationStatusCanceled):
+		return fmt.Errorf("%w: este anulată", ErrFieldOperationNotCompletable)
+	}
+	return nil
+}
+
+// notActiveAnymore explică de ce lucrarea nu mai poate fi finalizată, după statusul ei de acum.
+func (service *FieldOperationCompletionService) notActiveAnymore(reload func() (*dto.FieldOperationResponse, error)) error {
+	current, err := reload()
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return ErrFieldOperationNotFound
+	}
+	if err := ensureCompletable(current.Status); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrFieldOperationNotCompletable, repository.ErrFieldOperationNotActive)
 }
