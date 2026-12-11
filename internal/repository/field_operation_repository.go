@@ -15,6 +15,10 @@ var ErrCrewDuplicate = errors.New("același operator, utilaj sau echipament apar
 // sau ștearsă între timp), deci nu mai poate fi pornită sau finalizată (T96).
 var ErrFieldOperationNotActive = errors.New("lucrarea nu mai este planificată sau în lucru")
 
+// ErrFieldOperationNotDeletable: lucrarea a fost pornită sau finalizată ori are consum din stoc,
+// deci ștergerea ei ar lăsa stocul și rapoartele nepotrivite (T98).
+var ErrFieldOperationNotDeletable = errors.New("doar o lucrare planificată sau anulată, fără consum din stoc, se poate șterge")
+
 // FieldOperationSort este ordonarea listei de lucrări.
 type FieldOperationSort string
 

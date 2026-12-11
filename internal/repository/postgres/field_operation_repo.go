@@ -462,10 +462,26 @@ func (repo *FieldOperationRepo) UpdateStatus(id int64, status domain.FieldOperat
 	return err
 }
 
+// Delete șterge (soft) doar o lucrare planificată sau anulată, fără mișcări de stoc (T98). Condiția
+// e în aceeași actualizare: o finalizare care ajunge în paralel blochează rândul, iar ștergerea
+// vede apoi statusul nou și nu mai șterge nimic.
 func (repo *FieldOperationRepo) Delete(id int64) error {
-	_, err := repo.db.Exec(
-		`UPDATE field_operations SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, id)
-	return err
+	res, err := repo.db.Exec(`
+		UPDATE field_operations SET deleted_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL AND status IN ($2, $3)
+		  AND NOT EXISTS (SELECT 1 FROM stock_movements WHERE field_operation_id = $1)`,
+		id, domain.FieldOperationStatusPlanned, domain.FieldOperationStatusCanceled)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return repository.ErrFieldOperationNotDeletable
+	}
+	return nil
 }
 
 // GetOverdueInProgress returnează lucrările în lucru ale căror ore lucrate (zilele de lucru, T60)

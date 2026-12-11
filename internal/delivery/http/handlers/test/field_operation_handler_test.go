@@ -254,10 +254,16 @@ func TestFieldOperationHandler_CRUD(t *testing.T) {
 		t.Errorf("editare inexistentă: %d", rec.Code)
 	}
 
-	if rec := do(t, r, http.MethodDelete, "/ops/3", ""); rec.Code != http.StatusNoContent {
+	// T98: o lucrare pornită sau finalizată are consum și ore; nu se șterge
+	for _, path := range []string{"/ops/2", "/ops/3"} {
+		if rec := do(t, r, http.MethodDelete, path, ""); rec.Code != http.StatusConflict {
+			t.Errorf("ștergerea lucrării %s pornite sau finalizate: %d", path, rec.Code)
+		}
+	}
+	if rec := do(t, r, http.MethodDelete, "/ops/1", ""); rec.Code != http.StatusNoContent {
 		t.Errorf("ștergere: %d", rec.Code)
 	}
-	for path, want := range map[string]int{"/ops/x": 400, "/ops/3": 404} {
+	for path, want := range map[string]int{"/ops/x": 400, "/ops/1": 404} {
 		if rec := do(t, r, http.MethodDelete, path, ""); rec.Code != want {
 			t.Errorf("DELETE %s: vreau %d, am %d", path, want, rec.Code)
 		}

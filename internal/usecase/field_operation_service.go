@@ -488,7 +488,33 @@ func (s *FieldOperationService) Delete(id int64) error {
 	if existing == nil {
 		return ErrFieldOperationNotFound
 	}
-	return s.repo.Delete(id)
+	if !isDeletableStatus(existing.Status) {
+		return ErrFieldOperationNotDeletable
+	}
+	if err := s.repo.Delete(id); err != nil {
+		if errors.Is(err, repository.ErrFieldOperationNotDeletable) {
+			// ștearsă de altcineva între timp, sau pornită, finalizată ori cu consum (T98)
+			current, getErr := s.repo.GetByID(id)
+			if getErr != nil {
+				return getErr
+			}
+			if current == nil {
+				return ErrFieldOperationNotFound
+			}
+			return ErrFieldOperationNotDeletable
+		}
+		return err
+	}
+	return nil
+}
+
+// ErrFieldOperationNotDeletable: o lucrare pornită sau finalizată are ore lucrate, consum și cost în
+// rapoarte; ștergerea ei ar lăsa stocul scăzut fără lucrarea care l-a folosit (T98).
+var ErrFieldOperationNotDeletable = errors.New("doar o lucrare planificată sau anulată se poate șterge; una pornită sau finalizată are consum și ore înregistrate (corecțiile de stoc se fac din Stocuri)")
+
+// isDeletableStatus: doar lucrările care n-au fost pornite (planificate sau anulate) se pot șterge.
+func isDeletableStatus(status string) bool {
+	return status == string(domain.FieldOperationStatusPlanned) || status == string(domain.FieldOperationStatusCanceled)
 }
 
 func (s *FieldOperationService) validate(input *domain.FieldOperation) error {
