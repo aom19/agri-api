@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"agri-api/internal/repository"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -228,6 +230,7 @@ func (h *MachineHandler) Update(c *gin.Context) {
 // @Security     BearerAuth
 // @Param        id path int true "ID mașină"
 // @Success      200 {object} object{message=string}
+// @Failure      409 {object} object{error=string} "folosită în lucrări planificate sau în lucru"
 // @Failure      500 {object} object{error=string}
 // @Router       /machines/{id} [delete]
 func (h *MachineHandler) Delete(c *gin.Context) {
@@ -239,6 +242,11 @@ func (h *MachineHandler) Delete(c *gin.Context) {
 	}
 	err = h.service.DeleteMachine(machineID)
 	if err != nil {
+		var inUse *repository.InUseError
+		if errors.As(err, &inUse) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete machine"})
 		return
 	}

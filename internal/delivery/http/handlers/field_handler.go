@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
 	"encoding/json"
 	"errors"
@@ -220,6 +221,11 @@ func (h *FieldHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 	field, _ := h.service.GetFieldByID(id)
 	if err := h.service.DeleteField(id); err != nil {
+		var inUse *repository.InUseError
+		if errors.As(err, &inUse) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
