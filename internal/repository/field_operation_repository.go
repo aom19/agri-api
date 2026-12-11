@@ -11,6 +11,10 @@ import (
 // ErrCrewDuplicate: același operator, utilaj sau echipament apare în două echipaje ale lucrării.
 var ErrCrewDuplicate = errors.New("același operator, utilaj sau echipament apare în două echipaje ale lucrării")
 
+// ErrFieldOperationNotActive: lucrarea nu mai e planificată sau în lucru (a fost finalizată, anulată
+// sau ștearsă între timp), deci nu mai poate fi pornită sau finalizată (T96).
+var ErrFieldOperationNotActive = errors.New("lucrarea nu mai este planificată sau în lucru")
+
 // FieldOperationSort este ordonarea listei de lucrări.
 type FieldOperationSort string
 

@@ -267,7 +267,14 @@ func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, acto
 	if err := s.ensureResourcesFree(existing.ID, savedCrewResources(existing)); err != nil {
 		return err
 	}
-	return s.repo.MarkStarted(existing.ID, at, actorID)
+	if err := s.repo.MarkStarted(existing.ID, at, actorID); err != nil {
+		if errors.Is(err, repository.ErrFieldOperationNotActive) {
+			// a fost finalizată sau anulată între citire și pornire (T96)
+			return ErrFieldOperationCannotStart
+		}
+		return err
+	}
+	return nil
 }
 
 // isWorkingNow: lucrarea e în lucru și are ziua de lucru deschisă.
