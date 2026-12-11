@@ -9,8 +9,23 @@ import (
 )
 
 type UserService struct {
-	users repository.UserRepository
-	roles repository.RoleRepository
+	users    repository.UserRepository
+	roles    repository.RoleRepository
+	sessions SessionRevoker
+}
+
+// WithSessionRevoker închide sesiunile contului la dezactivare (T100); fără el, contul dezactivat
+// mai lucrează până îi expiră access token-ul.
+func (s *UserService) WithSessionRevoker(sessions SessionRevoker) *UserService {
+	s.sessions = sessions
+	return s
+}
+
+// closeSessions deconectează imediat contul dezactivat sau arhivat.
+func (s *UserService) closeSessions(id int64) {
+	if s.sessions != nil {
+		s.sessions.RevokeAllSessions(id)
+	}
 }
 
 func NewUserService(users repository.UserRepository, roles repository.RoleRepository) *UserService {
@@ -172,7 +187,11 @@ func (s *UserService) DeleteUser(id int64) error {
 	if user == nil {
 		return errors.New("user not found")
 	}
-	return s.users.Delete(id)
+	if err := s.users.Delete(id); err != nil {
+		return err
+	}
+	s.closeSessions(id)
+	return nil
 }
 
 func (s *UserService) DisableUsers(id int64) error {
@@ -183,7 +202,11 @@ func (s *UserService) DisableUsers(id int64) error {
 	if user == nil {
 		return errors.New("user not found")
 	}
-	return s.users.Disable(id)
+	if err := s.users.Disable(id); err != nil {
+		return err
+	}
+	s.closeSessions(id)
+	return nil
 }
 
 func (s *UserService) EnableUsers(id int64) error {

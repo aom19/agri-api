@@ -211,7 +211,9 @@ func main() {
 
 	authService := usecase.NewAuthService(userRepo, rbacRepo, jwtService, refreshRepo, blacklist, emailService, cfg.ClientOrigin)
 	rbacService := usecase.NewRBACService(rbacRepo, rbacRepo, userRepo, jwtService, refreshRepo, blacklist)
-	userService := usecase.NewUserService(userRepo, rbacRepo)
+	userService := usecase.NewUserService(userRepo, rbacRepo).WithSessionRevoker(authService)
+	// dezactivarea unui operator îl deconectează imediat (T100)
+	operatorService.WithSessionRevoker(authService)
 
 	// 6. Profile service
 	uploadDir := "uploads/avatars"
