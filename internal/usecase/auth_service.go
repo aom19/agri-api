@@ -66,6 +66,17 @@ func (service *AuthService) issueSession(user *domain.User) (string, string, err
 	return access, refresh, nil
 }
 
+// SessionRevoker închide toate sesiunile unui cont: refresh token-urile se revocă, iar access
+// token-urile lor încă valabile intră în blacklist, deci următoarea cerere primește 401 (T100).
+type SessionRevoker interface {
+	RevokeAllSessions(userID int64)
+}
+
+// RevokeAllSessions e revokeAllSessions pentru celelalte servicii (dezactivarea contului, T100).
+func (service *AuthService) RevokeAllSessions(userID int64) {
+	service.revokeAllSessions(userID)
+}
+
 // revokeAllSessions revocă toate sesiunile contului și blacklistează access token-urile lor.
 func (service *AuthService) revokeAllSessions(userID int64) {
 	oldJTIs, _ := service.refreshRepo.RevokeAllUserSessions(userID)

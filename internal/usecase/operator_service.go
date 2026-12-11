@@ -19,6 +19,13 @@ var (
 // OperatorService gestionează operatorii: utilizatori cu rolul `operator`, cu profilul lor.
 type OperatorService struct {
 	operatorRepo repository.OperatorRepository
+	sessions     SessionRevoker
+}
+
+// WithSessionRevoker închide sesiunile operatorului la dezactivare (T100).
+func (operatorService *OperatorService) WithSessionRevoker(sessions SessionRevoker) *OperatorService {
+	operatorService.sessions = sessions
+	return operatorService
 }
 
 func NewOperatorService(operatorRepo repository.OperatorRepository) *OperatorService {
@@ -136,6 +143,10 @@ func (operatorService *OperatorService) setActive(id int64, active bool) (*domai
 	}
 	if err := operatorService.operatorRepo.SetActive(id, active); err != nil {
 		return nil, err
+	}
+	// contul dezactivat iese imediat din aplicație, de pe toate dispozitivele (T100)
+	if !active && operatorService.sessions != nil {
+		operatorService.sessions.RevokeAllSessions(id)
 	}
 	return operatorService.operatorRepo.GetByID(id)
 }
