@@ -614,8 +614,20 @@ func (s *FieldOperationService) validateActiveReferences(input *domain.FieldOper
 	if len(archived) > 0 {
 		return fmt.Errorf("%w: %s", ErrFieldOperationArchivedReference, strings.Join(archived, ", "))
 	}
+	// doar operatorii adăugați acum: o lucrare veche cu alt cont în echipaj rămâne editabilă
+	notOperators, err := s.repo.NonOperators(refs.OperatorIDs)
+	if err != nil {
+		return err
+	}
+	if len(notOperators) > 0 {
+		return fmt.Errorf("%w; nu sunt operatori: %s", ErrFieldOperationNotOperator, strings.Join(notOperators, ", "))
+	}
 	return nil
 }
+
+// ErrFieldOperationNotOperator: în echipaje intră doar conturile cu rolul operator (T101). Interfața
+// oferă doar operatori, dar API-ul primea orice cont (ex. managerul).
+var ErrFieldOperationNotOperator = errors.New("în echipaje se pot pune doar utilizatori cu rolul de operator")
 
 // changedID întoarce id-ul nou doar dacă diferă de cel existent.
 func changedID(next, current *int64) *int64 {

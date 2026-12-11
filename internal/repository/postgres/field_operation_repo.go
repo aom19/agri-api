@@ -702,6 +702,34 @@ func (repo *FieldOperationRepo) ArchivedReferences(refs repository.FieldOperatio
 	return archived, rows.Err()
 }
 
+// NonOperators: în echipaje intră doar conturile cu rolul operator (T101).
+func (repo *FieldOperationRepo) NonOperators(ids []int64) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := repo.db.Query(`
+		SELECT CASE WHEN u.id IS NULL THEN 'utilizatorul #' || x.id ELSE `+userNameExpr("u", "up")+` END
+		FROM unnest($1::bigint[]) AS x(id)
+		LEFT JOIN users u ON u.id = x.id
+		LEFT JOIN roles r ON r.id = u.role_id
+		LEFT JOIN user_profiles up ON up.user_id = u.id
+		WHERE r.code IS DISTINCT FROM 'operator'
+		ORDER BY 1`, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
 func (repo *FieldOperationRepo) GetTemplateOperationType(templateID int64) (domain.OperationType, error) {
 	var t domain.OperationType
 	err := repo.db.QueryRow(`SELECT operation_type FROM operation_templates WHERE id = $1`, templateID).Scan(&t)

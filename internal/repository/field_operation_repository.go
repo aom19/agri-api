@@ -111,6 +111,9 @@ type FieldOperationRepository interface {
 	// ArchivedReferences întoarce, dintre terenul, template-ul, mașinile, echipamentele și
 	// operatorii dați, pe cei șterși (arhivați).
 	ArchivedReferences(refs FieldOperationReferences) ([]string, error)
+	// NonOperators întoarce numele celor din ids care nu sunt conturi cu rolul operator (T101);
+	// un id inexistent apare ca „utilizatorul #id”.
+	NonOperators(ids []int64) ([]string, error)
 	// GetTemplateOperationType returnează tipul template-ului (gol = template inexistent).
 	GetTemplateOperationType(templateID int64) (domain.OperationType, error)
 	// GetTemplateResources returnează normele de consum ale șablonului (resurse + prețuri).
