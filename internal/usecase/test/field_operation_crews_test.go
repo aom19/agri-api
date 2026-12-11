@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"agri-api/internal/domain"
 	"agri-api/internal/dto"
@@ -88,10 +89,9 @@ func TestFieldOperationService_UpdateKeepsSavedCrews(t *testing.T) {
 		t.Errorf("Ana în două echipaje: %v", err)
 	}
 
-	// un tractor nou pe transport: doar el se verifică la „șters”; în lucru, toate resursele
+	// un tractor nou pe transport: doar el se verifică la „șters”
 	input := &domain.FieldOperation{
 		FieldID: "f", OperationType: domain.OperationTypeHarvesting, MachineID: ptr(int64(4)), OperatorID: ptr(int64(7)),
-		Status: domain.FieldOperationStatusInProgress,
 		SupportCrews: &[]domain.FieldOperationCrew{
 			{ID: 50, Role: domain.CrewRoleTransport, MachineID: ptr(int64(5)), OperatorID: ptr(int64(8))},
 			{Role: domain.CrewRoleTransport, MachineID: ptr(int64(6))},
@@ -103,7 +103,17 @@ func TestFieldOperationService_UpdateKeepsSavedCrews(t *testing.T) {
 	if len(archivedAsked.MachineIDs) != 1 || archivedAsked.MachineIDs[0] != 6 || len(archivedAsked.OperatorIDs) != 0 {
 		t.Errorf("doar ce s-a adăugat se verifică: %+v", archivedAsked)
 	}
-	if len(busyAsked.MachineIDs) != 3 || len(busyAsked.OperatorIDs) != 2 {
+	// editarea unei lucrări planificate nu verifică resursele ocupate (T97: nu poate porni din formular)
+	if len(busyAsked.MachineIDs) != 0 || len(busyAsked.OperatorIDs) != 0 {
+		t.Errorf("editarea nu pornește lucrarea: %+v", busyAsked)
+	}
+
+	// la pornire se verifică resursele tuturor echipajelor salvate
+	repo.markStarted = func(int64, time.Time) error { return nil }
+	if _, err := svc.Start(1, nil); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if len(busyAsked.MachineIDs) != 2 || len(busyAsked.OperatorIDs) != 2 {
 		t.Errorf("toate resursele echipajelor sunt verificate la pornire: %+v", busyAsked)
 	}
 }
