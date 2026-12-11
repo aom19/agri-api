@@ -297,6 +297,14 @@ type fieldRepoMock struct {
 	delete  func(string) error
 	createMany func([]domain.Field) error
 	existingCadastral []string
+	existingNames     func([]string, string) ([]string, error)
+}
+
+func (m *fieldRepoMock) ExistingNames(names []string, exceptID string) ([]string, error) {
+	if m.existingNames != nil {
+		return m.existingNames(names, exceptID)
+	}
+	return nil, nil
 }
 
 func (m *fieldRepoMock) CreateMany(fields []domain.Field) error {

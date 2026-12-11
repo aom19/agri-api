@@ -1,6 +1,10 @@
 package repository
 
-import "agri-api/internal/domain"
+import (
+	"errors"
+
+	"agri-api/internal/domain"
+)
 
 type FieldRepository interface {
 	Create(field *domain.Field) error
@@ -14,4 +18,10 @@ type FieldRepository interface {
 	CreateMany(fields []domain.Field) error
 	// ExistingCadastralNumbers întoarce numerele cadastrale din listă folosite de terenuri existente.
 	ExistingCadastralNumbers(numbers []string) ([]string, error)
+	// ExistingNames întoarce numele terenurilor active care se potrivesc cu cele date, fără
+	// diferențe de majuscule sau spații la capete (T106); exceptID e terenul editat ("" la creare).
+	ExistingNames(names []string, exceptID string) ([]string, error)
 }
+
+// ErrFieldNameTaken: alt teren activ are deja numele (indexul unic, la două salvări simultane).
+var ErrFieldNameTaken = errors.New("numele terenului e deja folosit")

@@ -2,9 +2,12 @@ package postgres
 
 import (
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/lib/pq"
 )
@@ -24,7 +27,7 @@ func (repo *FieldRepo) Create(field *domain.Field) error {
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at, updated_at`
 
-	return wrapUnique(repo.db.QueryRow(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
+	return wrapFieldUnique(repo.db.QueryRow(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
 		&field.ID,
 		&field.CreatedAt,
 		&field.UpdatedAt,
@@ -118,7 +121,7 @@ func (repo *FieldRepo) Update(id string, field *domain.Field) error {
 		WHERE id = $5 AND deleted_at IS NULL`
 
 	_, err := repo.db.Exec(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry), id)
-	return wrapUnique(err)
+	return wrapFieldUnique(err)
 }
 
 func (repo *FieldRepo) CreateMany(fields []domain.Field) error {
@@ -139,10 +142,49 @@ func (repo *FieldRepo) CreateMany(fields []domain.Field) error {
 		field := &fields[i]
 		if err := stmt.QueryRow(field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry)).Scan(
 			&field.ID, &field.CreatedAt, &field.UpdatedAt); err != nil {
-			return err
+			return wrapFieldUnique(err)
 		}
 	}
 	return tx.Commit()
+}
+
+// activeNameIndex e indexul unic pe numele terenurilor active (migrația 000082, T106).
+const activeNameIndex = "idx_fields_active_name_unique"
+
+// wrapFieldUnique deosebește numele dublat de numărul cadastral dublat.
+func wrapFieldUnique(err error) error {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23505" && pqErr.Constraint == activeNameIndex {
+		return repository.ErrFieldNameTaken
+	}
+	return wrapUnique(err)
+}
+
+func (repo *FieldRepo) ExistingNames(names []string, exceptID string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	keys := make([]string, len(names))
+	for i, name := range names {
+		keys[i] = strings.ToLower(strings.TrimSpace(name))
+	}
+	rows, err := repo.db.Query(`
+		SELECT name FROM fields
+		WHERE deleted_at IS NULL AND LOWER(BTRIM(name)) = ANY($1) AND id::text <> $2
+		ORDER BY name`, pq.Array(keys), exceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		found = append(found, name)
+	}
+	return found, rows.Err()
 }
 
 func (repo *FieldRepo) ExistingCadastralNumbers(numbers []string) ([]string, error) {
