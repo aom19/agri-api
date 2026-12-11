@@ -122,13 +122,31 @@ func (s *FieldOperationService) prepareCreate(input *domain.FieldOperation) erro
 	if input.Status == "" {
 		input.Status = domain.FieldOperationStatusPlanned
 	}
-	if input.Status == domain.FieldOperationStatusInProgress {
-		if err := s.ensureResourcesFree(0, crewResources(input, nil)); err != nil {
-			return err
-		}
+	// o lucrare nouă e planificată: pornirea și finalizarea au butoanele lor (T97)
+	if input.Status != domain.FieldOperationStatusPlanned {
+		return ErrFieldOperationStatusChange
 	}
 	input.Notes = strings.TrimSpace(input.Notes)
 	return nil
+}
+
+// ErrFieldOperationStatusChange: din formular statusul se schimbă doar între planificată și
+// anulată (T97). Pornirea și finalizarea trec prin acțiunile lor, care scad stocul, înregistrează
+// orele reale și combustibilul; altfel lucrarea ar apărea finalizată fără consum.
+var ErrFieldOperationStatusChange = errors.New("pornirea și finalizarea se fac din butoanele lucrării; din formular lucrarea poate fi doar planificată sau anulată")
+
+// checkFormStatusChange permite statusul neschimbat și trecerea între planificată și anulată.
+func checkFormStatusChange(current string, next domain.FieldOperationStatus) error {
+	if string(next) == current {
+		return nil
+	}
+	editable := func(status string) bool {
+		return status == string(domain.FieldOperationStatusPlanned) || status == string(domain.FieldOperationStatusCanceled)
+	}
+	if editable(current) && editable(string(next)) {
+		return nil
+	}
+	return ErrFieldOperationStatusChange
 }
 
 // MaxFieldOperationBatch limitează câte lucrări se creează deodată (T58).
@@ -201,11 +219,8 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 	if input.Status == "" {
 		input.Status = domain.FieldOperationStatus(existing.Status)
 	}
-	// trecerea în lucru din formular are aceeași regulă ca pornirea
-	if input.Status == domain.FieldOperationStatusInProgress && existing.Status != string(domain.FieldOperationStatusInProgress) {
-		if err := s.ensureResourcesFree(id, crewResources(input, existing)); err != nil {
-			return nil, err
-		}
+	if err := checkFormStatusChange(existing.Status, input.Status); err != nil {
+		return nil, err
 	}
 	input.Notes = strings.TrimSpace(input.Notes)
 

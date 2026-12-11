@@ -272,16 +272,8 @@ func TestFieldOperationService_StartBlockedByBusyResources(t *testing.T) {
 		t.Errorf("căutarea trebuie să excludă lucrarea și să trimită resursele ei: %+v", asked)
 	}
 
-	// trecerea în lucru din formular are aceeași regulă
-	input := &domain.FieldOperation{FieldID: "f", OperationType: domain.OperationTypeSoilPreparation, OperatorID: ptr(int64(7)), Status: domain.FieldOperationStatusInProgress}
-	if _, err := svc.Update(1, input); !errors.Is(err, usecase.ErrFieldOperationResourceBusy) {
-		t.Errorf("update în lucru cu resurse ocupate: %v", err)
-	}
-	if _, err := svc.Create(input); !errors.Is(err, usecase.ErrFieldOperationResourceBusy) {
-		t.Errorf("creare direct în lucru cu resurse ocupate: %v", err)
-	}
 	// o lucrare doar planificată se salvează oricum (suprapunerea e doar avertisment)
-	input.Status = domain.FieldOperationStatusPlanned
+	input := &domain.FieldOperation{FieldID: "f", OperationType: domain.OperationTypeSoilPreparation, OperatorID: ptr(int64(7)), Status: domain.FieldOperationStatusPlanned}
 	if _, err := svc.Update(1, input); err != nil {
 		t.Errorf("planificarea nu e blocată: %v", err)
 	}
