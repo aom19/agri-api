@@ -144,10 +144,18 @@ func (implementRepo *ImplementRepo) Update(id int64, implement *domain.Implement
 	return err
 }
 
-// Delete sterge un utilaj agricol existent
+// Delete arhivează echipamentul, dar nu cât e în lucrări planificate sau în lucru (T99).
 func (implementRepo *ImplementRepo) Delete(id int64) error {
-	_, err := implementRepo.db.Exec("UPDATE implements SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL", id)
-	return err
+	return archiveUnlessInUse(implementRepo.db,
+		`SELECT 1 FROM implements WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		`UPDATE implements SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`,
+		id, func(tx *sql.Tx) error {
+			n, err := countActiveOperations(tx, "implement_id", id)
+			if err != nil || n == 0 {
+				return err
+			}
+			return inUseByOperations("Echipamentul", "echipament", n)
+		})
 }
 
 // Activate activeaza un utilaj agricol existent

@@ -176,7 +176,25 @@ func nullableJSON(raw json.RawMessage) interface{} {
 	return []byte(raw)
 }
 
+// Delete arhivează terenul, dar nu cât are lucrări planificate sau în lucru ori culturi deschise
+// (T99): lucrările ar rămâne pe un teren arhivat, iar cultura n-ar mai putea fi închisă.
 func (repo *FieldRepo) Delete(id string) error {
-	_, err := repo.db.Exec(`UPDATE fields SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, id)
-	return err
+	return archiveUnlessInUse(repo.db,
+		`SELECT 1 FROM fields WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		`UPDATE fields SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`,
+		id, func(tx *sql.Tx) error {
+			var operations, openCrops int
+			if err := tx.QueryRow(`
+				SELECT
+					(SELECT COUNT(*) FROM field_operations
+					 WHERE field_id = $1 AND deleted_at IS NULL AND status IN `+activeOperationStatuses+`),
+					(SELECT COUNT(*) FROM field_crops WHERE field_id = $1 AND status = 'open')`,
+				id).Scan(&operations, &openCrops); err != nil {
+				return err
+			}
+			if operations == 0 && openCrops == 0 {
+				return nil
+			}
+			return fieldInUse(operations, openCrops)
+		})
 }

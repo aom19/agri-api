@@ -322,6 +322,8 @@ Ce e referit de istoricul lucrărilor se arhivează; restul se șterge definitiv
 | Utilizatori și operatori | Arhivare, care e și dezactivarea; contul se poate reactiva | La fel; e-mailul rămâne al contului |
 | Sezoane, culturi, culturi pe terenuri, resurse (și tipurile de resurse, până la T13) | Definitiv, doar fără istoric; altfel API-ul răspunde 400 cu motivul | Nu au nume de păstrat în istoric, dar istoricul lor nu se pierde |
 
+Terenurile, mașinile și echipamentele nu se arhivează cât sunt folosite: o mașină sau un echipament din lucrări planificate sau în lucru (în orice echipaj), un teren cu lucrări planificate sau în lucru ori cu o cultură deschisă. API-ul răspunde 409 cu numărul lucrărilor (și al culturilor) care le țin; lucrările finalizate, anulate sau șterse nu opresc arhivarea (T99). Operațiunile pe teren se șterg doar planificate sau anulate și fără consum din stoc, altfel 409 (T98).
+
 Un element arhivat dispare din liste și nu mai poate fi ales într-o operațiune nouă sau la schimbarea uneia (400). Excepție: conturile dezactivate rămân în listele Utilizatori și Operatori, marcate inactive, ca să poată fi reactivate. În operațiunile vechi rămâne cu numele; o mașină sau un echipament arhivat apare `inactive`, deci lucrarea nu mai pornește cu el. Codul mașinii sau al echipamentului și numărul cadastral al terenului se pot refolosi după arhivare. O operațiune arhivată își păstrează consumul din stoc.
 
 „Istoric” înseamnă, la ștergerea definitivă:

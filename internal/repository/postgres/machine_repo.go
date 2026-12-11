@@ -130,9 +130,19 @@ func (machineRepo *MachineRepo) Update(id int64, machine *domain.Machine) error 
 	return err
 }
 
+// Delete arhivează mașina, dar nu cât e în lucrări planificate sau în lucru (T99): lucrările ar
+// rămâne cu un utilaj care nu mai poate porni.
 func (machineRepo *MachineRepo) Delete(id int64) error {
-	_, err := machineRepo.db.Exec("UPDATE machines SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL", id)
-	return err
+	return archiveUnlessInUse(machineRepo.db,
+		`SELECT 1 FROM machines WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		`UPDATE machines SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL`,
+		id, func(tx *sql.Tx) error {
+			n, err := countActiveOperations(tx, "machine_id", id)
+			if err != nil || n == 0 {
+				return err
+			}
+			return inUseByOperations("Utilajul", "utilaj", n)
+		})
 }
 
 func (machineRepo *MachineRepo) UpdateStatus(tx *sql.Tx, id int64, status domain.AssetStatus) error {

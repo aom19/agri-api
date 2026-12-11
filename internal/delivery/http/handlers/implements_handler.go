@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"agri-api/internal/repository"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -226,6 +228,7 @@ func (h *ImplementHandler) GetAll(c *gin.Context) {
 // @Param        id path int true "ID utilaj agricol"
 // @Success      204 {object} object{}
 // @Failure      404 {object} object{error=string}
+// @Failure      409 {object} object{error=string} "folosit în lucrări planificate sau în lucru"
 // @Router       /implements/{id} [delete]
 func (h *ImplementHandler) Delete(c *gin.Context) {
 	idParam := c.Param("id")
@@ -238,6 +241,11 @@ func (h *ImplementHandler) Delete(c *gin.Context) {
 	implement, _ := h.service.GetImplementByID(id)
 	err = h.service.DeleteImplement(id)
 	if err != nil {
+		var inUse *repository.InUseError
+		if errors.As(err, &inUse) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
