@@ -438,6 +438,7 @@ type fieldOperationRepoMock struct {
 	getAssetCompatibility  func(int64, *int64, *int64) (*domain.AssetCompatibility, error)
 	archivedReferences     func(repository.FieldOperationReferences) ([]string, error)
 	nonOperators           func([]int64) ([]string, error)
+	fieldAreaHa            func(string) (*float64, error)
 	setCrewHours           func(*sql.Tx, int64, int64, float64) error
 	getTemplateType        func(int64) (domain.OperationType, error)
 	updateStatus           func(int64, domain.FieldOperationStatus) error
@@ -510,6 +511,12 @@ func (m *fieldOperationRepoMock) GetAssetCompatibility(templateID int64, machine
 	return &domain.AssetCompatibility{}, nil
 }
 
+func (m *fieldOperationRepoMock) FieldAreaHa(fieldID string) (*float64, error) {
+	if m.fieldAreaHa != nil {
+		return m.fieldAreaHa(fieldID)
+	}
+	return nil, nil
+}
 func (m *fieldOperationRepoMock) NonOperators(ids []int64) ([]string, error) {
 	if m.nonOperators != nil {
 		return m.nonOperators(ids)

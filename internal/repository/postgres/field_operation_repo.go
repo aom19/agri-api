@@ -730,6 +730,19 @@ func (repo *FieldOperationRepo) NonOperators(ids []int64) ([]string, error) {
 	return names, rows.Err()
 }
 
+// FieldAreaHa: limita suprafeței unei lucrări (T105).
+func (repo *FieldOperationRepo) FieldAreaHa(fieldID string) (*float64, error) {
+	var area sql.NullFloat64
+	err := repo.db.QueryRow(`SELECT area_ha FROM fields WHERE id::text = $1`, fieldID).Scan(&area)
+	if err == sql.ErrNoRows || (err == nil && !area.Valid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &area.Float64, nil
+}
+
 func (repo *FieldOperationRepo) GetTemplateOperationType(templateID int64) (domain.OperationType, error) {
 	var t domain.OperationType
 	err := repo.db.QueryRow(`SELECT operation_type FROM operation_templates WHERE id = $1`, templateID).Scan(&t)

@@ -78,6 +78,11 @@ func (service *FieldOperationCompletionService) complete(
 	if err := validateCompletion(completion); err != nil {
 		return nil, err
 	}
+	if completion.AreaCompletedHa != nil {
+		if err := checkAreaWithinField(service.ops, existing.FieldID, *completion.AreaCompletedHa, "realizată"); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrFieldOperationNotCompletable, err)
+		}
+	}
 	crewHours, err := supportCrewHours(existing, completion)
 	if err != nil {
 		return nil, err
