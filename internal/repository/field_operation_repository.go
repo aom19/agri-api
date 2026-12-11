@@ -114,6 +114,8 @@ type FieldOperationRepository interface {
 	// NonOperators întoarce numele celor din ids care nu sunt conturi cu rolul operator (T101);
 	// un id inexistent apare ca „utilizatorul #id”.
 	NonOperators(ids []int64) ([]string, error)
+	// FieldAreaHa este suprafața terenului (T105); nil dacă terenul nu are suprafață sau nu există.
+	FieldAreaHa(fieldID string) (*float64, error)
 	// GetTemplateOperationType returnează tipul template-ului (gol = template inexistent).
 	GetTemplateOperationType(templateID int64) (domain.OperationType, error)
 	// GetTemplateResources returnează normele de consum ale șablonului (resurse + prețuri).

@@ -533,6 +533,11 @@ func (s *FieldOperationService) validate(input *domain.FieldOperation) error {
 	if input.AreaPlannedHa != nil && *input.AreaPlannedHa < 0 {
 		return errors.New("suprafața planificată nu poate fi negativă")
 	}
+	if input.AreaPlannedHa != nil {
+		if err := checkAreaWithinField(s.repo, input.FieldID, *input.AreaPlannedHa, "planificată"); err != nil {
+			return err
+		}
+	}
 	if input.PlannedStartAt != nil && input.PlannedEndAt != nil &&
 		input.PlannedEndAt.Before(*input.PlannedStartAt) {
 		return ErrFieldOperationBadDates

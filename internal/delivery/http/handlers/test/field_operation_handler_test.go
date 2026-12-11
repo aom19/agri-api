@@ -113,6 +113,7 @@ func (r *fieldOpRepoFake) Delete(id int64) error {
 	delete(r.items, id)
 	return nil
 }
+func (r *fieldOpRepoFake) FieldAreaHa(string) (*float64, error) { return nil, nil }
 func (r *fieldOpRepoFake) NonOperators([]int64) ([]string, error) { return nil, nil }
 func (r *fieldOpRepoFake) ArchivedReferences(repository.FieldOperationReferences) ([]string, error) {
 	return nil, nil
