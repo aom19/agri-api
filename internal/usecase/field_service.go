@@ -51,8 +51,11 @@ func (s *FieldService) CreateField(field *domain.Field) (*domain.Field, error) {
 		AreaHa:          field.AreaHa,
 		Geometry:        field.Geometry,
 	}
+	if err := s.ensureNameFree(f.Name, ""); err != nil {
+		return nil, err
+	}
 	if err := s.fieldRepo.Create(f); err != nil {
-		return nil, cadastralTaken(err, f.CadastralNumber)
+		return nil, fieldTaken(err, f)
 	}
 	return f, nil
 }
@@ -73,13 +76,17 @@ func (s *FieldService) UpdateField(id string, field *domain.Field) (*domain.Fiel
 		return nil, errors.New("field not found")
 	}
 
+	if err := s.ensureNameFree(field.Name, id); err != nil {
+		return nil, err
+	}
+
 	existing.Name = field.Name
 	existing.CadastralNumber = field.CadastralNumber
 	existing.AreaHa = field.AreaHa
 	existing.Geometry = field.Geometry
 
 	if err := s.fieldRepo.Update(id, existing); err != nil {
-		return nil, cadastralTaken(err, existing.CadastralNumber)
+		return nil, fieldTaken(err, existing)
 	}
 
 	return s.fieldRepo.GetByID(id)
@@ -92,6 +99,34 @@ func (e *FieldCadastralTakenError) Error() string {
 	return fmt.Sprintf("Există deja un teren cu numărul cadastral %s.", e.Number)
 }
 
+// FieldNameTakenError: alt teren activ are deja numele (T106).
+type FieldNameTakenError struct{ Name string }
+
+func (e *FieldNameTakenError) Error() string {
+	return fmt.Sprintf("Există deja un teren cu numele „%s”.", e.Name)
+}
+
+// ensureNameFree: numele terenului e unic printre terenurile active, fără diferențe de majuscule
+// sau spații (T106); exceptID e terenul editat.
+func (s *FieldService) ensureNameFree(name, exceptID string) error {
+	taken, err := s.fieldRepo.ExistingNames([]string{name}, exceptID)
+	if err != nil {
+		return err
+	}
+	if len(taken) > 0 {
+		return &FieldNameTakenError{Name: taken[0]}
+	}
+	return nil
+}
+
+// fieldTaken traduce încălcarea unei unicități (nume sau număr cadastral) într-o eroare clară.
+func fieldTaken(err error, field *domain.Field) error {
+	if errors.Is(err, repository.ErrFieldNameTaken) {
+		return &FieldNameTakenError{Name: field.Name}
+	}
+	return cadastralTaken(err, field.CadastralNumber)
+}
+
 // cadastralTaken traduce încălcarea unicității numărului cadastral într-o eroare clară.
 func cadastralTaken(err error, number *string) error {
 	if errors.Is(err, repository.ErrDuplicateEntry) && number != nil {
@@ -99,6 +134,10 @@ func cadastralTaken(err error, number *string) error {
 	}
 	return err
 }
+
+// MaxFieldAreaHa: o limită rezonabilă pentru o parcelă (T106); o valoare mai mare e o greșeală de
+// introducere (ex. m² în loc de ha) și ar strica totalurile și consumurile pe hectar.
+const MaxFieldAreaHa = 10000
 
 // MaxFieldImport: câte terenuri se pot importa deodată (T75).
 const MaxFieldImport = 500
@@ -126,6 +165,8 @@ func (s *FieldService) ImportFields(fields []domain.Field) ([]domain.Field, []Fi
 	var problems []FieldImportError
 	seen := map[string]int{}
 	var cadastral []string
+	seenNames := map[string]int{}
+	var names []string
 	for i := range fields {
 		field := &fields[i]
 		if field.CadastralNumber != nil {
@@ -139,6 +180,13 @@ func (s *FieldService) ImportFields(fields []domain.Field) ([]domain.Field, []Fi
 			problems = append(problems, FieldImportError{Index: i, Message: err.Error()})
 			continue
 		}
+		key := fieldNameKey(field.Name)
+		if first, ok := seenNames[key]; ok {
+			problems = append(problems, FieldImportError{Index: i, Message: fmt.Sprintf("numele „%s” apare de două ori în fișier (rândul %d)", field.Name, first+1)})
+			continue
+		}
+		seenNames[key] = i
+		names = append(names, field.Name)
 		if field.CadastralNumber == nil {
 			continue
 		}
@@ -157,6 +205,15 @@ func (s *FieldService) ImportFields(fields []domain.Field) ([]domain.Field, []Fi
 	}
 	for _, number := range existing {
 		problems = append(problems, FieldImportError{Index: seen[number], Message: fmt.Sprintf("numărul cadastral %s aparține deja unui teren", number)})
+	}
+	takenNames, err := s.fieldRepo.ExistingNames(names, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, name := range takenNames {
+		if index, ok := seenNames[fieldNameKey(name)]; ok {
+			problems = append(problems, FieldImportError{Index: index, Message: fmt.Sprintf("există deja un teren cu numele „%s”", name)})
+		}
 	}
 	if len(problems) > 0 {
 		sort.Slice(problems, func(a, b int) bool { return problems[a].Index < problems[b].Index })
@@ -190,6 +247,9 @@ func validateFieldInput(field *domain.Field) error {
 	}
 	if field.AreaHa != nil && *field.AreaHa < 0 {
 		return errors.New("suprafața nu poate fi negativă")
+	}
+	if field.AreaHa != nil && *field.AreaHa > MaxFieldAreaHa {
+		return fmt.Errorf("suprafața unui teren poate fi cel mult %s ha", formatHa(MaxFieldAreaHa))
 	}
 	if field.CadastralNumber != nil && strings.TrimSpace(*field.CadastralNumber) == "" {
 		return errors.New("numărul cadastral nu poate fi gol")
@@ -238,4 +298,9 @@ func validateFieldInput(field *domain.Field) error {
 
 func almostEqual(a, b float64) bool {
 	return math.Abs(a-b) < 1e-9
+}
+
+// fieldNameKey: două nume care diferă doar prin majuscule sau spații la capete sunt același teren.
+func fieldNameKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
 }
