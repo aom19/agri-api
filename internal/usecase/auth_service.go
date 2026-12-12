@@ -15,6 +15,10 @@ import (
 
 var ErrEmailNotConfirmed = errors.New("email not confirmed")
 
+// ErrAccountDisabled: contul a fost dezactivat de administrator. Se întoarce doar cui dovedește că
+// e al lui (parola corectă sau un refresh token al contului), altfel ar arăta ce conturi există.
+var ErrAccountDisabled = errors.New("account disabled")
+
 // defaultRegisterRole e rolul atribuit oricărui cont creat prin înregistrare publică
 const defaultRegisterRole = "viewer"
 
@@ -109,6 +113,9 @@ func (service *AuthService) LoginWithResult(email, password string) (*LoginResul
 	if err != nil {
 		return nil, err
 	}
+	if user == nil {
+		return nil, loginRefused(password, func() (*domain.User, error) { return service.users.GetDisabledByEmail(email) })
+	}
 	return service.login(user, password)
 }
 
@@ -119,11 +126,27 @@ func (service *AuthService) LoginByPhone(phone, password string) (*LoginResult, 
 	if err != nil {
 		return nil, err
 	}
+	if user == nil {
+		return nil, loginRefused(password, func() (*domain.User, error) { return service.users.GetDisabledByPhone(phone) })
+	}
 	return service.login(user, password)
 }
 
+// loginRefused alege eroarea când nu există un cont activ: cont dezactivat, dacă parola e a lui
+// (T112), altfel date greșite.
+func loginRefused(password string, findDisabled func() (*domain.User, error)) error {
+	user, err := findDisabled()
+	if err != nil {
+		return err
+	}
+	if user != nil && auth.CheckPasswordHash(password, user.PasswordHash) {
+		return ErrAccountDisabled
+	}
+	return errors.New("invalid credentials")
+}
+
 func (service *AuthService) login(user *domain.User, password string) (*LoginResult, error) {
-	if user == nil || !auth.CheckPasswordHash(password, user.PasswordHash) {
+	if !auth.CheckPasswordHash(password, user.PasswordHash) {
 		return nil, errors.New("invalid credentials")
 	}
 	if !user.EmailConfirmed {
@@ -144,6 +167,10 @@ func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string
 	// chiar dacă două cereri îl trimit în același timp
 	userID, oldJTI, err := service.refreshRepo.ConsumeRefreshToken(refreshToken)
 	if err != nil {
+		// dezactivarea revocă sesiunile (T100): spunem motivul, nu „sesiune expirată” (T112)
+		if disabled, lookupErr := service.refreshRepo.IsAccountDisabled(refreshToken); lookupErr == nil && disabled {
+			return "", "", ErrAccountDisabled
+		}
 		return "", "", err
 	}
 
@@ -152,7 +179,8 @@ func (service *AuthService) Refresh(refreshToken, oldAccessToken string) (string
 		return "", "", err
 	}
 	if user == nil {
-		return "", "", errors.New("user not found")
+		// dezactivat chiar între timp: token-ul era bun, deci contul există
+		return "", "", ErrAccountDisabled
 	}
 
 	// Blacklist access token-ul vechi — JTI din DB (nu depinde de client)

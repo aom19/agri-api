@@ -549,6 +549,20 @@ const docTemplate = `{
                                 }
                             }
                         }
+                    },
+                    "403": {
+                        "description": "Cont neconfirmat sau dezactivat (code=account_disabled)",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "code": {
+                                    "type": "string"
+                                },
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -614,10 +628,13 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "Sesiune invalidă sau cont dezactivat (code=account_disabled)",
                         "schema": {
                             "type": "object",
                             "properties": {
+                                "code": {
+                                    "type": "string"
+                                },
                                 "error": {
                                     "type": "string"
                                 }
@@ -2785,6 +2802,17 @@ const docTemplate = `{
                                 }
                             }
                         }
+                    },
+                    "409": {
+                        "description": "folosit în lucrări planificate sau în lucru",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3138,6 +3166,17 @@ const docTemplate = `{
                             "type": "object",
                             "properties": {
                                 "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "folosită în lucrări planificate sau în lucru",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
                                     "type": "string"
                                 }
                             }
@@ -8015,6 +8054,13 @@ const docTemplate = `{
         "domain.OperationPackageStep": {
             "type": "object",
             "properties": {
+                "crop_id": {
+                    "description": "Cultura template-ului (T107); lipsește la lucrările potrivite oricărei culturi (ex. discuit).",
+                    "type": "integer"
+                },
+                "crop_name": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },

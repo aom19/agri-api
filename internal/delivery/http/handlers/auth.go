@@ -9,6 +9,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// ErrCodeAccountDisabled e codul din răspuns când contul a fost dezactivat: interfața arată motivul
+// în loc de „Sesiunea a expirat” (T112).
+const ErrCodeAccountDisabled = "account_disabled"
+
+func accountDisabledBody() gin.H {
+	return gin.H{"error": "Contul tău a fost dezactivat. Contactează administratorul.", "code": ErrCodeAccountDisabled}
+}
+
 type AuthHandler struct {
 	authService *usecase.AuthService
 }
@@ -26,6 +34,7 @@ func NewAuthHandler(authService *usecase.AuthService) *AuthHandler {
 // @Success      200 {object} object{access_token=string,refresh_token=string,must_change_password=bool}
 // @Failure      400 {object} object{errors=object}
 // @Failure      401 {object} object{error=string}
+// @Failure      403 {object} object{error=string,code=string} "Cont neconfirmat sau dezactivat (code=account_disabled)"
 // @Router       /auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req struct {
@@ -52,6 +61,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Contul nu este confirmat. Verifică emailul pentru link-ul de activare."})
 			return
 		}
+		if errors.Is(err, usecase.ErrAccountDisabled) {
+			c.JSON(http.StatusForbidden, accountDisabledBody())
+			return
+		}
 		if req.Email == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Telefon sau parolă incorectă"})
 			return
@@ -76,7 +89,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // @Param        body body object{refresh_token=string} true "Refresh token"
 // @Success      200 {object} object{access_token=string,refresh_token=string}
 // @Failure      400 {object} object{errors=object}
-// @Failure      401 {object} object{error=string}
+// @Failure      401 {object} object{error=string,code=string} "Sesiune invalidă sau cont dezactivat (code=account_disabled)"
 // @Router       /auth/refresh [post]
 func (h *AuthHandler) Refresh(c *gin.Context) {
 	var req struct {
@@ -94,6 +107,10 @@ func (h *AuthHandler) Refresh(c *gin.Context) {
 	}
 
 	newAccess, newRefresh, err := h.authService.Refresh(req.RefreshToken, oldAccessToken)
+	if errors.Is(err, usecase.ErrAccountDisabled) {
+		c.JSON(http.StatusUnauthorized, accountDisabledBody())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Token de refresh invalid sau expirat"})
 		return

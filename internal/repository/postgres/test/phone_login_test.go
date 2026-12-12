@@ -77,12 +77,29 @@ func TestPhoneLogin_OperatorWithOnlyNameAndPhone(t *testing.T) {
 		t.Errorf("parola proprie: %v %+v", err, result)
 	}
 
-	// dezactivat: nu mai intră
-	if _, err := operators.DisableOperator(gheorghe.ID); err != nil {
+	// dezactivat: nu mai intră și află de ce (T112), dar numai cu parola lui
+	if _, err := operators.WithSessionRevoker(logins).DisableOperator(gheorghe.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := logins.LoginByPhone("0744555666", "ParolaMea2026!"); err == nil {
-		t.Error("operator dezactivat acceptat")
+	if _, err := logins.LoginByPhone("+40 744 555 666", "ParolaMea2026!"); !errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("operator dezactivat: %v", err)
+	}
+	if _, err := logins.LoginByPhone("0744555666", "altaParola1"); err == nil || errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("operator dezactivat, parolă greșită: %v", err)
+	}
+	if _, _, err := logins.Refresh(result.RefreshToken, ""); !errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("sesiunea operatorului dezactivat: %v", err)
+	}
+
+	// reactivat: sesiunea veche rămâne închisă, dar nu mai e „cont dezactivat”
+	if _, err := operators.EnableOperator(gheorghe.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := logins.Refresh(result.RefreshToken, ""); err == nil || errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("sesiune veche după reactivare: %v", err)
+	}
+	if _, err := logins.LoginByPhone("0744555666", "ParolaMea2026!"); err != nil {
+		t.Errorf("operator reactivat: %v", err)
 	}
 
 	// fără parolă provizorie contul nu se poate folosi; fără telefon nu primește parolă

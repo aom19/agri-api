@@ -762,6 +762,7 @@ type userRepoMock struct {
 	getAll             func() ([]domain.User, error)
 	getByEmail         func(string) (*domain.User, error)
 	getByPhone         func(string) (*domain.User, error)
+	getDisabled        func(string) (*domain.User, error) // e-mail sau telefon
 	getByID            func(int64) (*domain.User, error)
 	create             func(*domain.User) error
 	update             func(*domain.User) error
@@ -798,6 +799,15 @@ func (m *userRepoMock) GetByPhone(phone string) (*domain.User, error) {
 		return m.getByPhone(phone)
 	}
 	return nil, nil
+}
+func (m *userRepoMock) GetDisabledByEmail(email string) (*domain.User, error) {
+	if m.getDisabled != nil {
+		return m.getDisabled(email)
+	}
+	return nil, nil
+}
+func (m *userRepoMock) GetDisabledByPhone(phone string) (*domain.User, error) {
+	return m.GetDisabledByEmail(phone)
 }
 func (m *userRepoMock) GetByID(id int64) (*domain.User, error) {
 	if m.getByID != nil {
