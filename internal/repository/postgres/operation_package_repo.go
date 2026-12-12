@@ -33,10 +33,12 @@ func (repo *OperationPackageRepo) GetByID(id int64) (*domain.OperationPackage, e
 func (repo *OperationPackageRepo) query(where string, args ...interface{}) ([]domain.OperationPackage, error) {
 	rows, err := repo.db.Query(`
 		SELECT p.id, p.name, p.description, p.created_at, p.updated_at,
-		       s.id, s.position, s.template_id, s.offset_days, t.name, t.operation_type, t.deleted_at IS NOT NULL
+		       s.id, s.position, s.template_id, s.offset_days, t.name, t.operation_type, t.deleted_at IS NOT NULL,
+		       t.crop_id, c.name
 		FROM operation_packages p
 		LEFT JOIN operation_package_steps s ON s.package_id = p.id
 		LEFT JOIN operation_templates t ON t.id = s.template_id
+		LEFT JOIN crops c ON c.id = t.crop_id
 		`+where+`
 		ORDER BY LOWER(p.name), p.id, s.position`, args...)
 	if err != nil {
@@ -48,12 +50,13 @@ func (repo *OperationPackageRepo) query(where string, args ...interface{}) ([]do
 	index := map[int64]int{}
 	for rows.Next() {
 		var pkg domain.OperationPackage
-		var stepID, templateID sql.NullInt64
+		var stepID, templateID, cropID sql.NullInt64
 		var position, offset sql.NullInt32
-		var templateName, operationType sql.NullString
+		var templateName, operationType, cropName sql.NullString
 		var templateDeleted sql.NullBool
 		if err := rows.Scan(&pkg.ID, &pkg.Name, &pkg.Description, &pkg.CreatedAt, &pkg.UpdatedAt,
-			&stepID, &position, &templateID, &offset, &templateName, &operationType, &templateDeleted); err != nil {
+			&stepID, &position, &templateID, &offset, &templateName, &operationType, &templateDeleted,
+			&cropID, &cropName); err != nil {
 			return nil, err
 		}
 		i, seen := index[pkg.ID]
@@ -65,7 +68,7 @@ func (repo *OperationPackageRepo) query(where string, args ...interface{}) ([]do
 		}
 		if stepID.Valid {
 			opType := domain.OperationType(operationType.String)
-			items[i].Steps = append(items[i].Steps, domain.OperationPackageStep{
+			step := domain.OperationPackageStep{
 				ID:              stepID.Int64,
 				Position:        int(position.Int32),
 				TemplateID:      templateID.Int64,
@@ -74,7 +77,12 @@ func (repo *OperationPackageRepo) query(where string, args ...interface{}) ([]do
 				OperationType:   opType,
 				OperationLabel:  opType.Label(),
 				TemplateDeleted: templateDeleted.Bool,
-			})
+				CropName:        cropName.String,
+			}
+			if cropID.Valid {
+				step.CropID = &cropID.Int64
+			}
+			items[i].Steps = append(items[i].Steps, step)
 		}
 	}
 	return items, rows.Err()
