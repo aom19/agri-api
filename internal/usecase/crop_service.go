@@ -17,6 +17,8 @@ var (
 	ErrCropDuplicate = errors.New("există deja o înregistrare cu aceleași date")
 	// ErrFieldHasOpenCrop: terenul are deja o cultură deschisă; închide-o înainte să deschizi alta.
 	ErrFieldHasOpenCrop = fmt.Errorf("%w: terenul are deja o cultură deschisă", ErrCropDuplicate)
+	// ErrCropNotReopenable: terenul culturii a fost șters sau micșorat sub suprafața ei (T120).
+	ErrCropNotReopenable = errors.New("cultura nu poate fi redeschisă")
 )
 
 type CropService struct {
@@ -178,7 +180,25 @@ func (service *CropService) ListFieldCrops(filter domain.FieldCropFilter) ([]dom
 	return service.repo.ListFieldCrops(filter)
 }
 
-func (service *CropService) validateFieldCrop(item *domain.FieldCrop) error {
+// checkPlantedAreaFits refuză, cu kind, o suprafață cultivată mai mare decât terenul (cu toleranță
+// la rotunjiri); un teren fără suprafață nu are limită.
+func checkPlantedAreaFits(kind error, planted *float64, field *domain.Field) error {
+	if planted == nil || field.AreaHa == nil || *planted <= *field.AreaHa*1.0001 {
+		return nil
+	}
+	return fmt.Errorf("%w: suprafața cultivată (%s ha) depășește suprafața terenului (%s ha)",
+		kind, domain.FormatHa(*planted), domain.FormatHa(*field.AreaHa))
+}
+
+// keepsClosedArea: o cultură închisă e istoric, iar terenul poate fi micșorat după ea (T116). Cât
+// timp terenul și suprafața ei nu se schimbă, restul datelor (ex. producția) se pot corecta (T120).
+func keepsClosedArea(existing, item *domain.FieldCrop) bool {
+	return existing != nil && existing.Status != domain.FieldCropStatusOpen && existing.FieldID == item.FieldID &&
+		existing.PlantedAreaHa != nil && item.PlantedAreaHa != nil && *existing.PlantedAreaHa == *item.PlantedAreaHa
+}
+
+// validateFieldCrop verifică o cultură pe teren; existing e cea salvată (nil la creare).
+func (service *CropService) validateFieldCrop(item, existing *domain.FieldCrop) error {
 	if strings.TrimSpace(item.FieldID) == "" || item.SeasonID <= 0 || item.CropID <= 0 {
 		return fmt.Errorf("%w: terenul, sezonul și cultura sunt obligatorii", ErrCropInvalid)
 	}
@@ -203,8 +223,10 @@ func (service *CropService) validateFieldCrop(item *domain.FieldCrop) error {
 		if *item.PlantedAreaHa <= 0 {
 			return fmt.Errorf("%w: suprafața cultivată trebuie să fie pozitivă", ErrCropInvalid)
 		}
-		if field.AreaHa != nil && *item.PlantedAreaHa > *field.AreaHa*1.0001 {
-			return fmt.Errorf("%w: suprafața cultivată (%.2f ha) depășește suprafața terenului (%.2f ha)", ErrCropInvalid, *item.PlantedAreaHa, *field.AreaHa)
+		if !keepsClosedArea(existing, item) {
+			if err := checkPlantedAreaFits(ErrCropInvalid, item.PlantedAreaHa, field); err != nil {
+				return err
+			}
 		}
 	} else if field.AreaHa != nil {
 		area := *field.AreaHa
@@ -262,7 +284,7 @@ func (service *CropService) ensureNoOtherOpenCrop(fieldID string, exceptID int64
 }
 
 func (service *CropService) CreateFieldCrop(item *domain.FieldCrop) (*domain.FieldCrop, error) {
-	if err := service.validateFieldCrop(item); err != nil {
+	if err := service.validateFieldCrop(item, nil); err != nil {
 		return nil, err
 	}
 	if item.Status == domain.FieldCropStatusOpen {
@@ -286,7 +308,7 @@ func (service *CropService) UpdateFieldCrop(id int64, item *domain.FieldCrop) (*
 		return nil, ErrCropNotFound
 	}
 	item.Status, item.ClosedAt = existing.Status, existing.ClosedAt
-	if err := service.validateFieldCrop(item); err != nil {
+	if err := service.validateFieldCrop(item, existing); err != nil {
 		return nil, err
 	}
 	if item.Status == domain.FieldCropStatusOpen && item.FieldID != existing.FieldID {
@@ -334,7 +356,8 @@ func (service *CropService) CloseFieldCrop(id int64, input domain.FieldCropClose
 	return service.repo.GetFieldCropByID(id)
 }
 
-// ReopenFieldCrop redeschide o cultură închisă, dacă terenul nu are deja alta deschisă.
+// ReopenFieldCrop redeschide o cultură închisă, dacă terenul nu are deja alta deschisă, nu a fost
+// șters și o mai încape (T120).
 func (service *CropService) ReopenFieldCrop(id int64) (*domain.FieldCrop, error) {
 	existing, err := service.repo.GetFieldCropByID(id)
 	if err != nil {
@@ -348,6 +371,16 @@ func (service *CropService) ReopenFieldCrop(id int64) (*domain.FieldCrop, error)
 	}
 	if err := service.ensureNoOtherOpenCrop(existing.FieldID, id); err != nil {
 		return nil, err
+	}
+	field, err := service.fields.GetByID(existing.FieldID)
+	if err != nil {
+		return nil, err
+	}
+	if field == nil {
+		return nil, fmt.Errorf("%w: terenul ei a fost șters", ErrCropNotReopenable)
+	}
+	if err := checkPlantedAreaFits(ErrCropNotReopenable, existing.PlantedAreaHa, field); err != nil {
+		return nil, fmt.Errorf("%w. Corectează întâi suprafața culturii sau a terenului", err)
 	}
 	if err := service.repo.ReopenFieldCrop(id); err != nil {
 		if errors.Is(err, repository.ErrDuplicateEntry) {
