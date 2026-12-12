@@ -50,14 +50,6 @@ func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
 		return
 	}
 
-	jti, _ := claims["jti"].(string)
-	if jti != "" {
-		if blacklisted, _ := h.blacklist.IsBlacklisted(c.Request.Context(), jti); blacklisted {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "token revoked"})
-			return
-		}
-	}
-
 	userIDStr, _ := claims["user_id"].(string)
 	userID, err := strconv.ParseInt(userIDStr, 10, 64)
 	if err != nil || userID <= 0 {
@@ -65,14 +57,24 @@ func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
 		return
 	}
 
+	// Abonarea vine înaintea verificării: dacă sesiunea e revocată chiar acum, fie tokenul e deja în
+	// blacklist, fie revocarea găsește abonarea și o închide (T115).
+	sub := h.notifService.Subscribe(userID)
+	defer h.notifService.Unsubscribe(sub)
+
+	// ca AuthMiddleware: fără răspuns de la blacklist, conexiunea e refuzată
+	if jti, _ := claims["jti"].(string); jti != "" {
+		if revoked, err := h.blacklist.IsBlacklisted(c.Request.Context(), jti); err != nil || revoked {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "token revoked"})
+			return
+		}
+	}
+
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
-
-	sub := h.notifService.Subscribe(userID)
-	defer h.notifService.Unsubscribe(sub)
 
 	// Citirea se termină când clientul închide pagina sau cade conexiunea; atunci se oprește și
 	// scrierea, fără să aștepte următoarea notificare (T111). Mesajele clientului nu se folosesc.
@@ -113,6 +115,8 @@ func writeNotifications(conn *websocket.Conn, notifications <-chan domain.UserNo
 			}
 		case notification, open := <-notifications:
 			if !open {
+				// sesiunea contului a fost închisă pe server (T115)
+				_ = write(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "session revoked"))
 				return
 			}
 			data, err := json.Marshal(notification)

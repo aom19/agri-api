@@ -209,8 +209,10 @@ func main() {
 	// 5.1 Sumarul din Rapoarte, trimis pe e-mail la cerere („Trimite pe e-mail”)
 	reportEmailService := usecase.NewReportEmailService(reportService, emailService, cfg.ClientOrigin)
 
-	authService := usecase.NewAuthService(userRepo, rbacRepo, jwtService, refreshRepo, blacklist, emailService, cfg.ClientOrigin)
-	rbacService := usecase.NewRBACService(rbacRepo, rbacRepo, userRepo, jwtService, refreshRepo, blacklist)
+	authService := usecase.NewAuthService(userRepo, rbacRepo, jwtService, refreshRepo, blacklist, emailService, cfg.ClientOrigin).
+		WithLiveConnections(notificationService)
+	rbacService := usecase.NewRBACService(rbacRepo, rbacRepo, userRepo, jwtService, refreshRepo, blacklist).
+		WithLiveConnections(notificationService)
 	userService := usecase.NewUserService(userRepo, rbacRepo).WithSessionRevoker(authService)
 	// dezactivarea unui operator îl deconectează imediat (T100)
 	operatorService.WithSessionRevoker(authService)

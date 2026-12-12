@@ -1,10 +1,13 @@
 package handlers_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,13 +21,54 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// fakeRedis ține în memorie tokenurile revocate; `down` simulează un Redis căzut.
+type fakeRedis struct {
+	mu   sync.Mutex
+	keys map[string]bool
+	down bool
+}
+
+func (f *fakeRedis) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (f *fakeRedis) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (f *fakeRedis) ProcessHook(redis.ProcessHook) redis.ProcessHook {
+	return func(_ context.Context, cmd redis.Cmder) error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.down {
+			err := errors.New("redis căzut")
+			cmd.SetErr(err)
+			return err
+		}
+		key, _ := cmd.Args()[1].(string)
+		switch c := cmd.(type) {
+		case *redis.IntCmd: // EXISTS
+			if f.keys[key] {
+				c.SetVal(1)
+			}
+		case *redis.StatusCmd: // SET
+			f.keys[key] = true
+		}
+		return nil
+	}
+}
+
 // wsServer pornește un server cu ruta de notificări; `left` primește un semnal de fiecare dată când
 // serverul termină cu o conexiune.
 func wsServer(t *testing.T) (url string, notif *usecase.NotificationService, left chan struct{}) {
 	t.Helper()
+	url, notif, left, _ = wsServerWithRedis(t)
+	return url, notif, left
+}
+
+func wsServerWithRedis(t *testing.T) (url string, notif *usecase.NotificationService, left chan struct{}, store *fakeRedis) {
+	t.Helper()
 	jwtService := auth.NewJWTService("secret", time.Minute, time.Minute)
-	// fără Redis, verificarea tokenurilor revocate nu blochează conectarea
-	blacklist := auth.NewBlacklist(redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1, DialTimeout: 200 * time.Millisecond}))
+	store = &fakeRedis{keys: map[string]bool{}}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	client.AddHook(store)
+	blacklist := auth.NewBlacklist(client)
 	notif = usecase.NewNotificationService(&notificationRepoMock{})
 	h := handlers.NewWebSocketHandler(notif, jwtService, blacklist)
 
@@ -41,7 +85,7 @@ func wsServer(t *testing.T) (url string, notif *usecase.NotificationService, lef
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?token=" + token, notif, left
+	return "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?token=" + token, notif, left, store
 }
 
 func dialWS(t *testing.T, url string) *websocket.Conn {
@@ -121,5 +165,63 @@ func TestWebSocketHandler_RejectsBadToken(t *testing.T) {
 		if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("token „%s”: vreau 401, am %v (%v)", query, resp, err)
 		}
+	}
+}
+
+// T115: la închiderea sesiunilor unui cont, serverul îi închide toate conexiunile live, de pe toate
+// dispozitivele, fără să le atingă pe ale altora.
+func TestWebSocketHandler_ClosesRevokedAccount(t *testing.T) {
+	url, notif, left := wsServer(t)
+	phone, laptop := dialWS(t, url), dialWS(t, url)
+	waitUntil(t, func() bool { return notif.SubscriberCount(5) == 2 })
+	other := notif.Subscribe(6)
+
+	notif.CloseConnections(5)
+	for _, conn := range []*websocket.Conn{phone, laptop} {
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+			t.Errorf("vreau închidere cu codul %d, am %v", websocket.ClosePolicyViolation, err)
+		}
+		waitLeft(t, left)
+	}
+	if notif.SubscriberCount(5) != 0 || notif.SubscriberCount(6) != 1 {
+		t.Errorf("abonați: contul închis %d, celălalt %d", notif.SubscriberCount(5), notif.SubscriberCount(6))
+	}
+	notif.PushToSubscribers(6, domain.UserNotification{})
+	select {
+	case _, open := <-other.Ch:
+		if !open {
+			t.Error("conexiunea altui cont a fost închisă")
+		}
+	default:
+		t.Error("celălalt cont nu mai primește notificări")
+	}
+}
+
+// Un token revocat nu deschide o conexiune nouă; la fel dacă nu se poate verifica (Redis căzut).
+func TestWebSocketHandler_RejectsRevokedToken(t *testing.T) {
+	for name, revoke := range map[string]func(*testing.T, *fakeRedis, string){
+		"revocat": func(t *testing.T, store *fakeRedis, url string) {
+			claims, err := auth.NewJWTService("secret", time.Minute, time.Minute).Parse(url[strings.Index(url, "=")+1:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			jti, _ := claims["jti"].(string)
+			store.keys["blacklist:jti:"+jti] = true
+		},
+		"Redis căzut": func(_ *testing.T, store *fakeRedis, _ string) { store.down = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			url, notif, left, store := wsServerWithRedis(t)
+			revoke(t, store, url)
+			_, resp, err := websocket.DefaultDialer.Dial(url, nil)
+			if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("vreau 401, am %v (%v)", resp, err)
+			}
+			waitLeft(t, left)
+			if n := notif.SubscriberCount(5); n != 0 {
+				t.Errorf("au rămas %d abonați", n)
+			}
+		})
 	}
 }

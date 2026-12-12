@@ -120,7 +120,7 @@ func (s *NotificationService) Subscribe(userID int64) *NotificationSubscriber {
 	return sub
 }
 
-// Unsubscribe removes a subscriber
+// Unsubscribe removes a subscriber; după CloseConnections nu mai are ce face.
 func (s *NotificationService) Unsubscribe(sub *NotificationSubscriber) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,13 +128,24 @@ func (s *NotificationService) Unsubscribe(sub *NotificationSubscriber) {
 	for i, existing := range subs {
 		if existing == sub {
 			s.subscribers[sub.UserID] = append(subs[:i], subs[i+1:]...)
+			close(sub.Ch)
 			break
 		}
 	}
 	if len(s.subscribers[sub.UserID]) == 0 {
 		delete(s.subscribers, sub.UserID)
 	}
-	close(sub.Ch)
+}
+
+// CloseConnections închide toate conexiunile live ale unui cont (T115): canalul închis îi spune
+// conexiunii că sesiunea nu mai e valabilă.
+func (s *NotificationService) CloseConnections(userID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sub := range s.subscribers[userID] {
+		close(sub.Ch)
+	}
+	delete(s.subscribers, userID)
 }
 
 func (s *NotificationService) pushToSubscribers(userID int64, un domain.UserNotification) {
