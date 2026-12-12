@@ -110,7 +110,28 @@ func (repo *FieldRepo) GetByID(id string) (*domain.Field, error) {
 	return &field, nil
 }
 
+// Update salvează terenul. Suprafața nu poate fi micșorată sub cea a unei lucrări planificate sau
+// în lucru ori a culturii deschise de pe teren (T116); altfel întoarce *repository.InUseError.
 func (repo *FieldRepo) Update(id string, field *domain.Field) error {
+	tx, err := repo.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var current *float64
+	if err := tx.QueryRow(`SELECT area_ha FROM fields WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id).Scan(&current); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // arhivat între timp: nimic de salvat, ca înainte
+		}
+		return err
+	}
+	if field.AreaHa != nil && (current == nil || *field.AreaHa < *current) {
+		if err := checkFieldAreaFits(tx, id, *field.AreaHa); err != nil {
+			return err
+		}
+	}
+
 	query := `
 		UPDATE fields
 		SET name = $1,
@@ -120,8 +141,10 @@ func (repo *FieldRepo) Update(id string, field *domain.Field) error {
 		    updated_at = NOW()
 		WHERE id = $5 AND deleted_at IS NULL`
 
-	_, err := repo.db.Exec(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry), id)
-	return wrapFieldUnique(err)
+	if _, err := tx.Exec(query, field.Name, field.CadastralNumber, field.AreaHa, nullableJSON(field.Geometry), id); err != nil {
+		return wrapFieldUnique(err)
+	}
+	return tx.Commit()
 }
 
 func (repo *FieldRepo) CreateMany(fields []domain.Field) error {

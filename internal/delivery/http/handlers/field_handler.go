@@ -237,11 +237,13 @@ func (h *FieldHandler) Delete(c *gin.Context) {
 	auditAndNotify(c, h.audit, h.notif, "field", id, "delete", "Teren șters", name, nil)
 }
 
-// fieldErrorStatus: 409 pentru un număr cadastral sau un nume deja folosit, altfel 400.
+// fieldErrorStatus: 409 pentru un număr cadastral sau un nume deja folosit ori pentru o suprafață
+// mai mică decât a lucrărilor sau a culturii de pe teren (T116), altfel 400.
 func fieldErrorStatus(err error) int {
 	var taken *usecase.FieldCadastralTakenError
 	var nameTaken *usecase.FieldNameTakenError
-	if errors.As(err, &taken) || errors.As(err, &nameTaken) {
+	var inUse *repository.InUseError
+	if errors.As(err, &taken) || errors.As(err, &nameTaken) || errors.As(err, &inUse) {
 		return http.StatusConflict
 	}
 	return http.StatusBadRequest
