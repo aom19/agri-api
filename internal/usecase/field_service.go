@@ -249,7 +249,7 @@ func validateFieldInput(field *domain.Field) error {
 		return errors.New("suprafața nu poate fi negativă")
 	}
 	if field.AreaHa != nil && *field.AreaHa > MaxFieldAreaHa {
-		return fmt.Errorf("suprafața unui teren poate fi cel mult %s ha", formatHa(MaxFieldAreaHa))
+		return fmt.Errorf("suprafața unui teren poate fi cel mult %s ha", domain.FormatHa(MaxFieldAreaHa))
 	}
 	if field.CadastralNumber != nil && strings.TrimSpace(*field.CadastralNumber) == "" {
 		return errors.New("numărul cadastral nu poate fi gol")
