@@ -131,15 +131,19 @@ func (s *NotificationService) Unsubscribe(sub *NotificationSubscriber) {
 			break
 		}
 	}
+	if len(s.subscribers[sub.UserID]) == 0 {
+		delete(s.subscribers, sub.UserID)
+	}
 	close(sub.Ch)
 }
 
 func (s *NotificationService) pushToSubscribers(userID int64, un domain.UserNotification) {
+	// Blocat pe toată trimiterea: altfel Unsubscribe ar putea închide canalul chiar înainte de
+	// scriere, iar scrierea pe un canal închis oprește serverul (T111). Trimiterea nu așteaptă.
 	s.mu.RLock()
-	subs := s.subscribers[userID]
-	s.mu.RUnlock()
+	defer s.mu.RUnlock()
 
-	for _, sub := range subs {
+	for _, sub := range s.subscribers[userID] {
 		select {
 		case sub.Ch <- un:
 		default:

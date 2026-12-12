@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"agri-api/internal/auth"
+	"agri-api/internal/domain"
 	"agri-api/internal/usecase"
 	"encoding/json"
 	"net/http"
@@ -15,6 +16,12 @@ import (
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
+
+const (
+	// wsPingInterval ține conexiunea deschisă prin proxy-uri cât timp nu vin notificări.
+	wsPingInterval = 30 * time.Second
+	wsWriteTimeout = 10 * time.Second
+)
 
 type WebSocketHandler struct {
 	notifService *usecase.NotificationService
@@ -67,19 +74,11 @@ func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
 	sub := h.notifService.Subscribe(userID)
 	defer h.notifService.Unsubscribe(sub)
 
-	// keep-alive ping
+	// Citirea se termină când clientul închide pagina sau cade conexiunea; atunci se oprește și
+	// scrierea, fără să aștepte următoarea notificare (T111). Mesajele clientului nu se folosesc.
+	left := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-				return
-			}
-		}
-	}()
-
-	// drain incoming messages (client pong/close)
-	go func() {
+		defer close(left)
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
 				return
@@ -87,13 +86,42 @@ func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
 		}
 	}()
 
-	for notification := range sub.Ch {
-		data, err := json.Marshal(notification)
-		if err != nil {
-			continue
+	writeNotifications(conn, sub.Ch, left)
+}
+
+// writeNotifications trimite notificările și verificarea periodică a conexiunii până când clientul
+// pleacă. E singura care scrie mesaje pe conexiune: două scrieri în același timp ar strica-o.
+func writeNotifications(conn *websocket.Conn, notifications <-chan domain.UserNotification, left <-chan struct{}) {
+	ticker := time.NewTicker(wsPingInterval)
+	defer ticker.Stop()
+
+	write := func(messageType int, data []byte) error {
+		// un client blocat nu ține scrierea la nesfârșit
+		if err := conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout)); err != nil {
+			return err
 		}
-		if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+		return conn.WriteMessage(messageType, data)
+	}
+
+	for {
+		select {
+		case <-left:
 			return
+		case <-ticker.C:
+			if err := write(websocket.PingMessage, nil); err != nil {
+				return
+			}
+		case notification, open := <-notifications:
+			if !open {
+				return
+			}
+			data, err := json.Marshal(notification)
+			if err != nil {
+				continue
+			}
+			if err := write(websocket.TextMessage, data); err != nil {
+				return
+			}
 		}
 	}
 }
