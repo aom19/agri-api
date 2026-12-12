@@ -65,7 +65,7 @@ func respondCropError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, usecase.ErrCropNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-	case errors.Is(err, usecase.ErrCropDuplicate):
+	case errors.Is(err, usecase.ErrCropDuplicate), errors.Is(err, usecase.ErrCropNotReopenable):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, usecase.ErrCropInvalid), errors.Is(err, usecase.ErrHarvestNotRecordable), errors.As(err, &inUse):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
