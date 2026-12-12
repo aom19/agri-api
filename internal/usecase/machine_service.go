@@ -36,7 +36,7 @@ func (machineService *MachineService) GetMachineByID(id int64) (*domain.Machine,
 	return machine, nil
 }
 
-// CreateMachine validează și creează o mașină nouă cu statusul implicit "available"
+// CreateMachine validează și creează o mașină nouă; fără status, mașina e activă.
 func (machineService *MachineService) CreateMachine(machine *domain.Machine) (*domain.Machine, error) {
 	if machine.Name == "" || machine.Code == "" || machine.Type == "" {
 		return nil, errors.New("name, code and type are required")
@@ -50,6 +50,13 @@ func (machineService *MachineService) CreateMachine(machine *domain.Machine) (*d
 	if machine.Year != nil && (*machine.Year < 1900 || *machine.Year > 2100) {
 		return nil, errors.New("invalid year")
 	}
+	status := machine.Status
+	if status == "" {
+		status = domain.AssetStatusActive
+	}
+	if !status.IsValid() {
+		return nil, errors.New("invalid machine status")
+	}
 	m := &domain.Machine{
 		Name:               machine.Name,
 		Code:               machine.Code,
@@ -59,7 +66,7 @@ func (machineService *MachineService) CreateMachine(machine *domain.Machine) (*d
 		Year:               machine.Year,
 		RegistrationNumber: machine.RegistrationNumber,
 		FuelType:           machine.FuelType,
-		Status:             domain.AssetStatusActive,
+		Status:             status,
 		Notes:              machine.Notes,
 		HourlyRate:         machine.HourlyRate,
 	}

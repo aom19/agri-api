@@ -44,8 +44,10 @@ type CreateMachineRequest struct {
 	Year               *int               `json:"year"`
 	RegistrationNumber string             `json:"registration_number"`
 	FuelType           *domain.FuelType   `json:"fuel_type"`
-	Notes              string             `json:"notes"`
-	WorkingHours       *float64           `json:"working_hours"`
+	// Status: lipsă = activă.
+	Status       domain.AssetStatus `json:"status"`
+	Notes        string             `json:"notes"`
+	WorkingHours *float64           `json:"working_hours"`
 	// HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.
 	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0,lte=10000"`
 }
@@ -91,6 +93,7 @@ func (h *MachineHandler) Create(c *gin.Context) {
 		Year:               req.Year,
 		RegistrationNumber: req.RegistrationNumber,
 		FuelType:           req.FuelType,
+		Status:             req.Status,
 		Notes:              req.Notes,
 		HourlyRate:         req.HourlyRate,
 	})

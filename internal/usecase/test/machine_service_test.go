@@ -30,6 +30,7 @@ func TestMachineService_CreateMachine(t *testing.T) {
 		"tip invalid":         {Name: "x", Code: "c", Type: "barca"},
 		"combustibil invalid": {Name: "x", Code: "c", Type: domain.MachineTypeCar, FuelType: ptr(domain.FuelType("carbune"))},
 		"an invalid":          {Name: "x", Code: "c", Type: domain.MachineTypeCar, Year: ptr(1800)},
+		"status invalid":      {Name: "x", Code: "c", Type: domain.MachineTypeCar, Status: "pierdut"},
 	}
 	for name, in := range invalid {
 		if _, err := svc.CreateMachine(in); err == nil {
@@ -115,13 +116,13 @@ func TestMachineService_GetAndDelete(t *testing.T) {
 	}
 }
 
-// T117: tot ce se completează în formular ajunge în bază, inclusiv tariful pe oră; gol îl șterge.
+// T117: tot ce se completează în formular ajunge în bază, inclusiv statusul și tariful pe oră; gol îl șterge.
 func TestMachineService_SavesAllFormFields(t *testing.T) {
 	form := func(rate *float64) *domain.Machine {
 		return &domain.Machine{
 			Name: "Fendt 724", Code: "FE-1", Type: domain.MachineTypeTractor, Brand: "Fendt", Model: "724",
 			Year: ptr(2021), RegistrationNumber: "ABC 123", FuelType: ptr(domain.FuelTypeDiesel),
-			Status: domain.AssetStatusActive, Notes: "revizie în martie", HourlyRate: rate,
+			Status: domain.AssetStatusMaintenance, Notes: "revizie în martie", HourlyRate: rate,
 		}
 	}
 	var saved domain.Machine

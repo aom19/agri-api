@@ -2640,6 +2640,10 @@ definitions:
         type: string
       registration_number:
         type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/domain.AssetStatus'
+        description: 'Status: lipsă = activă.'
       type:
         $ref: '#/definitions/domain.MachineType'
       working_hours:
