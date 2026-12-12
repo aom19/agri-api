@@ -226,3 +226,17 @@ func TestMachineHandler_HourlyRate(t *testing.T) {
 		t.Errorf("golire: %d, tarif %v", rec.Code, saved.HourlyRate)
 	}
 }
+
+// T117: statusul ales la adăugare se păstrează; fără el, mașina e activă.
+func TestMachineHandler_CreateWithStatus(t *testing.T) {
+	router := newMachineRouter(&machineRepoMock{}, &auditRepoMock{}, &notificationRepoMock{})
+	for status, want := range map[string]string{`"maintenance"`: "maintenance", `"inactive"`: "inactive", `""`: "active"} {
+		rec := do(t, router, http.MethodPost, "/machines", `{"name":"T1","code":"TR-1","type":"tractor","status":`+status+`}`)
+		if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"status":"`+want+`"`) {
+			t.Errorf("status %s: %d %s", status, rec.Code, rec.Body)
+		}
+	}
+	if rec := do(t, router, http.MethodPost, "/machines", `{"name":"T1","code":"TR-1","type":"tractor","status":"pierdut"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("status invalid: %d", rec.Code)
+	}
+}
