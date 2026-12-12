@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -142,5 +143,35 @@ func TestNotificationService_Queries(t *testing.T) {
 	}
 	if err := svc.MarkAllAsRead(1); err != nil {
 		t.Errorf("MarkAllAsRead: %v", err)
+	}
+}
+
+// T111: cineva închide pagina exact când i se trimite o notificare. Scrierea pe canalul deja închis
+// ar opri tot serverul (panic: send on closed channel).
+func TestNotificationService_UnsubscribeWhileSending(t *testing.T) {
+	svc := usecase.NewNotificationService(&notificationRepoMock{})
+	stop := make(chan struct{})
+	var senders sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		senders.Add(1)
+		go func() {
+			defer senders.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					svc.PushToSubscribers(1, domain.UserNotification{})
+				}
+			}
+		}()
+	}
+	for i := 0; i < 20000; i++ {
+		svc.Unsubscribe(svc.Subscribe(1))
+	}
+	close(stop)
+	senders.Wait()
+	if n := svc.SubscriberCount(1); n != 0 {
+		t.Errorf("au rămas %d abonați", n)
 	}
 }

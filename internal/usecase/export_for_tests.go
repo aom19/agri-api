@@ -57,7 +57,11 @@ func (s *NotificationService) PushToSubscribers(userID int64, un domain.UserNoti
 	s.pushToSubscribers(userID, un)
 }
 
-func (s *NotificationService) SubscriberCount(userID int64) int { return len(s.subscribers[userID]) }
+func (s *NotificationService) SubscriberCount(userID int64) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.subscribers[userID])
+}
 
 func (service *ReportService) ResolvePeriod(query ReportQuery) (domain.ReportFilter, domain.ReportPeriod, error) {
 	return service.resolvePeriod(query)
