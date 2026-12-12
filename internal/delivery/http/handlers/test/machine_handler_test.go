@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"agri-api/internal/delivery/http/handlers"
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
 
 	"github.com/gin-gonic/gin"
@@ -128,4 +130,64 @@ func TestMachineHandler_UpdateAndDelete(t *testing.T) {
 	if rec := do(t, router, http.MethodPatch, "/machines/1", valid); rec.Code != http.StatusInternalServerError {
 		t.Errorf("eroare citire la actualizare: %d", rec.Code)
 	}
+}
+
+// T114: ștergerea ajunge în audit cu autorul și numele; una refuzată sau fără efect nu scrie nimic.
+func TestMachineHandler_DeleteIsAudited(t *testing.T) {
+	machines := map[int64]*domain.Machine{
+		1: {ID: 1, Name: "Tractor 1", Code: "TR-1"},
+		2: {ID: 2, Name: "Tractor 2", Code: "TR-2"},
+	}
+	repo := &machineRepoMock{
+		getByID: func(id int64) (*domain.Machine, error) {
+			if id == 3 {
+				return nil, errors.New("citire eșuată")
+			}
+			return machines[id], nil
+		},
+		delete: func(id int64) error {
+			if id == 2 {
+				return &repository.InUseError{}
+			}
+			delete(machines, id)
+			return nil
+		},
+	}
+	audit := &auditRepoMock{}
+	router := newMachineRouter(repo, audit, &notificationRepoMock{})
+
+	// folosită în lucrări, apoi inexistentă
+	if rec := do(t, router, http.MethodDelete, "/machines/2", ""); rec.Code != http.StatusConflict {
+		t.Errorf("mașină folosită: %d", rec.Code)
+	}
+	if rec := do(t, router, http.MethodDelete, "/machines/9", ""); rec.Code != http.StatusOK {
+		t.Errorf("mașină inexistentă: %d", rec.Code)
+	}
+	time.Sleep(50 * time.Millisecond) // scrierea în audit e în fundal
+	if audit.count() != 0 {
+		t.Fatalf("nimic șters, dar auditul are: %+v", audit.entries)
+	}
+
+	// a doua cerere pentru aceeași mașină nu mai șterge nimic
+	for range 2 {
+		if rec := do(t, router, http.MethodDelete, "/machines/1", ""); rec.Code != http.StatusOK {
+			t.Fatalf("ștergere: %d %s", rec.Code, rec.Body)
+		}
+	}
+	waitUntil(t, func() bool { return audit.count() >= 1 })
+	time.Sleep(50 * time.Millisecond)
+	if audit.count() != 1 {
+		t.Fatalf("vreau o singură intrare: %+v", audit.entries)
+	}
+	entry := audit.entries[0]
+	if entry.EntityType != "machine" || entry.EntityID != "1" || entry.Action != "delete" || entry.ActorID == nil || *entry.ActorID != 7 ||
+		entry.Changes["name"] != "Tractor 1" || entry.Changes["code"] != "TR-1" {
+		t.Errorf("intrare de audit greșită: %+v", entry)
+	}
+
+	// citirea eșuată nu ascunde ștergerea
+	if rec := do(t, router, http.MethodDelete, "/machines/3", ""); rec.Code != http.StatusOK {
+		t.Fatalf("ștergere fără citire: %d", rec.Code)
+	}
+	waitUntil(t, func() bool { return audit.count() == 2 })
 }

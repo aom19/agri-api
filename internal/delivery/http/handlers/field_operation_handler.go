@@ -709,7 +709,7 @@ func (h *FieldOperationHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
 		return
 	}
-	// citită înainte: după ștergere nu se mai știe cine era în echipaje
+	// citită înainte: după ștergere nu se mai știe cine era în echipaje și pe când era planificată
 	deleted, _ := h.service.GetByID(id)
 	if err := h.service.Delete(id); err != nil {
 		if errors.Is(err, usecase.ErrFieldOperationNotFound) {
@@ -724,6 +724,17 @@ func (h *FieldOperationHandler) Delete(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+
+	if h.audit != nil {
+		var details map[string]interface{}
+		if deleted != nil {
+			details = map[string]interface{}{
+				"status":           string(deleted.Status),
+				"planned_start_at": deleted.PlannedStartAt,
+			}
+		}
+		h.audit.Log("field_operation", strconv.FormatInt(id, 10), "delete", currentActorID(c), details)
+	}
 	h.notifyDeleted(deleted)
 }
 
