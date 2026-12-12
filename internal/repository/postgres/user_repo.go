@@ -67,6 +67,31 @@ func (r *UserRepo) GetByPhone(phone string) (*domain.User, error) {
 	return &u, err
 }
 
+// GetDisabledByEmail caută printre conturile dezactivate (T112).
+func (r *UserRepo) GetDisabledByEmail(email string) (*domain.User, error) {
+	return r.findDisabled(`u.email = $1`, email)
+}
+
+// GetDisabledByPhone caută printre conturile dezactivate (T112).
+func (r *UserRepo) GetDisabledByPhone(phone string) (*domain.User, error) {
+	return r.findDisabled(`u.id = (SELECT user_id FROM user_profiles WHERE phone_key = phone_key($1))`, phone)
+}
+
+// findDisabled citește doar ce îi trebuie login-ului ca să verifice parola.
+func (r *UserRepo) findDisabled(condition, value string) (*domain.User, error) {
+	u := domain.User{Disabled: true}
+	err := r.db.QueryRow(`
+		SELECT u.id, u.email, u.password_hash FROM users u
+		WHERE u.deleted_at IS NOT NULL AND `+condition, value).Scan(&u.ID, &u.Email, &u.PasswordHash)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 func (r *UserRepo) GetByID(id int64) (*domain.User, error) {
 	query := `
 		SELECT u.id, u.email, u.password_hash, u.email_confirmed, u.must_change_password, u.role_id, COALESCE(ro.code, ''), COALESCE(ro.name, '')

@@ -10,6 +10,10 @@ type UserRepository interface {
 	// GetByPhone caută contul activ după numărul de telefon din profil, în orice formă scris
 	// („+40 722 123 456”, „0722123456”); nil, nil dacă nu există (T68).
 	GetByPhone(phone string) (*domain.User, error)
+	// GetDisabledByEmail și GetDisabledByPhone caută doar conturile dezactivate, ca login-ul să poată
+	// spune că un cont e dezactivat (T112); nil, nil dacă nu există.
+	GetDisabledByEmail(email string) (*domain.User, error)
+	GetDisabledByPhone(phone string) (*domain.User, error)
 	GetByID(id int64) (*domain.User, error)
 	Create(user *domain.User) error
 	Update(user *domain.User) error

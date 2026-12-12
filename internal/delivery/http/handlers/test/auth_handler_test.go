@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"agri-api/internal/auth"
 	"agri-api/internal/delivery/http/handlers"
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
@@ -18,6 +19,8 @@ type userRepoStub struct {
 	repository.UserRepository
 	created *domain.User
 	phones  []string
+	// contul dezactivat găsit la login, dacă e cazul
+	disabled *domain.User
 }
 
 func (m *userRepoStub) GetByEmail(string) (*domain.User, error) { return nil, nil }
@@ -25,6 +28,8 @@ func (m *userRepoStub) GetByPhone(phone string) (*domain.User, error) {
 	m.phones = append(m.phones, phone)
 	return nil, nil
 }
+func (m *userRepoStub) GetDisabledByEmail(string) (*domain.User, error) { return m.disabled, nil }
+func (m *userRepoStub) GetDisabledByPhone(string) (*domain.User, error) { return m.disabled, nil }
 func (m *userRepoStub) Create(u *domain.User) error {
 	u.ID = 1
 	m.created = u
@@ -83,5 +88,26 @@ func TestAuthHandler_Login_WithPhone(t *testing.T) {
 	}
 	if rec := do(t, r, http.MethodPost, "/login", `{"email":"nu-e-email","password":"x"}`); rec.Code != http.StatusBadRequest {
 		t.Errorf("e-mail invalid: %d", rec.Code)
+	}
+}
+
+// T112: contul dezactivat primește motivul și codul după care interfața îl recunoaște.
+func TestAuthHandler_Login_DisabledAccount(t *testing.T) {
+	hash, err := auth.HashPassword("Parola1!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := usecase.NewAuthService(&userRepoStub{disabled: &domain.User{ID: 4, PasswordHash: hash}}, &roleRepoStub{}, nil, nil, nil, nil, "")
+	r := gin.New()
+	r.POST("/login", handlers.NewAuthHandler(svc).Login)
+
+	rec := do(t, r, http.MethodPost, "/login", `{"email":"plecat@x.ro","password":"Parola1!"}`)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"code":"account_disabled"`) ||
+		!strings.Contains(rec.Body.String(), "Contul tău a fost dezactivat. Contactează administratorul.") {
+		t.Errorf("cont dezactivat: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, r, http.MethodPost, "/login", `{"email":"plecat@x.ro","password":"gresit"}`)
+	if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "dezactivat") {
+		t.Errorf("parolă greșită: %d %s", rec.Code, rec.Body)
 	}
 }

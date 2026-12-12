@@ -488,3 +488,45 @@ func TestBootstrapAdmin(t *testing.T) {
 		t.Errorf("promovarea contului existent: %v, %+v, %v", err, res, promoted)
 	}
 }
+
+// T112: cine are parola corectă află că are contul dezactivat; cu altă parolă, răspunsul e același ca
+// pentru un cont inexistent, ca login-ul să nu arate ce conturi există.
+func TestAuthService_DisabledAccount(t *testing.T) {
+	svc, users, _, mock := newAuthService(t, nil)
+	users.getDisabled = func(login string) (*domain.User, error) {
+		if login == "plecat@x.ro" || login == "0744555666" {
+			return &domain.User{ID: 4, PasswordHash: passwordHash(t), Disabled: true}, nil
+		}
+		return nil, nil
+	}
+
+	if _, err := svc.LoginWithResult("plecat@x.ro", "Parola1!"); !errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("e-mail, parolă corectă: %v", err)
+	}
+	if _, err := svc.LoginByPhone("0744555666", "Parola1!"); !errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("telefon, parolă corectă: %v", err)
+	}
+	_, wrongPassword := svc.LoginWithResult("plecat@x.ro", "gresit")
+	_, unknown := svc.LoginWithResult("necunoscut@x.ro", "gresit")
+	if wrongPassword == nil || unknown == nil || wrongPassword.Error() != unknown.Error() {
+		t.Errorf("parolă greșită: „%v”, cont inexistent: „%v” (vreau același răspuns)", wrongPassword, unknown)
+	}
+
+	users.getDisabled = func(string) (*domain.User, error) { return nil, errors.New("db down") }
+	if _, err := svc.LoginWithResult("plecat@x.ro", "Parola1!"); err == nil || errors.Is(err, usecase.ErrAccountDisabled) {
+		t.Errorf("eroarea de citire trebuie propagată: %v", err)
+	}
+
+	// sesiunea închisă la dezactivare spune motivul; una expirată, nu
+	for _, disabled := range []bool{true, false} {
+		mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WillReturnError(sql.ErrNoRows)
+		mock.ExpectQuery("SELECT u.deleted_at IS NOT NULL FROM refresh_tokens").
+			WillReturnRows(sqlmock.NewRows([]string{"disabled"}).AddRow(disabled))
+		if _, _, err := svc.Refresh("token", ""); err == nil || errors.Is(err, usecase.ErrAccountDisabled) != disabled {
+			t.Errorf("refresh, cont dezactivat=%v: %v", disabled, err)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}

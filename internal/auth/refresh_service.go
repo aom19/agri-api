@@ -47,6 +47,19 @@ func (r *Repo) ConsumeRefreshToken(refreshToken string) (int64, string, error) {
 	return userID, accessJTI.String, nil
 }
 
+// IsAccountDisabled spune dacă token-ul, chiar revocat sau expirat, e al unui cont dezactivat (T112).
+func (r *Repo) IsAccountDisabled(refreshToken string) (bool, error) {
+	var disabled bool
+	err := r.db.QueryRow(`
+		SELECT u.deleted_at IS NOT NULL FROM refresh_tokens rt
+		JOIN users u ON u.id = rt.user_id
+		WHERE rt.token = $1`, refreshToken).Scan(&disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return disabled, err
+}
+
 func (r *Repo) RevokeRefreshToken(refreshToken string) error {
 	_, err := r.db.Exec(`UPDATE refresh_tokens SET revoked = TRUE WHERE token = $1`, refreshToken)
 	return err

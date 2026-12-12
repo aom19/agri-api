@@ -882,6 +882,12 @@ definitions:
     type: object
   domain.OperationPackageStep:
     properties:
+      crop_id:
+        description: Cultura template-ului (T107); lipsește la lucrările potrivite
+          oricărei culturi (ex. discuit).
+        type: integer
+      crop_name:
+        type: string
       id:
         type: integer
       offset_days:
@@ -3501,6 +3507,15 @@ paths:
               error:
                 type: string
             type: object
+        "403":
+          description: Cont neconfirmat sau dezactivat (code=account_disabled)
+          schema:
+            properties:
+              code:
+                type: string
+              error:
+                type: string
+            type: object
       summary: Login
       tags:
       - auth
@@ -3542,9 +3557,11 @@ paths:
                 type: object
             type: object
         "401":
-          description: Unauthorized
+          description: Sesiune invalidă sau cont dezactivat (code=account_disabled)
           schema:
             properties:
+              code:
+                type: string
               error:
                 type: string
             type: object
@@ -4888,6 +4905,13 @@ paths:
               error:
                 type: string
             type: object
+        "409":
+          description: folosit în lucrări planificate sau în lucru
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
       security:
       - BearerAuth: []
       summary: Ștergere utilaj agricol
@@ -5106,6 +5130,13 @@ paths:
           schema:
             properties:
               message:
+                type: string
+            type: object
+        "409":
+          description: folosită în lucrări planificate sau în lucru
+          schema:
+            properties:
+              error:
                 type: string
             type: object
         "500":
