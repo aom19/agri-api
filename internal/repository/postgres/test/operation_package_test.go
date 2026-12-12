@@ -69,6 +69,30 @@ func TestOperationPackageRepo(t *testing.T) {
 	}
 }
 
+// T107: pasul spune pentru ce cultură e template-ul, ca formularul să avertizeze când pe teren e
+// alta; un template potrivit oricărei culturi nu are.
+func TestOperationPackageRepo_StepCrop(t *testing.T) {
+	db := requireDB(t)
+	crop := insertID(t, db, `INSERT INTO crops (name) VALUES ('Cultura T107') RETURNING id`)
+	harvest := insertID(t, db, `INSERT INTO operation_templates (name, operation_type, crop_id) VALUES ('Recoltat T107', 'harvesting', $1) RETURNING id`, crop)
+	disk := insertID(t, db, `INSERT INTO operation_templates (name, operation_type) VALUES ('Discuit T107', 'disking') RETURNING id`)
+	svc := usecase.NewOperationPackageService(postgres.NewOperationPackageRepo(db))
+
+	pkg, err := svc.Create(&domain.OperationPackage{
+		Name:  "Recoltat și discuit",
+		Steps: []domain.OperationPackageStep{{TemplateID: harvest}, {TemplateID: disk, OffsetDays: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step := pkg.Steps[0]; step.CropID == nil || *step.CropID != crop || step.CropName != "Cultura T107" {
+		t.Errorf("cultura recoltatului: %+v", step)
+	}
+	if step := pkg.Steps[1]; step.CropID != nil || step.CropName != "" {
+		t.Errorf("discuitul e pentru orice cultură: %+v", step)
+	}
+}
+
 // T58: lucrările dintr-un pachet se creează deodată, planificate, fiecare cu datele ei.
 func TestFieldOperationCreateMany(t *testing.T) {
 	db := requireDB(t)

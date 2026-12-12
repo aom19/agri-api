@@ -25,6 +25,9 @@ type OperationPackageStep struct {
 	TemplateName   string        `json:"template_name,omitempty"`
 	OperationType  OperationType `json:"operation_type,omitempty"`
 	OperationLabel string        `json:"operation_label,omitempty"`
+	// Cultura template-ului (T107); lipsește la lucrările potrivite oricărei culturi (ex. discuit).
+	CropID   *int64 `json:"crop_id,omitempty"`
+	CropName string `json:"crop_name,omitempty"`
 	// TemplateDeleted: template-ul a fost șters după ce a intrat în pachet.
 	TemplateDeleted bool `json:"template_deleted,omitempty"`
 }
