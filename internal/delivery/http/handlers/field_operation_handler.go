@@ -709,6 +709,8 @@ func (h *FieldOperationHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
 		return
 	}
+	// citită înainte: după ștergere nu se mai știe cine era în echipaje
+	deleted, _ := h.service.GetByID(id)
 	if err := h.service.Delete(id); err != nil {
 		if errors.Is(err, usecase.ErrFieldOperationNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -722,6 +724,22 @@ func (h *FieldOperationHandler) Delete(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+	h.notifyDeleted(deleted)
+}
+
+// notifyDeleted îi anunță pe operatorii din toate echipajele că lucrarea nu mai există (T110).
+func (h *FieldOperationHandler) notifyDeleted(op *dto.FieldOperationResponse) {
+	if h.notif == nil || op == nil {
+		return
+	}
+	message := fieldOperationLabel(op)
+	if op.PlannedStartAt != nil {
+		message += ", planificată pe " + formatLocalDateTime(*op.PlannedStartAt) + ","
+	}
+	for _, userID := range orderedOperators(op) {
+		h.notif.EmitToUser(userID, domain.NotifOperationDeleted, "Lucrare ștearsă", message+" a fost ștearsă.",
+			"field_operation", strconv.FormatInt(op.ID, 10))
+	}
 }
 
 // WithFieldOpCompletion injectează serviciul de finalizare (timpi reali și consumuri).
