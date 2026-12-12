@@ -10544,6 +10544,14 @@ const docTemplate = `{
                 "registration_number": {
                     "type": "string"
                 },
+                "status": {
+                    "description": "Status: lipsă = activ.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.AssetStatus"
+                        }
+                    ]
+                },
                 "type": {
                     "$ref": "#/definitions/domain.ImplementType"
                 },

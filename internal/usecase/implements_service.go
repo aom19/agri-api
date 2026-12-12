@@ -4,6 +4,7 @@ import (
 	"agri-api/internal/domain"
 	"agri-api/internal/repository"
 	"errors"
+	"fmt"
 )
 
 // ImplementService conține logica de business pentru gestionarea utilajelor agricole
@@ -35,10 +36,29 @@ func (implementService *ImplementService) GetImplementByID(id int64) (*domain.Im
 	return implement, nil
 }
 
-// creează un utilaj agricol nou
-func (implementService *ImplementService) CreateImplement(implement *domain.Implement) (*domain.Implement, error) {
+// ErrImplementInvalid: datele echipamentului nu sunt valide (400, nu eroare de server).
+var ErrImplementInvalid = errors.New("date invalide")
+
+func validateImplement(implement *domain.Implement) error {
 	if implement.Name == "" || implement.Code == "" || implement.Type == "" || implement.Status == "" {
-		return nil, errors.New("name, code, type si status sunt  obligatorii")
+		return fmt.Errorf("%w: numele, codul, tipul și statusul sunt obligatorii", ErrImplementInvalid)
+	}
+	if !implement.Type.IsValid() {
+		return fmt.Errorf("%w: tipul echipamentului nu este valid", ErrImplementInvalid)
+	}
+	if !implement.Status.IsValid() {
+		return fmt.Errorf("%w: statusul echipamentului nu este valid", ErrImplementInvalid)
+	}
+	return nil
+}
+
+// creează un utilaj agricol nou; fără status, e activ
+func (implementService *ImplementService) CreateImplement(implement *domain.Implement) (*domain.Implement, error) {
+	if implement.Status == "" {
+		implement.Status = domain.AssetStatusActive
+	}
+	if err := validateImplement(implement); err != nil {
+		return nil, err
 	}
 	err := implementService.implementRepo.Create(implement)
 	if err != nil {
@@ -50,14 +70,15 @@ func (implementService *ImplementService) CreateImplement(implement *domain.Impl
 
 // actualizează un utilaj agricol existent
 func (implementService *ImplementService) UpdateImplement(id int64, implement *domain.Implement) (*domain.Implement, error) {
-	if implement.Name == "" || implement.Code == "" || implement.Type == "" || implement.Status == "" {
-		return nil, errors.New("name, code, type si status sunt  obligatorii")
+	if err := validateImplement(implement); err != nil {
+		return nil, err
 	}
 
 	err := implementService.implementRepo.Update(id, implement)
 	if err != nil {
 		return nil, err
 	}
+	implement.ID = id
 	return implement, nil
 }
 

@@ -44,9 +44,11 @@ type CreateImplementRequest struct {
 	Year               *int                 `json:"year"`
 	RegistrationNumber string               `json:"registration_number"`
 	FuelType           *domain.FuelType     `json:"fuel_type"`
-	Notes              string               `json:"notes"`
-	WorkingWidth       *float64             `json:"working_width"`
-	Capacity           *float64             `json:"capacity"`
+	// Status: lipsă = activ.
+	Status       domain.AssetStatus `json:"status"`
+	Notes        string             `json:"notes"`
+	WorkingWidth *float64           `json:"working_width"`
+	Capacity     *float64           `json:"capacity"`
 }
 type UpdateImplementRequest struct {
 	Name               string               `json:"name" binding:"required"`
@@ -61,6 +63,13 @@ type UpdateImplementRequest struct {
 	Notes              string               `json:"notes"`
 	WorkingWidth       *float64             `json:"working_width"`
 	Capacity           *float64             `json:"capacity"`
+}
+
+func implementErrorStatus(err error) int {
+	if errors.Is(err, usecase.ErrImplementInvalid) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }
 
 // Create creează un utilaj agricol nou
@@ -90,11 +99,11 @@ func (h *ImplementHandler) Create(c *gin.Context) {
 		Year:         req.Year,
 		WorkingWidth: req.WorkingWidth,
 		Capacity:     req.Capacity,
-		Status:       domain.AssetStatusActive, //default active
+		Status:       req.Status,
 		Notes:        req.Notes,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(implementErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -143,7 +152,7 @@ func (h *ImplementHandler) Update(c *gin.Context) {
 		Capacity:     req.Capacity,
 	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(implementErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
