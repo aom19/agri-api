@@ -191,3 +191,38 @@ func TestMachineHandler_DeleteIsAudited(t *testing.T) {
 	}
 	waitUntil(t, func() bool { return audit.count() == 2 })
 }
+
+// T117: tariful trimis se întoarce salvat, la creare și la editare; peste 10.000 lei e refuzat, ca în formular.
+func TestMachineHandler_HourlyRate(t *testing.T) {
+	var saved domain.Machine
+	repo := &machineRepoMock{
+		create:  func(m *domain.Machine) error { m.ID = 1; saved = *m; return nil },
+		update:  func(_ int64, m *domain.Machine) error { saved = *m; return nil },
+		getByID: func(int64) (*domain.Machine, error) { current := saved; return &current, nil },
+	}
+	router := newMachineRouter(repo, &auditRepoMock{}, &notificationRepoMock{})
+	body := func(rate string) string {
+		return `{"name":"T1","code":"TR-1","type":"tractor","status":"active","hourly_rate":` + rate + `}`
+	}
+
+	if rec := do(t, router, http.MethodPost, "/machines", body("330.5")); rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"hourly_rate":330.5`) {
+		t.Errorf("creare: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, router, http.MethodPatch, "/machines/1", body("400")); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hourly_rate":400`) {
+		t.Errorf("editare: %d %s", rec.Code, rec.Body)
+	}
+	for _, rate := range []string{"-1", "10000.5"} {
+		if rec := do(t, router, http.MethodPost, "/machines", body(rate)); rec.Code != http.StatusBadRequest {
+			t.Errorf("creare cu %s: %d", rate, rec.Code)
+		}
+		if rec := do(t, router, http.MethodPatch, "/machines/1", body(rate)); rec.Code != http.StatusBadRequest {
+			t.Errorf("editare cu %s: %d", rate, rec.Code)
+		}
+	}
+	if saved.HourlyRate == nil || *saved.HourlyRate != 400 {
+		t.Errorf("tariful refuzat nu schimbă nimic: %v", saved.HourlyRate)
+	}
+	if rec := do(t, router, http.MethodPatch, "/machines/1", body("null")); rec.Code != http.StatusOK || saved.HourlyRate != nil {
+		t.Errorf("golire: %d, tarif %v", rec.Code, saved.HourlyRate)
+	}
+}

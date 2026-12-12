@@ -47,7 +47,7 @@ type CreateMachineRequest struct {
 	Notes              string             `json:"notes"`
 	WorkingHours       *float64           `json:"working_hours"`
 	// HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.
-	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0"`
+	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0,lte=10000"`
 }
 type UpdateMachineRequest struct {
 	Name               string             `json:"name" binding:"required"`
@@ -62,7 +62,7 @@ type UpdateMachineRequest struct {
 	Notes              string             `json:"notes"`
 	WorkingHours       *float64           `json:"working_hours"`
 	// HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.
-	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0"`
+	HourlyRate *float64 `json:"hourly_rate" binding:"omitempty,gte=0,lte=10000"`
 }
 
 // Create creează o mașină nouă

@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"agri-api/internal/domain"
@@ -111,5 +112,41 @@ func TestMachineService_GetAndDelete(t *testing.T) {
 	repo.getByID = func(int64) (*domain.Machine, error) { return nil, errors.New("db down") }
 	if _, err := svc.GetMachineByID(5); err == nil {
 		t.Error("eroarea din repo trebuie propagată")
+	}
+}
+
+// T117: tot ce se completează în formular ajunge în bază, inclusiv tariful pe oră; gol îl șterge.
+func TestMachineService_SavesAllFormFields(t *testing.T) {
+	form := func(rate *float64) *domain.Machine {
+		return &domain.Machine{
+			Name: "Fendt 724", Code: "FE-1", Type: domain.MachineTypeTractor, Brand: "Fendt", Model: "724",
+			Year: ptr(2021), RegistrationNumber: "ABC 123", FuelType: ptr(domain.FuelTypeDiesel),
+			Status: domain.AssetStatusActive, Notes: "revizie în martie", HourlyRate: rate,
+		}
+	}
+	var saved domain.Machine
+	repo := &machineRepoMock{
+		create:  func(m *domain.Machine) error { saved = *m; return nil },
+		update:  func(_ int64, m *domain.Machine) error { saved = *m; return nil },
+		getByID: func(int64) (*domain.Machine, error) { current := saved; return &current, nil },
+	}
+	svc := usecase.NewMachineService(repo)
+
+	if _, err := svc.CreateMachine(form(ptr(330.5))); err != nil {
+		t.Fatal(err)
+	}
+	if want := *form(ptr(330.5)); !reflect.DeepEqual(saved, want) {
+		t.Errorf("creare: am %+v, vreau %+v", saved, want)
+	}
+
+	// schimbat, apoi golit
+	for _, rate := range []*float64{ptr(400.0), nil} {
+		updated, err := svc.UpdateMachine(1, form(rate))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := *form(rate); !reflect.DeepEqual(saved, want) || !reflect.DeepEqual(*updated, want) {
+			t.Errorf("editare: salvat %+v, întors %+v, vreau %+v", saved, *updated, want)
+		}
 	}
 }

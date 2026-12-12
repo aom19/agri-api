@@ -31,3 +31,28 @@ func TestMachine_CreateWithAndWithoutHourlyRate(t *testing.T) {
 		t.Fatalf("costul pe oră trebuia să rămână gol: %v, %+v", err, saved)
 	}
 }
+
+// T117: tariful pe oră se schimbă și se golește la editare.
+func TestMachine_UpdateHourlyRate(t *testing.T) {
+	db := requireDB(t)
+	repo := postgres.NewMachineRepo(db)
+	machine := &domain.Machine{Name: "Fendt 724", Code: "T117-1", Type: "tractor", Status: domain.AssetStatusActive}
+	if err := repo.Create(machine); err != nil {
+		t.Fatal(err)
+	}
+
+	rate := 400.25
+	for _, want := range []*float64{&rate, nil} {
+		machine.HourlyRate = want
+		if err := repo.Update(machine.ID, machine); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := repo.GetByID(machine.ID)
+		if err != nil || saved == nil {
+			t.Fatalf("citire: %v", err)
+		}
+		if (saved.HourlyRate == nil) != (want == nil) || (want != nil && *saved.HourlyRate != *want) {
+			t.Errorf("tariful: am %v, vreau %v", saved.HourlyRate, want)
+		}
+	}
+}
