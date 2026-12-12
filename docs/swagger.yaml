@@ -2607,6 +2607,10 @@ definitions:
         type: string
       registration_number:
         type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/domain.AssetStatus'
+        description: 'Status: lipsă = activ.'
       type:
         $ref: '#/definitions/domain.ImplementType'
       working_width:

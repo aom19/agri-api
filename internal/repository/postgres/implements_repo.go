@@ -104,7 +104,7 @@ func (implementRepo *ImplementRepo) Create(implement *domain.Implement) error {
 	if implement.Capacity != nil {
 		capacity = *implement.Capacity
 	}
-	return implementRepo.db.QueryRow("INSERT INTO implements (name, code, type, brand, model, year, status, notes, working_width, capacity) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+	return implementRepo.db.QueryRow("INSERT INTO implements (name, code, type, brand, model, year, status, notes, working_width, capacity) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
 		implement.Name,
 		implement.Code,
 		implement.Type,
