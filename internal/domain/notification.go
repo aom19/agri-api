@@ -17,6 +17,8 @@ const (
 	NotifOperationUnassigned NotificationType = "operation_unassigned"
 	// NotifOperationRescheduled îi spune operatorului că lucrarea lui a fost mutată pe altă zi (T78).
 	NotifOperationRescheduled NotificationType = "operation_rescheduled"
+	// NotifOperationDeleted îi spune operatorului că lucrarea lui a fost ștearsă (T110).
+	NotifOperationDeleted NotificationType = "operation_deleted"
 	// NotifWorkSessionAutoClosed: o zi de lucru uitată deschisă s-a închis singură (T60).
 	NotifWorkSessionAutoClosed NotificationType = "work_session_auto_closed"
 )

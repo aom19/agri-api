@@ -453,6 +453,39 @@ func TestFieldOperationHandler_SupportCrews(t *testing.T) {
 	}
 }
 
+// T110: la ștergere, operatorii din toate echipajele află că lucrarea nu mai există; o ștergere
+// refuzată nu anunță pe nimeni.
+func TestFieldOperationHandler_NotifiesDeleted(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	r, notifs := fieldOpRouter(repo, asUser("1", "manager"))
+	body := `{"field_id":"f1","operation_type":"harvesting","operator_id":5,"machine_id":4,
+		"support_crews":[{"role":"transport","machine_id":6,"operator_id":6}]}`
+	if rec := do(t, r, http.MethodPost, "/ops", body); rec.Code != http.StatusCreated {
+		t.Fatalf("creare: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) == 2 })
+
+	// în lucru și inexistentă: refuzate, fără notificări
+	for path, want := range map[string]int{"/ops/2": http.StatusConflict, "/ops/99": http.StatusNotFound} {
+		if rec := do(t, r, http.MethodDelete, path, ""); rec.Code != want {
+			t.Errorf("DELETE %s: vreau %d, am %d", path, want, rec.Code)
+		}
+	}
+	if rec := do(t, r, http.MethodDelete, "/ops/9", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("ștergere: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return len(notifs.deliveries()) >= 4 })
+	time.Sleep(50 * time.Millisecond)
+	got := map[notificationDelivery]bool{}
+	for _, d := range notifs.deliveries()[2:] {
+		got[d] = true
+	}
+	if len(notifs.deliveries()) != 4 || !got[notificationDelivery{UserID: 5, Type: domain.NotifOperationDeleted}] ||
+		!got[notificationDelivery{UserID: 6, Type: domain.NotifOperationDeleted}] {
+		t.Errorf("ambii operatori află că lucrarea e ștearsă: %+v", notifs.deliveries()[2:])
+	}
+}
+
 // Operatorul dintr-un echipaj de sprijin vede lucrarea, dar n-o pornește și n-o finalizează (403).
 func TestFieldOperationHandler_SupportOperatorForbidden(t *testing.T) {
 	repo := newFieldOpRepoFake()
