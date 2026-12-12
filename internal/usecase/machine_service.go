@@ -61,6 +61,7 @@ func (machineService *MachineService) CreateMachine(machine *domain.Machine) (*d
 		FuelType:           machine.FuelType,
 		Status:             domain.AssetStatusActive,
 		Notes:              machine.Notes,
+		HourlyRate:         machine.HourlyRate,
 	}
 	if err := machineService.machineRepo.Create(m); err != nil {
 		return nil, err
@@ -103,6 +104,7 @@ func (machineService *MachineService) UpdateMachine(id int64, machine *domain.Ma
 	existing.FuelType = machine.FuelType
 	existing.Status = machine.Status
 	existing.Notes = machine.Notes
+	existing.HourlyRate = machine.HourlyRate
 
 	if err := machineService.machineRepo.Update(id, existing); err != nil {
 		return nil, err

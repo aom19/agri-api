@@ -2629,6 +2629,7 @@ definitions:
       hourly_rate:
         description: 'HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă
           = fără cost de utilaj.'
+        maximum: 10000
         minimum: 0
         type: number
       model:
@@ -2728,6 +2729,7 @@ definitions:
       hourly_rate:
         description: 'HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă
           = fără cost de utilaj.'
+        maximum: 10000
         minimum: 0
         type: number
       model:

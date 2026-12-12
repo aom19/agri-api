@@ -10575,6 +10575,7 @@ const docTemplate = `{
                 "hourly_rate": {
                     "description": "HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.",
                     "type": "number",
+                    "maximum": 10000,
                     "minimum": 0
                 },
                 "model": {
@@ -10719,6 +10720,7 @@ const docTemplate = `{
                 "hourly_rate": {
                     "description": "HourlyRate: lei pe oră de lucru, fără motorină (T77); lipsă = fără cost de utilaj.",
                     "type": "number",
+                    "maximum": 10000,
                     "minimum": 0
                 },
                 "model": {
