@@ -240,6 +240,8 @@ func (h *MachineHandler) Delete(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid machine ID"})
 		return
 	}
+	// citită înainte: după ștergere nu mai apare în listă
+	machine, readErr := h.service.GetMachineByID(machineID)
 	err = h.service.DeleteMachine(machineID)
 	if err != nil {
 		var inUse *repository.InUseError
@@ -251,4 +253,14 @@ func (h *MachineHandler) Delete(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Machine deleted successfully"})
+
+	// o mașină inexistentă sau deja ștearsă primește tot 200, dar nu s-a șters nimic (T114)
+	if h.audit == nil || (readErr == nil && machine == nil) {
+		return
+	}
+	var details map[string]interface{}
+	if machine != nil {
+		details = map[string]interface{}{"name": machine.Name, "code": machine.Code}
+	}
+	h.audit.Log("machine", auditID(machineID), "delete", currentActorID(c), details)
 }

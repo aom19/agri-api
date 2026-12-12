@@ -486,6 +486,46 @@ func TestFieldOperationHandler_NotifiesDeleted(t *testing.T) {
 	}
 }
 
+// T114: ștergerea lucrării ajunge în audit cu autorul; una refuzată nu scrie nimic.
+func TestFieldOperationHandler_DeleteIsAudited(t *testing.T) {
+	repo := newFieldOpRepoFake()
+	audit := &auditRepoMock{}
+	h := handlers.NewFieldOperationHandler(usecase.NewFieldOperationService(repo),
+		handlers.WithFieldOpAudit(usecase.NewAuditService(audit)))
+	r := gin.New()
+	r.Use(asUser("3", "manager"))
+	r.POST("/ops", h.Create)
+	r.DELETE("/ops/:id", h.Delete)
+
+	body := `{"field_id":"f1","operation_type":"harvesting","planned_start_at":"2026-12-14T07:00:00Z"}`
+	if rec := do(t, r, http.MethodPost, "/ops", body); rec.Code != http.StatusCreated {
+		t.Fatalf("creare: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return audit.count() == 1 })
+
+	for path, want := range map[string]int{"/ops/2": http.StatusConflict, "/ops/99": http.StatusNotFound} {
+		if rec := do(t, r, http.MethodDelete, path, ""); rec.Code != want {
+			t.Errorf("DELETE %s: vreau %d, am %d", path, want, rec.Code)
+		}
+	}
+	time.Sleep(50 * time.Millisecond) // scrierea în audit e în fundal
+	if audit.count() != 1 {
+		t.Fatalf("ștergerile refuzate nu se scriu: %+v", audit.entries)
+	}
+
+	if rec := do(t, r, http.MethodDelete, "/ops/9", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("ștergere: %d %s", rec.Code, rec.Body)
+	}
+	waitUntil(t, func() bool { return audit.count() == 2 })
+	entry := audit.entries[1]
+	planned, _ := entry.Changes["planned_start_at"].(*time.Time)
+	if entry.EntityType != "field_operation" || entry.EntityID != "9" || entry.Action != "delete" ||
+		entry.ActorID == nil || *entry.ActorID != 3 || entry.Changes["status"] != "planned" ||
+		planned == nil || !planned.Equal(time.Date(2026, 12, 14, 7, 0, 0, 0, time.UTC)) {
+		t.Errorf("intrare de audit greșită: %+v", entry)
+	}
+}
+
 // Operatorul dintr-un echipaj de sprijin vede lucrarea, dar n-o pornește și n-o finalizează (403).
 func TestFieldOperationHandler_SupportOperatorForbidden(t *testing.T) {
 	repo := newFieldOpRepoFake()
