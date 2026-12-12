@@ -15,6 +15,13 @@ type RBACService struct {
 	jwtService  *auth.JWTService
 	refreshRepo *auth.Repo
 	blacklist   *auth.Blacklist
+	live        LiveConnections
+}
+
+// WithLiveConnections închide conexiunile live ale contului căruia i se schimbă rolul (T115).
+func (s *RBACService) WithLiveConnections(live LiveConnections) *RBACService {
+	s.live = live
+	return s
 }
 
 func NewRBACService(
@@ -103,6 +110,9 @@ func (s *RBACService) AssignRoleToUser(userID int64, roleID int64) error {
 	oldJTIs, _ := s.refreshRepo.RevokeAllUserSessions(userID)
 	for _, jti := range oldJTIs {
 		_ = s.blacklist.Add(context.Background(), jti, s.jwtService.AccessTokenTTL())
+	}
+	if s.live != nil {
+		s.live.CloseConnections(userID)
 	}
 
 	return nil

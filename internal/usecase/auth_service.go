@@ -31,6 +31,19 @@ type AuthService struct {
 	blacklist    *auth.Blacklist
 	emailService *email.EmailService
 	clientOrigin string
+	live         LiveConnections
+}
+
+// LiveConnections închide conexiunile de notificări live ale unui cont. Tokenul lor se verifică
+// doar la deschidere, deci revocarea sesiunii trebuie să le închidă explicit (T115).
+type LiveConnections interface {
+	CloseConnections(userID int64)
+}
+
+// WithLiveConnections închide și conexiunile live odată cu sesiunile contului (T115).
+func (service *AuthService) WithLiveConnections(live LiveConnections) *AuthService {
+	service.live = live
+	return service
 }
 
 func NewAuthService(users repository.UserRepository, roles repository.RoleRepository, jwt *auth.JWTService, refreshRepo *auth.Repo, blacklist *auth.Blacklist, emailService *email.EmailService, clientOrigin string) *AuthService {
@@ -81,11 +94,16 @@ func (service *AuthService) RevokeAllSessions(userID int64) {
 	service.revokeAllSessions(userID)
 }
 
-// revokeAllSessions revocă toate sesiunile contului și blacklistează access token-urile lor.
+// revokeAllSessions revocă toate sesiunile contului, blacklistează access token-urile lor și închide
+// conexiunile live. Ordinea contează: o conexiune deschisă chiar atunci fie e închisă aici, fie
+// găsește tokenul deja în blacklist.
 func (service *AuthService) revokeAllSessions(userID int64) {
 	oldJTIs, _ := service.refreshRepo.RevokeAllUserSessions(userID)
 	for _, jti := range oldJTIs {
 		_ = service.blacklist.Add(context.Background(), jti, service.jwtService.AccessTokenTTL())
+	}
+	if service.live != nil {
+		service.live.CloseConnections(userID)
 	}
 }
 

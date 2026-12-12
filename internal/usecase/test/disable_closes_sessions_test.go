@@ -3,9 +3,13 @@ package usecase_test
 import (
 	"errors"
 	"testing"
+	"time"
 
+	"agri-api/internal/auth"
 	"agri-api/internal/domain"
 	"agri-api/internal/usecase"
+
+	"github.com/DATA-DOG/go-sqlmock"
 )
 
 // revokerSpy reține conturile ale căror sesiuni au fost închise.
@@ -62,5 +66,52 @@ func TestOperatorService_DisableClosesSessions(t *testing.T) {
 	}
 	if len(spy.closed) != 2 || spy.closed[0] != 21 || spy.closed[1] != 22 {
 		t.Errorf("sesiunile închise: %v (vreau 21 și 22, nu și la reactivare)", spy.closed)
+	}
+}
+
+// T115: odată cu sesiunile se închid și conexiunile de notificări live, la dezactivare, la
+// conectarea în altă parte și la schimbarea rolului; o parolă greșită nu închide nimic.
+func TestClosedSessionsCloseLiveConnections(t *testing.T) {
+	noSessions := func() *sqlmock.Rows { return sqlmock.NewRows([]string{"access_jti"}) }
+	closed := func(sub *usecase.NotificationSubscriber) bool {
+		select {
+		case _, open := <-sub.Ch:
+			return !open
+		default:
+			return false
+		}
+	}
+
+	authSvc, _, _, mock := newAuthService(t, nil)
+	live := usecase.NewNotificationService(&notificationRepoMock{})
+	authSvc.WithLiveConnections(live)
+	phone, laptop, other := live.Subscribe(1), live.Subscribe(1), live.Subscribe(2)
+
+	if _, _, err := authSvc.Login("ana@x.ro", "gresit"); err == nil || closed(phone) {
+		t.Fatal("parola greșită nu închide conexiunile contului")
+	}
+
+	mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WillReturnRows(noSessions())
+	authSvc.RevokeAllSessions(1)
+	if !closed(phone) || !closed(laptop) || closed(other) {
+		t.Error("se închid toate conexiunile contului și doar ale lui")
+	}
+	// conexiunea se dezabonează și ea la ieșire: canalul nu se închide de două ori
+	live.Unsubscribe(phone)
+	live.Unsubscribe(laptop)
+
+	elsewhere := live.Subscribe(1)
+	mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WillReturnRows(noSessions())
+	mock.ExpectExec("INSERT INTO refresh_tokens").WillReturnResult(sqlmock.NewResult(1, 1))
+	if _, _, err := authSvc.Login("ana@x.ro", "Parola1!"); err != nil || !closed(elsewhere) {
+		t.Errorf("conectarea în altă parte închide conexiunea veche: %v", err)
+	}
+
+	db, roleMock := newSQLMock(t)
+	roleMock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WillReturnRows(noSessions())
+	rbac := newRBACRepos().service(auth.NewJWTService("secret", time.Minute, time.Hour), auth.NewRepo(db), deadBlacklist()).
+		WithLiveConnections(live)
+	if err := rbac.AssignRoleToUser(2, 1); err != nil || !closed(other) {
+		t.Errorf("schimbarea rolului închide conexiunea: %v", err)
 	}
 }
