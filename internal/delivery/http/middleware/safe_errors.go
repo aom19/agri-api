@@ -145,7 +145,7 @@ func SafeErrors(logError func(method, path, original string)) gin.HandlerFunc {
 		body := writer.buf.Bytes()
 		if friendly, code, original, ok := sanitizeErrorBody(body); ok {
 			if logError != nil {
-				logError(c.Request.Method, c.Request.URL.Path, original)
+				logError(c.Request.Method, hideToken(c.Request.URL.Path), original)
 			}
 			body, _ = json.Marshal(gin.H{"error": friendly})
 			status = code

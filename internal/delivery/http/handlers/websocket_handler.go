@@ -13,14 +13,21 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// wsTokenProtocol: tokenul vine în antetul Sec-WebSocket-Protocol („bearer, <token>”), singurul pe
+// care browserul îl poate trimite la un WebSocket. În adresă ar ajunge în jurnalul serverului (T147).
+const wsTokenProtocol = "bearer"
+
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	CheckOrigin:  func(r *http.Request) bool { return true },
+	Subprotocols: []string{wsTokenProtocol},
 }
 
 const (
 	// wsPingInterval ține conexiunea deschisă prin proxy-uri cât timp nu vin notificări.
 	wsPingInterval = 30 * time.Second
 	wsWriteTimeout = 10 * time.Second
+	// wsCloseUnauthorized: tokenul e expirat sau revocat; pagina reînnoiește sesiunea sau se oprește.
+	wsCloseUnauthorized = 4401
 )
 
 type WebSocketHandler struct {
@@ -37,8 +44,34 @@ func NewWebSocketHandler(notifService *usecase.NotificationService, jwtService *
 	}
 }
 
+// wsToken ia tokenul din antetul conexiunii, ca să nu apară nici în jurnalul unei erori; gol când
+// lipsește.
+func wsToken(r *http.Request) string {
+	if protocols := websocket.Subprotocols(r); len(protocols) == 2 && protocols[0] == wsTokenProtocol {
+		r.Header.Set("Sec-WebSocket-Protocol", wsTokenProtocol)
+		return protocols[1]
+	}
+	return ""
+}
+
+// rejectToken refuză un token expirat sau revocat. Pentru browser, un 401 la deschiderea conexiunii
+// arată ca lipsa semnalului, așa că pagina ar reîncerca la nesfârșit cu același token: conexiunea se
+// deschide și se închide imediat, cu un cod pe care pagina îl recunoaște (T147).
+func rejectToken(c *gin.Context, reason string) {
+	if !websocket.IsWebSocketUpgrade(c.Request) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": reason})
+		return
+	}
+	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(wsCloseUnauthorized, reason), time.Now().Add(wsWriteTimeout))
+}
+
 func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
-	token := c.Query("token")
+	token := wsToken(c.Request)
 	if token == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing token"})
 		return
@@ -46,7 +79,7 @@ func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
 
 	claims, err := h.jwtService.Parse(token)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
+		rejectToken(c, "invalid token")
 		return
 	}
 
@@ -64,8 +97,13 @@ func (h *WebSocketHandler) HandleNotifications(c *gin.Context) {
 
 	// ca AuthMiddleware: fără răspuns de la blacklist, conexiunea e refuzată
 	if jti, _ := claims["jti"].(string); jti != "" {
-		if revoked, err := h.blacklist.IsBlacklisted(c.Request.Context(), jti); err != nil || revoked {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "token revoked"})
+		revoked, err := h.blacklist.IsBlacklisted(c.Request.Context(), jti)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "token not verified"})
+			return
+		}
+		if revoked {
+			rejectToken(c, "token revoked")
 			return
 		}
 	}
