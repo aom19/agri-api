@@ -6,6 +6,7 @@ import (
 	"agri-api/internal/repository"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -207,6 +208,9 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 	if existing == nil {
 		return nil, ErrFieldOperationNotFound
 	}
+	if isClosedStatus(existing.Status) {
+		return s.updateClosed(existing, input)
+	}
 	if err := s.validate(input); err != nil {
 		return nil, err
 	}
@@ -228,6 +232,74 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 		return nil, err
 	}
 	return s.repo.GetByID(id)
+}
+
+// ErrFieldOperationClosed: consumul din stoc, orele și costul unei lucrări încheiate sunt deja în
+// rapoarte, deci terenul, tipul, suprafața și echipajele ei nu se mai schimbă (T133).
+var ErrFieldOperationClosed = errors.New("doar notele se mai pot schimba")
+
+func isClosedStatus(status string) bool {
+	return status == string(domain.FieldOperationStatusCompleted) || status == string(domain.FieldOperationStatusCanceled)
+}
+
+// updateClosed salvează notele unei lucrări finalizate sau anulate. Cea anulată se poate readuce la
+// planificată (T97); restul datelor se schimbă după aceea.
+func (s *FieldOperationService) updateClosed(existing *dto.FieldOperationResponse, input *domain.FieldOperation) (*dto.FieldOperationResponse, error) {
+	if input == nil {
+		return nil, errors.New("datele operațiunii lipsesc")
+	}
+	from := domain.FieldOperationStatus(existing.Status)
+	if input.Status == "" {
+		input.Status = from
+	}
+	if err := checkFormStatusChange(existing.Status, input.Status); err != nil {
+		return nil, err
+	}
+	if !sameOperationData(existing, input) {
+		if from == domain.FieldOperationStatusCanceled {
+			return nil, fmt.Errorf("lucrarea este anulată: %w. Ca să schimbi altceva, treci-o întâi pe „Planificată” și salvează", ErrFieldOperationClosed)
+		}
+		return nil, fmt.Errorf("lucrarea este finalizată, iar consumul și orele ei sunt înregistrate: %w", ErrFieldOperationClosed)
+	}
+	if err := s.repo.UpdateNotes(existing.ID, from, input.Status, strings.TrimSpace(input.Notes)); err != nil {
+		return nil, err
+	}
+	return s.repo.GetByID(existing.ID)
+}
+
+// sameOperationData spune dacă formularul lasă neschimbat tot ce nu e notă sau status.
+func sameOperationData(existing *dto.FieldOperationResponse, input *domain.FieldOperation) bool {
+	if input.FieldID != existing.FieldID || !sameID(input.OperationTemplateID, existing.OperationTemplateID) {
+		return false
+	}
+	// cu template, tipul e al lui și poate lipsi din cerere
+	if string(input.OperationType) != existing.OperationType && (input.OperationTemplateID == nil || input.OperationType != "") {
+		return false
+	}
+	if !sameMinute(input.PlannedStartAt, existing.PlannedStartAt) || !sameMinute(input.PlannedEndAt, existing.PlannedEndAt) {
+		return false
+	}
+	if (input.AreaPlannedHa == nil) != (existing.AreaPlannedHa == nil) ||
+		(input.AreaPlannedHa != nil && math.Abs(*input.AreaPlannedHa-*existing.AreaPlannedHa) > 0.005) {
+		return false
+	}
+	// fără cultură în cerere = neschimbată; FieldCropNone cere explicit „fără cultură”
+	if input.FieldCropNone && existing.FieldCropID != nil ||
+		input.FieldCropID != nil && !sameID(input.FieldCropID, existing.FieldCropID) {
+		return false
+	}
+	return slices.EqualFunc(allCrews(input, existing), savedCrews(existing), func(a, b domain.FieldOperationCrew) bool {
+		return a.Role == b.Role && sameID(a.MachineID, b.MachineID) && sameID(a.ImplementID, b.ImplementID) && sameID(a.OperatorID, b.OperatorID)
+	})
+}
+
+func sameID(a, b *int64) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// sameMinute compară momentele la minut, cât de precis le trimite formularul.
+func sameMinute(a, b *time.Time) bool {
+	return (a == nil) == (b == nil) && (a == nil || a.Truncate(time.Minute).Equal(b.Truncate(time.Minute)))
 }
 
 // Start pornește lucrarea sau, la o lucrare pe mai multe zile oprită pentru azi, deschide o
@@ -355,8 +427,13 @@ func crewResources(input *domain.FieldOperation, existing *dto.FieldOperationRes
 
 // savedCrewResources sunt resursele tuturor echipajelor unei lucrări salvate.
 func savedCrewResources(op *dto.FieldOperationResponse) repository.FieldOperationConflictQuery {
+	return resourcesOf(savedCrews(op))
+}
+
+// savedCrews: echipajul principal și cele de sprijin ale unei lucrări salvate.
+func savedCrews(op *dto.FieldOperationResponse) []domain.FieldOperationCrew {
 	main := domain.FieldOperationCrew{Role: domain.CrewRoleMain, MachineID: op.MachineID, ImplementID: op.ImplementID, OperatorID: op.OperatorID}
-	return resourcesOf(append([]domain.FieldOperationCrew{main}, savedSupportCrews(op)...))
+	return append([]domain.FieldOperationCrew{main}, savedSupportCrews(op)...)
 }
 
 // allCrews: echipajul principal și cele de sprijin ale lucrării din formular.

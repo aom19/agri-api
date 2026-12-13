@@ -5,6 +5,7 @@ import (
 	"agri-api/internal/dto"
 	"agri-api/internal/repository"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -409,28 +410,22 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 				-- altfel cultura deschisă a noului teren
 				ELSE COALESCE($10, CASE WHEN field_id = $1 THEN field_crop_id END, (` + openFieldCropExpr + `))
 			END,
-			actual_start_at       = CASE
-				WHEN $8::text IN ('in_progress', 'completed') AND actual_start_at IS NULL THEN COALESCE(planned_start_at, NOW())
-				ELSE actual_start_at
-			END,
-			actual_end_at         = CASE
-				WHEN $8::text = 'completed' AND actual_end_at IS NULL THEN NOW()
-				WHEN $8::text <> 'completed' THEN NULL
-				ELSE actual_end_at
-			END,
 			overdue_notified_at   = CASE
 				WHEN planned_end_at IS DISTINCT FROM $5 THEN NULL
 				ELSE overdue_notified_at
 			END,
 			updated_at            = NOW()
 		WHERE id = $9 AND deleted_at IS NULL
+		  -- o lucrare pornită, finalizată sau anulată între timp nu e adusă înapoi la statusul din
+		  -- formular; una în lucru rămâne în lucru, una planificată rămâne așa sau e anulată (T133)
+		  AND status = CASE WHEN $8::text = 'in_progress' THEN 'in_progress' ELSE 'planned' END
 	`
 	tx, err := repo.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(query,
+	res, err := tx.Exec(query,
 		op.FieldID,
 		op.OperationType,
 		op.OperationTemplateID,
@@ -442,13 +437,31 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 		id,
 		op.FieldCropID,
 		op.FieldCropNone,
-	); err != nil {
+	)
+	if err := requireSameStatus(res, err); err != nil {
 		return err
 	}
 	if err := writeCrews(tx, id, op); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (repo *FieldOperationRepo) UpdateNotes(id int64, from, to domain.FieldOperationStatus, notes string) error {
+	return requireSameStatus(repo.db.Exec(`
+		UPDATE field_operations SET notes = $1, status = $2, updated_at = NOW()
+		WHERE id = $3 AND deleted_at IS NULL AND status = $4`, notes, to, id, from))
+}
+
+// requireSameStatus: actualizarea condiționată de status trebuie să fi găsit lucrarea.
+func requireSameStatus(res sql.Result, err error) error {
+	if err := requireActiveRow(res, err); err != nil {
+		if errors.Is(err, repository.ErrFieldOperationNotActive) {
+			return repository.ErrFieldOperationStatusChanged
+		}
+		return err
+	}
+	return nil
 }
 
 func (repo *FieldOperationRepo) UpdateStatus(id int64, status domain.FieldOperationStatus) error {
