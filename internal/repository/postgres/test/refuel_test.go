@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -185,4 +186,138 @@ func TestRefuels_HourMeter(t *testing.T) {
 	if err := create(now, nil); err != nil {
 		t.Errorf("fără ore de pe bord: %v", err)
 	}
+}
+
+// T136: orele mașinii sunt mereu ultima citire valabilă de pe bord plus orele lucrate după ea.
+// Anularea sau corectarea unei citiri greșite nu lasă orele greșite și nu pierde orele lucrate.
+func TestRefuels_MeterFollowsValidReadings(t *testing.T) {
+	db := requireDB(t)
+	svc := usecase.NewRefuelService(db, postgres.NewRefuelRepo(db), postgres.NewStockMovementRepo(db))
+	completion := usecase.NewFieldOperationCompletionService(db, postgres.NewFieldOperationRepo(db), postgres.NewStockMovementRepo(db))
+	fuel := insertStock(t, db, "Motorină ore", 10000, 0, 30)
+	field := insertField(t, db, "Tarla Ore")
+	now := time.Now().Truncate(time.Minute)
+
+	newMachine := func(t *testing.T, code string, hours *float64) int64 {
+		t.Helper()
+		return insertID(t, db, `INSERT INTO machines (name, code, type, operating_hours) VALUES ($1, $1, 'tractor', $2) RETURNING id`, code, hours)
+	}
+	meter := func(t *testing.T, machine int64, want *float64, when string) {
+		t.Helper()
+		var got *float64
+		if err := db.QueryRow(`SELECT operating_hours::float8 FROM machines WHERE id = $1`, machine).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (want == nil) || (got != nil && math.Abs(*got-*want) > 0.001) {
+			show := func(v *float64) interface{} {
+				if v == nil {
+					return "fără ore"
+				}
+				return *v
+			}
+			t.Errorf("%s: orele mașinii sunt %v, trebuia %v", when, show(got), show(want))
+		}
+	}
+	refuel := func(t *testing.T, machine int64, at time.Time, hours *float64) int64 {
+		t.Helper()
+		result, err := svc.Create(domain.RefuelInput{MachineID: machine, ResourceID: fuel, Liters: 20, RefueledAt: &at, HourMeter: hours})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Refuel.ID
+	}
+	cancel := func(t *testing.T, id int64) {
+		t.Helper()
+		if _, err := svc.Cancel(id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// work finalizează o lucrare cu o zi de lucru între cele două momente
+	work := func(t *testing.T, machine int64, from, to time.Time) {
+		t.Helper()
+		operation := insertFieldOperation(t, db, fieldOperation{FieldID: field, OperationType: "plowing", MachineID: &machine, Status: "in_progress", PlannedStart: from, AreaPlannedHa: 5})
+		if _, err := db.Exec(`UPDATE field_operations SET actual_start_at = $2 WHERE id = $1`, operation, from); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE field_operation_sessions SET ended_at = $2 WHERE field_operation_id = $1`, operation, to); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := completion.Complete(operation, domain.FieldOperationCompletion{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("prima citire anulată, mașină fără ore", func(t *testing.T) {
+		machine := newMachine(t, "T136-1", nil)
+		wrong := refuel(t, machine, now.Add(-10*time.Hour), ptr(99999.0))
+		meter(t, machine, ptr(99999.0), "după alimentare")
+		cancel(t, wrong)
+		meter(t, machine, nil, "după anulare")
+
+		again := refuel(t, machine, now.Add(-10*time.Hour), ptr(99999.0))
+		work(t, machine, now.Add(-6*time.Hour), now.Add(-2*time.Hour))
+		cancel(t, again)
+		meter(t, machine, ptr(4.0), "anulare după 4 ore lucrate")
+	})
+
+	t.Run("prima citire anulată, mașină cu ore", func(t *testing.T) {
+		machine := newMachine(t, "T136-2", ptr(2000.0))
+		work(t, machine, now.Add(-30*time.Hour), now.Add(-25*time.Hour))
+		meter(t, machine, ptr(2005.0), "înainte de alimentare")
+		wrong := refuel(t, machine, now.Add(-10*time.Hour), ptr(20050.0))
+		// lucrarea a început înaintea alimentării: la finalizare contează doar 3 ore din 5
+		work(t, machine, now.Add(-12*time.Hour), now.Add(-7*time.Hour))
+		meter(t, machine, ptr(20053.0), "după lucrare")
+		cancel(t, wrong)
+		meter(t, machine, ptr(2010.0), "după anulare")
+	})
+
+	t.Run("revine la citirea anterioară", func(t *testing.T) {
+		machine := newMachine(t, "T136-3", nil)
+		refuel(t, machine, now.Add(-40*time.Hour), ptr(1000.0))
+		work(t, machine, now.Add(-30*time.Hour), now.Add(-22*time.Hour))
+		wrong := refuel(t, machine, now.Add(-20*time.Hour), ptr(1900.0))
+		work(t, machine, now.Add(-10*time.Hour), now.Add(-8*time.Hour))
+		meter(t, machine, ptr(1902.0), "cu citirea greșită")
+		cancel(t, wrong)
+		meter(t, machine, ptr(1010.0), "după anulare")
+	})
+
+	t.Run("anularea unei citiri mai vechi sau fără ore nu schimbă nimic", func(t *testing.T) {
+		machine := newMachine(t, "T136-4", nil)
+		old := refuel(t, machine, now.Add(-40*time.Hour), ptr(1000.0))
+		refuel(t, machine, now.Add(-20*time.Hour), ptr(1008.0))
+		without := refuel(t, machine, now.Add(-5*time.Hour), nil)
+		cancel(t, old)
+		cancel(t, without)
+		meter(t, machine, ptr(1008.0), "după anulări")
+	})
+
+	t.Run("alimentare trecută mai târziu", func(t *testing.T) {
+		machine := newMachine(t, "T136-5", ptr(500.0))
+		work(t, machine, now.Add(-10*time.Hour), now.Add(-4*time.Hour))
+		late := refuel(t, machine, now.Add(-20*time.Hour), ptr(510.0))
+		meter(t, machine, ptr(516.0), "citirea de ieri plus orele de azi")
+		cancel(t, late)
+		meter(t, machine, ptr(506.0), "după anulare")
+	})
+
+	t.Run("corectare", func(t *testing.T) {
+		machine := newMachine(t, "T136-6", nil)
+		refuel(t, machine, now.Add(-40*time.Hour), ptr(1000.0))
+		work(t, machine, now.Add(-30*time.Hour), now.Add(-27*time.Hour))
+		last := refuel(t, machine, now.Add(-20*time.Hour), ptr(10035.0))
+		correct := func(at time.Time, hours *float64) {
+			t.Helper()
+			if _, err := svc.Correct(last, domain.RefuelCorrection{RefueledAt: at, HourMeter: hours}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		correct(now.Add(-20*time.Hour), ptr(1003.5))
+		meter(t, machine, ptr(1003.5), "cifra corectată")
+		correct(now.Add(-28*time.Hour), ptr(1003.5))
+		meter(t, machine, ptr(1004.5), "mutată înainte de ultima oră lucrată")
+		correct(now.Add(-20*time.Hour), nil)
+		meter(t, machine, ptr(1003.0), "fără citire")
+	})
 }

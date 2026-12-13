@@ -85,8 +85,7 @@ func (service *RefuelService) Create(input domain.RefuelInput) (*RefuelResult, e
 		return nil, refuelInvalid(fmt.Sprintf("„%s” este electric și nu se alimentează cu combustibil", machine.Name))
 	}
 
-	latestMeter, err := service.checkHourMeter(tx, machine.ID, refueledAt, input.HourMeter, 0)
-	if err != nil {
+	if err := service.checkHourMeter(tx, machine.ID, refueledAt, input.HourMeter, 0); err != nil {
 		return nil, err
 	}
 
@@ -138,10 +137,8 @@ func (service *RefuelService) Create(input domain.RefuelInput) (*RefuelResult, e
 	if err := service.refuels.Insert(tx, refuel); err != nil {
 		return nil, err
 	}
-	if latestMeter {
-		if err := service.refuels.SetMachineMeter(tx, machine.ID, *input.HourMeter); err != nil {
-			return nil, err
-		}
+	if err := service.refreshMeter(tx, refuel, nil, input.HourMeter); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -155,7 +152,8 @@ func (service *RefuelService) Create(input domain.RefuelInput) (*RefuelResult, e
 }
 
 // Cancel anulează o alimentare greșită: combustibilul se întoarce în stoc la prețul cu care a
-// ieșit, printr-o mișcare inversă. Alimentarea rămâne în listă, marcată anulată.
+// ieșit, printr-o mișcare inversă. Alimentarea rămâne în listă, marcată anulată, iar citirea ei de
+// pe bord nu mai contează la orele utilajului (T136).
 func (service *RefuelService) Cancel(id int64, actorID *int64) (*RefuelResult, error) {
 	tx, err := service.db.Begin()
 	if err != nil {
@@ -174,6 +172,10 @@ func (service *RefuelService) Cancel(id int64, actorID *int64) (*RefuelResult, e
 		return nil, refuelInvalid("alimentarea a fost deja anulată")
 	}
 
+	// utilajul se blochează înaintea stocului, ca la alimentare și la finalizarea unei lucrări
+	if _, err := service.refuels.GetMachine(tx, refuel.MachineID); err != nil {
+		return nil, err
+	}
 	original, err := service.movements.LockMovement(tx, refuel.StockMovementID)
 	if err != nil {
 		return nil, err
@@ -213,6 +215,9 @@ func (service *RefuelService) Cancel(id int64, actorID *int64) (*RefuelResult, e
 		return nil, err
 	}
 	if err := service.refuels.MarkCancelled(tx, refuel.ID, movement.ID, actorID); err != nil {
+		return nil, err
+	}
+	if err := service.refreshMeter(tx, refuel, refuel.HourMeter, nil); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -281,17 +286,17 @@ func (service *RefuelService) Correct(id int64, input domain.RefuelCorrection) (
 	if refuel.CancelMovementID != nil {
 		return nil, refuelInvalid("alimentarea a fost anulată și nu se mai corectează")
 	}
-	latestMeter, err := service.checkHourMeter(tx, refuel.MachineID, refueledAt, input.HourMeter, refuel.ID)
-	if err != nil {
+	if _, err := service.refuels.GetMachine(tx, refuel.MachineID); err != nil {
+		return nil, err
+	}
+	if err := service.checkHourMeter(tx, refuel.MachineID, refueledAt, input.HourMeter, refuel.ID); err != nil {
 		return nil, err
 	}
 	if err := service.refuels.Correct(tx, refuel.ID, refueledAt, input.HourMeter); err != nil {
 		return nil, err
 	}
-	if latestMeter {
-		if err := service.refuels.SetMachineMeter(tx, refuel.MachineID, *input.HourMeter); err != nil {
-			return nil, err
-		}
+	if err := service.refreshMeter(tx, refuel, refuel.HourMeter, input.HourMeter); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -351,22 +356,36 @@ func formatQuantity(value float64) string {
 
 // checkHourMeter verifică orele de pe bord (T61, opționale): nu pot fi mai mici decât la
 // alimentarea anterioară a utilajului, nici mai mari decât la una ulterioară (alimentare trecută
-// mai târziu). Întoarce true când citirea e cea mai nouă, deci devine contorul utilajului.
-func (service *RefuelService) checkHourMeter(tx *sql.Tx, machineID int64, at time.Time, meter *float64, excludeID int64) (bool, error) {
+// mai târziu).
+func (service *RefuelService) checkHourMeter(tx *sql.Tx, machineID int64, at time.Time, meter *float64, excludeID int64) error {
 	if meter == nil {
-		return false, nil
+		return nil
 	}
 	before, after, err := service.refuels.MeterBounds(tx, machineID, at, excludeID)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if before != nil && *meter < *before {
-		return false, refuelInvalid(fmt.Sprintf("orele de pe bord (%s) sunt mai mici decât la alimentarea anterioară (%s)",
+		return refuelInvalid(fmt.Sprintf("orele de pe bord (%s) sunt mai mici decât la alimentarea anterioară (%s)",
 			formatQuantity(*meter), formatQuantity(*before)))
 	}
 	if after != nil && *meter > *after {
-		return false, refuelInvalid(fmt.Sprintf("orele de pe bord (%s) sunt mai mari decât la alimentarea următoare (%s)",
+		return refuelInvalid(fmt.Sprintf("orele de pe bord (%s) sunt mai mari decât la alimentarea următoare (%s)",
 			formatQuantity(*meter), formatQuantity(*after)))
 	}
-	return after == nil, nil
+	return nil
+}
+
+// refreshMeter reface orele utilajului după ce citirea de pe bord a unei alimentări s-a adăugat,
+// s-a schimbat sau a fost anulată (T136). Fără citire nici înainte, nici după, contorul nu se atinge.
+func (service *RefuelService) refreshMeter(tx *sql.Tx, refuel *domain.Refuel, before, after *float64) error {
+	if before == nil && after == nil {
+		return nil
+	}
+	if before == nil {
+		if err := service.refuels.KeepMeterBase(tx, refuel.ID); err != nil {
+			return err
+		}
+	}
+	return service.refuels.RefreshMachineMeter(tx, refuel.MachineID)
 }

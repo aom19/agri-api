@@ -831,6 +831,11 @@ func (repo *FieldOperationRepo) LastWorkEnd(id int64) (*time.Time, error) {
 }
 
 func (repo *FieldOperationRepo) WorkedHoursSinceMeter(tx *sql.Tx, id, machineID int64) (float64, error) {
+	// utilajul rămâne blocat până la finalul tranzacției: anularea simultană a unei alimentări îi
+	// reface contorul fie înainte, fie după orele adăugate aici (T136)
+	if _, err := tx.Exec(`SELECT 1 FROM machines WHERE id = $1 FOR UPDATE`, machineID); err != nil {
+		return 0, err
+	}
 	var seconds float64
 	err := tx.QueryRow(`
 		WITH reading AS (

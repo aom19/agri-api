@@ -63,8 +63,68 @@ func (repo *RefuelRepo) Correct(tx *sql.Tx, id int64, at time.Time, hourMeter *f
 	return err
 }
 
-func (repo *RefuelRepo) SetMachineMeter(tx *sql.Tx, machineID int64, hours float64) error {
-	_, err := tx.Exec(`UPDATE machines SET operating_hours = $1, updated_at = NOW() WHERE id = $2`, hours, machineID)
+// completedMachineHours sunt orele cu care lucrările finalizate au crescut contorul utilajului $1,
+// după momentul since (expresie SQL). Orele corectate sau tastate la finalizare au întâietate față
+// de zilele de lucru, ca la finalizare; la o lucrare începută înainte de since contează partea de după.
+func completedMachineHours(since string) string {
+	return `(
+		SELECT COALESCE(SUM(ROUND((CASE
+			WHEN w.typed IS NULL THEN w.after_seconds / 3600
+			WHEN w.seconds > 0 THEN w.typed * w.after_seconds / w.seconds
+			WHEN w.ended_at > ` + since + ` THEN w.typed
+			ELSE 0 END)::numeric, 2)), 0)
+		FROM (
+			SELECT COALESCE(c.machine_hours, fo.machine_hours) AS typed, fo.actual_end_at AS ended_at, s.seconds, s.after_seconds
+			FROM field_operation_crews c
+			JOIN field_operations fo ON fo.id = c.field_operation_id AND fo.deleted_at IS NULL AND fo.status = 'completed'
+			CROSS JOIN LATERAL (
+				SELECT COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM ws.ended_at - ws.started_at), 86400)), 0) AS seconds,
+				       COALESCE(SUM(LEAST(EXTRACT(EPOCH FROM ws.ended_at - GREATEST(ws.started_at, ` + since + `)), 86400))
+				                FILTER (WHERE ws.ended_at > ` + since + `), 0) AS after_seconds
+				FROM field_operation_sessions ws
+				WHERE ws.field_operation_id = fo.id AND ws.ended_at IS NOT NULL
+			) s
+			WHERE c.machine_id = $1
+		) w
+	)`
+}
+
+func (repo *RefuelRepo) KeepMeterBase(tx *sql.Tx, refuelID int64) error {
+	var machineID int64
+	if err := tx.QueryRow(`SELECT machine_id FROM machine_refuels WHERE id = $1`, refuelID).Scan(&machineID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+		UPDATE machine_refuels mr
+		SET meter_base = COALESCE(m.operating_hours, 0)::numeric - `+completedMachineHours(`'-infinity'::timestamptz`)+`
+		FROM machines m
+		WHERE mr.id = $2 AND m.id = $1 AND NOT EXISTS (
+			SELECT 1 FROM machine_refuels other
+			WHERE other.machine_id = $1 AND other.id <> $2
+			  AND (other.meter_base IS NOT NULL OR (other.hour_meter IS NOT NULL AND other.cancelled_at IS NULL))
+		)`, machineID, refuelID)
+	return err
+}
+
+func (repo *RefuelRepo) RefreshMachineMeter(tx *sql.Tx, machineID int64) error {
+	// fără citiri și fără orele de dinainte (citiri mai vechi de T136), contorul rămâne cum e
+	_, err := tx.Exec(`
+		WITH anchor AS (
+			(SELECT hour_meter::numeric AS hours, refueled_at AS since, 0 AS rank
+			 FROM machine_refuels
+			 WHERE machine_id = $1 AND cancelled_at IS NULL AND hour_meter IS NOT NULL
+			 ORDER BY refueled_at DESC, id DESC LIMIT 1)
+			UNION ALL
+			(SELECT meter_base, '-infinity'::timestamptz, 1
+			 FROM machine_refuels
+			 WHERE machine_id = $1 AND meter_base IS NOT NULL
+			 ORDER BY id LIMIT 1)
+			ORDER BY rank LIMIT 1
+		)
+		UPDATE machines
+		SET operating_hours = NULLIF(anchor.hours + `+completedMachineHours("anchor.since")+`, 0), updated_at = NOW()
+		FROM anchor
+		WHERE machines.id = $1`, machineID)
 	return err
 }
 
@@ -81,11 +141,12 @@ func (repo *RefuelRepo) Insert(tx *sql.Tx, refuel *domain.Refuel) error {
 func (repo *RefuelRepo) LockForCancel(tx *sql.Tx, id int64) (*domain.Refuel, error) {
 	refuel := &domain.Refuel{}
 	var cancelMovement sql.NullInt64
+	var hourMeter sql.NullFloat64
 	err := tx.QueryRow(`
-		SELECT id, machine_id, resource_id, liters::float8, refueled_at, stock_movement_id, cancel_movement_id
+		SELECT id, machine_id, resource_id, liters::float8, refueled_at, hour_meter::float8, stock_movement_id, cancel_movement_id
 		FROM machine_refuels WHERE id = $1
 		FOR UPDATE`, id,
-	).Scan(&refuel.ID, &refuel.MachineID, &refuel.ResourceID, &refuel.Liters, &refuel.RefueledAt,
+	).Scan(&refuel.ID, &refuel.MachineID, &refuel.ResourceID, &refuel.Liters, &refuel.RefueledAt, &hourMeter,
 		&refuel.StockMovementID, &cancelMovement)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -93,6 +154,7 @@ func (repo *RefuelRepo) LockForCancel(tx *sql.Tx, id int64) (*domain.Refuel, err
 	if err != nil {
 		return nil, err
 	}
+	refuel.HourMeter = nullFloatPtr(hourMeter)
 	if cancelMovement.Valid {
 		refuel.CancelMovementID = &cancelMovement.Int64
 	}
