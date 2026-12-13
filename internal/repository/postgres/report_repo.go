@@ -204,7 +204,7 @@ func (repo *ReportRepo) GetOperationsTimeline(filter domain.ReportFilter, granul
 	args := append([]interface{}{granularity}, filterArgs...)
 	query := fmt.Sprintf(`
 		SELECT
-			to_char(date_trunc($1, %s), 'YYYY-MM-DD'),
+			to_char(date_trunc($1, (%s) AT TIME ZONE '`+domain.FarmTimeZone+`'), 'YYYY-MM-DD'),
 			COUNT(*) FILTER (WHERE fo.status = 'planned'),
 			COUNT(*) FILTER (WHERE fo.status = 'in_progress'),
 			COUNT(*) FILTER (WHERE fo.status = 'completed'),

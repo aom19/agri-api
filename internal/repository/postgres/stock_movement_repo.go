@@ -56,7 +56,7 @@ func (repo *StockMovementRepo) ApplyMovement(tx *sql.Tx, movement *domain.StockM
 			quantity_delta, resulting_quantity, unit_cost, total_cost, resulting_average_price,
 			counterparty, document_number, document_unit_price, document_total,
 			notes, actor_id, field_crop_id, reversal_of_id, machine_id
-		) VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, '')::date, CURRENT_DATE), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		) VALUES ($1, $2, $3, $4, COALESCE(NULLIF($5, '')::date, (NOW() AT TIME ZONE 'Europe/Chisinau')::date), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		RETURNING id, operation_date, created_at`,
 		movement.ResourceID,
 		movement.FieldOperationID,
