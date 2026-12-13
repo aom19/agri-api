@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"agri-api/internal/usecase"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -82,6 +83,7 @@ func (h *ProfileHandler) UpdateProfile(c *gin.Context) {
 // @Param        photo formData file true "Fișier imagine (jpg/png/webp, max 5MB)"
 // @Success      200 {object} object{profile_photo=string}
 // @Failure      400 {object} object{error=string}
+// @Failure      500 {object} object{error=string}
 // @Router       /profile/photo [post]
 func (h *ProfileHandler) UploadPhoto(c *gin.Context) {
 	userID := mustUserID(c)
@@ -94,8 +96,12 @@ func (h *ProfileHandler) UploadPhoto(c *gin.Context) {
 	defer file.Close()
 
 	url, err := h.profileService.UploadPhoto(userID, file, header)
-	if err != nil {
+	if errors.Is(err, usecase.ErrPhotoInvalid) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Nu s-a putut salva poza de profil"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"profile_photo": url})

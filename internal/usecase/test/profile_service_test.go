@@ -40,6 +40,30 @@ func TestProfileService_GetAndUpdate(t *testing.T) {
 	}
 }
 
+// photoFile scrie conținutul într-un fișier temporar, ca la încărcarea din browser.
+func photoFile(t *testing.T, content string) *os.File {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "photo-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if _, err := f.WriteString(content); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+const (
+	pngBytes  = "\x89PNG\x0D\x0A\x1A\x0A restul pozei"
+	jpegBytes = "\xFF\xD8\xFF\xE0 restul pozei"
+	webpBytes = "RIFF\x10\x00\x00\x00WEBPVP8 restul pozei"
+)
+
+// T141: extensia poate fi cu majuscule, dar conținutul trebuie să fie o imagine.
 func TestProfileService_UploadPhoto(t *testing.T) {
 	saved := map[int64]*domain.UserProfile{}
 	users := &userRepoMock{
@@ -48,39 +72,76 @@ func TestProfileService_UploadPhoto(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "avatars")
 	svc := usecase.NewProfileService(users, dir, "http://api")
-
-	tmp, err := os.CreateTemp(t.TempDir(), "photo-*.png")
-	if err != nil {
-		t.Fatal(err)
+	upload := func(name, content string, size int64) (string, error) {
+		return svc.UploadPhoto(1, photoFile(t, content), &multipart.FileHeader{Filename: name, Size: size})
 	}
-	defer tmp.Close()
-	if _, err := tmp.WriteString("png-bytes"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tmp.Seek(0, 0); err != nil {
-		t.Fatal(err)
+	files := func() int {
+		entries, _ := os.ReadDir(dir)
+		return len(entries)
 	}
 
-	if _, err := svc.UploadPhoto(1, tmp, &multipart.FileHeader{Filename: "a.gif", Size: 10}); err == nil {
-		t.Error("extensia neacceptată trebuie să dea eroare")
+	for name, refused := range map[string]struct {
+		file, content string
+		size          int64
+	}{
+		"extensie neacceptată":        {"a.gif", pngBytes, 10},
+		"prea mare":                   {"a.png", pngBytes, 6 * 1024 * 1024},
+		"nu e imagine":                {"a.jpg", "<html><script>alert(1)</script></html>", 10},
+		"gol":                         {"a.png", "", 0},
+		"altă imagine, nume potrivit": {"a.png", "GIF89a restul pozei", 10},
+	} {
+		if _, err := upload(refused.file, refused.content, refused.size); !errors.Is(err, usecase.ErrPhotoInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
-	if _, err := svc.UploadPhoto(1, tmp, &multipart.FileHeader{Filename: "a.png", Size: 6 * 1024 * 1024}); err == nil {
-		t.Error("fișierul prea mare trebuie să dea eroare")
+	if files() != 0 || saved[1] != nil {
+		t.Error("un fișier refuzat nu se salvează")
 	}
 
-	url, err := svc.UploadPhoto(1, tmp, &multipart.FileHeader{Filename: "a.png", Size: 9})
-	if err != nil {
-		t.Fatalf("UploadPhoto: %v", err)
+	for i, c := range []struct{ file, content, ext string }{
+		{"a.png", pngBytes, ".png"},
+		{"IMG_1.JPG", jpegBytes, ".jpg"},
+		{"IMG_2.Jpeg", jpegBytes, ".jpg"},
+		{"poza.PNG", pngBytes, ".png"},
+		{"poza.WEBP", webpBytes, ".webp"},
+		{"redenumita.jpg", pngBytes, ".png"}, // extensia salvată e a conținutului
+	} {
+		url, err := upload(c.file, c.content, int64(len(c.content)))
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		if !strings.HasPrefix(url, "http://api/uploads/avatars/1_") || !strings.HasSuffix(url, c.ext) {
+			t.Errorf("%s: URL greșit: %s", c.file, url)
+		}
+		if saved[1] == nil || saved[1].ProfilePhoto != url {
+			t.Errorf("%s: profilul trebuie actualizat cu noua poză", c.file)
+		}
+		content, err := os.ReadFile(filepath.Join(dir, filepath.Base(url)))
+		if err != nil || string(content) != c.content {
+			t.Errorf("%s: fișierul trebuie scris întreg: %v", c.file, err)
+		}
+		if files() != i+1 {
+			t.Errorf("%s: am %d fișiere", c.file, files())
+		}
 	}
-	if !strings.HasPrefix(url, "http://api/uploads/avatars/1_") || !strings.HasSuffix(url, ".png") {
-		t.Errorf("URL greșit: %s", url)
+
+	// o eroare din baza de date ajunge la utilizator, iar fișierul nefolosit nu rămâne pe disc
+	before := files()
+	dbDown := errors.New("db down")
+	users.upsertProfile = func(*domain.UserProfile) error { return dbDown }
+	if _, err := upload("a.png", pngBytes, 10); !errors.Is(err, dbDown) || errors.Is(err, usecase.ErrPhotoInvalid) {
+		t.Errorf("eroarea de salvare trebuie propagată: %v", err)
 	}
-	if saved[1] == nil || saved[1].ProfilePhoto != url {
-		t.Error("profilul trebuie actualizat cu noua poză")
+	users.getProfile = func(int64) (*domain.UserProfile, error) { return nil, dbDown }
+	users.upsertProfile = func(*domain.UserProfile) error {
+		t.Error("profilul necitit nu se suprascrie")
+		return nil
 	}
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		t.Errorf("fișierul trebuie scris pe disc, am %d fișiere", len(entries))
+	if _, err := upload("a.png", pngBytes, 10); !errors.Is(err, dbDown) {
+		t.Errorf("eroarea de citire trebuie propagată: %v", err)
+	}
+	if files() != before {
+		t.Errorf("fișierele nefolosite se șterg: %d, apoi %d", before, files())
 	}
 
 	// director imposibil de creat
@@ -88,8 +149,8 @@ func TestProfileService_UploadPhoto(t *testing.T) {
 	if err := os.WriteFile(blocked, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	svc = usecase.NewProfileService(users, filepath.Join(blocked, "sub"), "http://api")
-	if _, err := svc.UploadPhoto(1, tmp, &multipart.FileHeader{Filename: "a.png", Size: 9}); err == nil {
+	svc = usecase.NewProfileService(&userRepoMock{}, filepath.Join(blocked, "sub"), "http://api")
+	if _, err := upload("a.png", pngBytes, 10); err == nil {
 		t.Error("eroarea de creare a directorului trebuie propagată")
 	}
 }
