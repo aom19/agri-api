@@ -210,7 +210,8 @@ func main() {
 	reportEmailService := usecase.NewReportEmailService(reportService, emailService, cfg.ClientOrigin)
 
 	authService := usecase.NewAuthService(userRepo, rbacRepo, jwtService, refreshRepo, blacklist, emailService, cfg.ClientOrigin).
-		WithLiveConnections(notificationService)
+		WithLiveConnections(notificationService).
+		WithLoginAttempts(auth.NewLoginLimiter(rdb))
 	rbacService := usecase.NewRBACService(rbacRepo, rbacRepo, userRepo, jwtService, refreshRepo, blacklist).
 		WithLiveConnections(notificationService)
 	userService := usecase.NewUserService(userRepo, rbacRepo).WithSessionRevoker(authService)

@@ -3,6 +3,7 @@ package handlers
 import (
 	"agri-api/internal/usecase"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 
@@ -35,6 +36,7 @@ func NewAuthHandler(authService *usecase.AuthService) *AuthHandler {
 // @Failure      400 {object} object{errors=object}
 // @Failure      401 {object} object{error=string}
 // @Failure      403 {object} object{error=string,code=string} "Cont neconfirmat sau dezactivat (code=account_disabled)"
+// @Failure      429 {object} object{error=string,retry_after=int} "Prea multe parole greșite; retry_after e în secunde (T139)"
 // @Router       /auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req struct {
@@ -57,6 +59,13 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		result, err = h.authService.LoginByPhone(req.Phone, req.Password)
 	}
 	if err != nil {
+		var tooMany *usecase.TooManyLoginAttemptsError
+		if errors.As(err, &tooMany) {
+			seconds := int(math.Ceil(tooMany.Wait.Seconds()))
+			c.Header("Retry-After", strconv.Itoa(seconds))
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": tooMany.Error(), "retry_after": seconds})
+			return
+		}
 		if errors.Is(err, usecase.ErrEmailNotConfirmed) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Contul nu este confirmat. Verifică emailul pentru link-ul de activare."})
 			return

@@ -1555,7 +1555,10 @@ definitions:
   domain.ReportOperationTypeStat:
     properties:
       area_ha:
+        description: AreaHa și EstimatedCost nu includ lucrările anulate (T138).
         type: number
+      canceled:
+        type: integer
       completed:
         type: integer
       estimated_cost:
@@ -1840,6 +1843,10 @@ definitions:
         $ref: '#/definitions/domain.ResourceCategory'
       created_at:
         type: string
+      has_movements:
+        description: 'HasMovements: după prima mișcare de stoc, unitatea și categoria
+          nu se mai schimbă (T137).'
+        type: boolean
       id:
         type: integer
       in_progress_quantity:
@@ -3525,6 +3532,15 @@ paths:
                 type: string
               error:
                 type: string
+            type: object
+        "429":
+          description: Prea multe parole greșite; retry_after e în secunde (T139)
+          schema:
+            properties:
+              error:
+                type: string
+              retry_after:
+                type: integer
             type: object
       summary: Login
       tags:
