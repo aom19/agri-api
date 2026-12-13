@@ -13,9 +13,15 @@ const (
 // există (lucrările îi sunt asignate), dar nu se poate folosi până nu primește un e-mail real.
 const PlaceholderEmailDomain = "fara-email.local"
 
+// NormalizeEmail este forma în care se salvează și se caută adresa contului: litere mici, fără
+// spații la capete (T140). Tastatura telefonului pune adesea prima literă mare.
+func NormalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
 // IsPlaceholderEmail spune dacă adresa este una tehnică, nu e-mailul real al persoanei.
 func IsPlaceholderEmail(email string) bool {
-	return strings.HasSuffix(strings.ToLower(email), "@"+PlaceholderEmailDomain)
+	return strings.HasSuffix(NormalizeEmail(email), "@"+PlaceholderEmailDomain)
 }
 
 // Operator este un utilizator cu rolul `operator`: contul (users) plus profilul (user_profiles).

@@ -90,7 +90,7 @@ func (s *UserService) CreateUser(email, password string, roleID int64, emailConf
 		return nil, err
 	}
 	if existing != nil {
-		return nil, errors.New("email already in use")
+		return nil, errors.New("există deja un cont cu această adresă de e-mail")
 	}
 
 	role, err := s.roles.GetByID(roleID)
@@ -148,7 +148,7 @@ func (s *UserService) UpdateUser(id int64, email string, roleID int64, emailConf
 		return nil, err
 	}
 	if otherUser != nil && otherUser.ID != id {
-		return nil, errors.New("email already in use")
+		return nil, errors.New("există deja un cont cu această adresă de e-mail")
 	}
 
 	role, err := s.roles.GetByID(roleID)

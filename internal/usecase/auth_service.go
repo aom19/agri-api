@@ -240,7 +240,7 @@ func (service *AuthService) Register(email, password string) error {
 	}
 	if existing != nil {
 		if existing.EmailConfirmed {
-			return errors.New("email already in use")
+			return errors.New("există deja un cont cu această adresă de e-mail")
 		}
 		return service.sendAccountConfirmation(existing.ID, existing.Email)
 	}
