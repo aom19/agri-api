@@ -364,8 +364,8 @@ func (repo *CropRepo) GetOpenFieldCrop(fieldID string) (*domain.FieldCrop, error
 
 // CloseFieldCrop închide cultura (closed sau compromised). Nu atinge nicio lucrare: lucrările
 // păstrează field_crop_id; doar lucrările noi de pe teren nu mai merg la această cultură.
-func (repo *CropRepo) CloseFieldCrop(id int64, input domain.FieldCropClose) error {
-	result, err := repo.db.Exec(`
+func (repo *CropRepo) CloseFieldCrop(tx *sql.Tx, id int64, input domain.FieldCropClose) error {
+	result, err := tx.Exec(`
 		UPDATE field_crops
 		SET status           = $1,
 		    closed_at        = $2::date,
@@ -406,7 +406,8 @@ func (repo *CropRepo) UpdateFieldCrop(id int64, item *domain.FieldCrop) error {
 		SET field_id = $1, season_id = $2, crop_id = $3, planted_area_ha = $4,
 		    planted_at = NULLIF($5, '')::date, harvested_at = NULLIF($6, '')::date,
 		    production_total = $7, expected_yield_per_ha = $8, notes = $9, updated_at = NOW()
-		WHERE id = $10`,
+		WHERE id = $10
+		  AND (crop_id = $3 OR COALESCE(harvest_recorded_quantity, 0) = 0)`,
 		item.FieldID, item.SeasonID, item.CropID, item.PlantedAreaHa,
 		derefString(item.PlantedAt), derefString(item.HarvestedAt),
 		item.ProductionTotal, item.ExpectedYieldPerHa, item.Notes, id,
@@ -415,6 +416,13 @@ func (repo *CropRepo) UpdateFieldCrop(id int64, item *domain.FieldCrop) error {
 		return wrapUnique(err)
 	}
 	if affected, _ := result.RowsAffected(); affected == 0 {
+		var exists bool
+		if err := repo.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM field_crops WHERE id = $1)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return repository.ErrHarvestInStock
+		}
 		return sql.ErrNoRows
 	}
 	return nil
@@ -448,21 +456,19 @@ func nullFloatPtr(value sql.NullFloat64) *float64 {
 
 // LockFieldCropHarvest blochează cultura pe teren până la finalul tranzacției și întoarce
 // producția și cantitatea deja mutată în stoc (0 dacă recolta nu a fost înregistrată).
-func (repo *CropRepo) LockFieldCropHarvest(tx *sql.Tx, fieldCropID int64) (*float64, float64, error) {
+func (repo *CropRepo) LockFieldCropHarvest(tx *sql.Tx, fieldCropID int64) (*repository.FieldCropHarvest, error) {
+	var harvest repository.FieldCropHarvest
 	var production, recorded sql.NullFloat64
 	err := tx.QueryRow(`
-		SELECT production_total, harvest_recorded_quantity
+		SELECT crop_id, production_total, harvest_recorded_quantity
 		FROM field_crops
 		WHERE id = $1
-		FOR UPDATE`, fieldCropID).Scan(&production, &recorded)
+		FOR UPDATE`, fieldCropID).Scan(&harvest.CropID, &production, &recorded)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	if !production.Valid {
-		return nil, recorded.Float64, nil
-	}
-	value := production.Float64
-	return &value, recorded.Float64, nil
+	harvest.Production, harvest.Recorded = nullFloatPtr(production), recorded.Float64
+	return &harvest, nil
 }
 
 // EnsureHarvestResource garantează că cultura are o resursă de stoc pentru recoltă

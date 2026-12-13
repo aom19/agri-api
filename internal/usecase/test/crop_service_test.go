@@ -230,12 +230,12 @@ func TestCropService_RecordHarvest(t *testing.T) {
 		ensureHarvestResource: func(*sql.Tx, *domain.Crop) (int64, error) { return 77, nil },
 	}
 	// în tranzacție, producția și cantitatea înregistrată sunt recitite sub blocare
-	repo.lockFieldCropHarvest = func(*sql.Tx, int64) (*float64, float64, error) {
+	repo.lockFieldCropHarvest = func(*sql.Tx, int64) (*repository.FieldCropHarvest, error) {
 		recorded := 0.0
 		if item.HarvestRecordedQty != nil {
 			recorded = *item.HarvestRecordedQty
 		}
-		return item.ProductionTotal, recorded, nil
+		return &repository.FieldCropHarvest{CropID: item.CropID, Production: item.ProductionTotal, Recorded: recorded}, nil
 	}
 	lock := &repository.StockLock{ResourceID: 77, Quantity: 10, PriceUnit: 1}
 	movements := &stockMovementRepoMock{
@@ -252,6 +252,8 @@ func TestCropService_RecordHarvest(t *testing.T) {
 		t.Errorf("cultură pe teren inexistentă: %v", err)
 	}
 	item.ProductionTotal = nil
+	mock.ExpectBegin()
+	mock.ExpectRollback()
 	if _, err := svc.RecordHarvest(5, nil); !errors.Is(err, usecase.ErrHarvestNotRecordable) {
 		t.Errorf("fără producție: %v", err)
 	}
@@ -264,6 +266,8 @@ func TestCropService_RecordHarvest(t *testing.T) {
 
 	// nimic de înregistrat: producția e deja în stoc
 	item.HarvestRecordedQty = ptr(40.0)
+	mock.ExpectBegin()
+	mock.ExpectCommit()
 	if res, err := svc.RecordHarvest(5, nil); err != nil || res.Movement != nil {
 		t.Errorf("fără diferență: %v, %+v", err, res)
 	}
@@ -312,7 +316,9 @@ func TestCropService_RecordHarvest(t *testing.T) {
 
 	// ce se vede sub blocare are prioritate față de citirea de dinaintea tranzacției
 	underLock := func(production *float64, recorded float64, err error) {
-		repo.lockFieldCropHarvest = func(*sql.Tx, int64) (*float64, float64, error) { return production, recorded, err }
+		repo.lockFieldCropHarvest = func(*sql.Tx, int64) (*repository.FieldCropHarvest, error) {
+			return &repository.FieldCropHarvest{CropID: 1, Production: production, Recorded: recorded}, err
+		}
 		mock.ExpectBegin()
 	}
 	underLock(nil, 0, boom)
@@ -327,7 +333,15 @@ func TestCropService_RecordHarvest(t *testing.T) {
 	if _, err := svc.RecordHarvest(5, nil); !errors.Is(err, usecase.ErrHarvestNotRecordable) {
 		t.Errorf("producția ștearsă între timp: %v", err)
 	}
+	repo.lockFieldCropHarvest = func(*sql.Tx, int64) (*repository.FieldCropHarvest, error) {
+		return &repository.FieldCropHarvest{CropID: 2, Production: ptr(35.0)}, nil
+	}
+	mock.ExpectBegin()
+	if _, err := svc.RecordHarvest(5, nil); !errors.Is(err, usecase.ErrHarvestNotRecordable) {
+		t.Errorf("cultura schimbată între timp: %v", err)
+	}
 	underLock(ptr(35.0), 35, nil)
+	mock.ExpectCommit()
 	if res, err := svc.RecordHarvest(5, nil); err != nil || res.Movement != nil || res.FieldCrop == nil {
 		t.Errorf("o cerere simultană a înregistrat deja producția: %v, %+v", err, res)
 	}
@@ -370,7 +384,10 @@ func TestCropService_OpenCropPerField(t *testing.T) {
 		closeFieldCrop:  func(_ int64, in domain.FieldCropClose) error { closed = append(closed, in); return nil },
 		reopenFieldCrop: func(id int64) error { reopened = append(reopened, id); return nil },
 	}
-	svc := usecase.NewCropService(repo, fields, nil, nil)
+	db, mock := newSQLMock(t)
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+	svc := usecase.NewCropService(repo, fields, db, nil)
 
 	// a doua cultură deschisă pe f1 → 409, cu numele celei deschise
 	_, err := svc.CreateFieldCrop(&domain.FieldCrop{FieldID: "f1", SeasonID: 1, CropID: 1})
@@ -402,22 +419,22 @@ func TestCropService_OpenCropPerField(t *testing.T) {
 	}
 
 	// închiderea: compromisă ⇒ producție 0 și observații obligatorii
-	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "compromised", ClosedAt: "2026-02-28"}); !errors.Is(err, usecase.ErrCropInvalid) {
+	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "compromised", ClosedAt: "2026-02-28"}, nil); !errors.Is(err, usecase.ErrCropInvalid) {
 		t.Errorf("compromisă fără observații: %v", err)
 	}
-	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "closed", ClosedAt: "azi"}); !errors.Is(err, usecase.ErrCropInvalid) {
+	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "closed", ClosedAt: "azi"}, nil); !errors.Is(err, usecase.ErrCropInvalid) {
 		t.Errorf("dată invalidă: %v", err)
 	}
-	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "open", ClosedAt: "2026-02-28"}); !errors.Is(err, usecase.ErrCropInvalid) {
+	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "open", ClosedAt: "2026-02-28"}, nil); !errors.Is(err, usecase.ErrCropInvalid) {
 		t.Errorf("închiderea nu poate duce la open: %v", err)
 	}
-	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "compromised", ClosedAt: "2026-02-28", ProductionTotal: ptr(5.0), Notes: ptr("îngheț")}); err != nil {
+	if _, err := svc.CloseFieldCrop(7, domain.FieldCropClose{Status: "compromised", ClosedAt: "2026-02-28", ProductionTotal: ptr(5.0), Notes: ptr("îngheț")}, nil); err != nil {
 		t.Fatalf("CloseFieldCrop: %v", err)
 	}
 	if len(closed) != 1 || closed[0].ProductionTotal == nil || *closed[0].ProductionTotal != 0 {
 		t.Errorf("la compromisă producția devine 0: %+v", closed)
 	}
-	if _, err := svc.CloseFieldCrop(404, domain.FieldCropClose{Status: "closed", ClosedAt: "2026-07-10"}); !errors.Is(err, usecase.ErrCropNotFound) {
+	if _, err := svc.CloseFieldCrop(404, domain.FieldCropClose{Status: "closed", ClosedAt: "2026-07-10"}, nil); !errors.Is(err, usecase.ErrCropNotFound) {
 		t.Errorf("inexistentă: %v", err)
 	}
 

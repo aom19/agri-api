@@ -64,7 +64,7 @@ func TestFieldCrop_OnlyOneOpenPerField(t *testing.T) {
 		t.Fatal("indexul unic parțial trebuie să refuze a doua cultură deschisă")
 	}
 	// două culturi în același sezon pe același teren sunt permise, dacă una e închisă
-	if _, err := svc.CloseFieldCrop(first.ID, domain.FieldCropClose{Status: domain.FieldCropStatusCompromised, ClosedAt: "2026-02-28", Notes: ptr("îngheț")}); err != nil {
+	if _, err := svc.CloseFieldCrop(first.ID, domain.FieldCropClose{Status: domain.FieldCropStatusCompromised, ClosedAt: "2026-02-28", Notes: ptr("îngheț")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	second, err := svc.CreateFieldCrop(&domain.FieldCrop{FieldID: field, SeasonID: season, CropID: corn})
@@ -75,7 +75,7 @@ func TestFieldCrop_OnlyOneOpenPerField(t *testing.T) {
 	if _, err := svc.ReopenFieldCrop(first.ID); !errors.Is(err, usecase.ErrFieldHasOpenCrop) {
 		t.Errorf("redeschidere cu alta deschisă: %v", err)
 	}
-	if _, err := svc.CloseFieldCrop(second.ID, domain.FieldCropClose{Status: domain.FieldCropStatusClosed, ClosedAt: "2026-10-10", ProductionTotal: ptr(440.0)}); err != nil {
+	if _, err := svc.CloseFieldCrop(second.ID, domain.FieldCropClose{Status: domain.FieldCropStatusClosed, ClosedAt: "2026-10-10", ProductionTotal: ptr(440.0)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := svc.ReopenFieldCrop(first.ID)
@@ -164,7 +164,7 @@ func TestFieldCrop_NewOperationGoesToTheOpenCrop(t *testing.T) {
 	}
 
 	// închiderea culturii și modificarea sezonului nu ating lucrările deja salvate
-	if _, err := svc.CloseFieldCrop(openCrop.ID, domain.FieldCropClose{Status: domain.FieldCropStatusClosed, ClosedAt: "2026-07-10", ProductionTotal: ptr(56.5)}); err != nil {
+	if _, err := svc.CloseFieldCrop(openCrop.ID, domain.FieldCropClose{Status: domain.FieldCropStatusClosed, ClosedAt: "2026-07-10", ProductionTotal: ptr(56.5)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.UpdateSeason(season, &domain.Season{Name: "Ciclu toamnă 2025/2026", StartDate: "2026-06-01", EndDate: ptr("2026-06-02")}); err != nil {

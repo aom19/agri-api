@@ -19,6 +19,8 @@ var (
 	ErrFieldHasOpenCrop = fmt.Errorf("%w: terenul are deja o cultură deschisă", ErrCropDuplicate)
 	// ErrCropNotReopenable: terenul culturii a fost șters sau micșorat sub suprafața ei (T120).
 	ErrCropNotReopenable = errors.New("cultura nu poate fi redeschisă")
+	// ErrCropHarvestInStock: recolta e deja în stoc, pe resursa culturii vechi (T132).
+	ErrCropHarvestInStock = errors.New("cultura nu mai poate fi schimbată")
 )
 
 type CropService struct {
@@ -37,7 +39,12 @@ func NewCropService(
 	return &CropService{repo: repo, fields: fields, db: db, movements: movements}
 }
 
-var ErrHarvestNotRecordable = errors.New("recolta nu poate fi înregistrată")
+var (
+	ErrHarvestNotRecordable = errors.New("recolta nu poate fi înregistrată")
+	// ErrHarvestAlreadyUsed: din recolta înregistrată s-a vândut sau consumat prea mult ca să mai
+	// poată fi scoasă din stoc (T132).
+	ErrHarvestAlreadyUsed = errors.New("recolta nu poate fi scoasă din stoc")
+)
 
 func mapCropRepoError(err error) error {
 	switch {
@@ -317,14 +324,19 @@ func (service *CropService) UpdateFieldCrop(id int64, item *domain.FieldCrop) (*
 		}
 	}
 	if err := service.repo.UpdateFieldCrop(id, item); err != nil {
+		if errors.Is(err, repository.ErrHarvestInStock) {
+			return nil, fmt.Errorf("%w: recolta ei e înregistrată în stoc ca „%s”. Pune producția la 0, apasă „Înregistrează recolta în stoc”, apoi schimbă cultura",
+				ErrCropHarvestInStock, existing.CropName)
+		}
 		return nil, mapCropRepoError(err)
 	}
 	return service.repo.GetFieldCropByID(id)
 }
 
 // CloseFieldCrop închide cultura (recoltată sau compromisă). Lucrările deja salvate rămân legate
-// de ea; doar lucrările noi de pe teren nu mai merg la această cultură.
-func (service *CropService) CloseFieldCrop(id int64, input domain.FieldCropClose) (*domain.FieldCrop, error) {
+// de ea; doar lucrările noi de pe teren nu mai merg la această cultură. O cultură compromisă nu are
+// producție, deci recolta ei înregistrată în stoc iese odată cu închiderea (T132).
+func (service *CropService) CloseFieldCrop(id int64, input domain.FieldCropClose, actorID *int64) (*domain.FieldCrop, error) {
 	existing, err := service.repo.GetFieldCropByID(id)
 	if err != nil {
 		return nil, err
@@ -350,8 +362,32 @@ func (service *CropService) CloseFieldCrop(id int64, input domain.FieldCropClose
 			return nil, fmt.Errorf("%w: la o cultură compromisă, observațiile sunt obligatorii (ce s-a întâmplat)", ErrCropInvalid)
 		}
 	}
-	if err := service.repo.CloseFieldCrop(id, input); err != nil {
+	crop, err := service.cropOf(existing)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := service.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if input.Status == domain.FieldCropStatusCompromised {
+		harvest, err := service.repo.LockFieldCropHarvest(tx, id)
+		if err != nil {
+			return nil, mapCropRepoError(err)
+		}
+		if harvest.Recorded > 0 {
+			if _, err := service.moveHarvest(tx, existing, crop, harvest, 0, actorID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := service.repo.CloseFieldCrop(tx, id, input); err != nil {
 		return nil, mapCropRepoError(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return service.repo.GetFieldCropByID(id)
 }
@@ -401,8 +437,21 @@ type HarvestResult struct {
 	Movement  *domain.StockMovement
 }
 
-// RecordHarvest înregistrează producția obținută ca intrare în stoc, pe resursa de recoltă a
-// culturii. La o nouă apelare, doar diferența față de cantitatea deja înregistrată este mutată.
+// harvestToRecord e cantitatea care trebuie să fie în stoc: producția, iar o producție ștearsă sau
+// pusă la 0 scoate din stoc ce s-a înregistrat. Fără nimic înregistrat, 0 nu e o recoltă.
+func harvestToRecord(production *float64, recorded float64) (float64, error) {
+	target := 0.0
+	if production != nil {
+		target = *production
+	}
+	if target <= 0 && recorded <= 0 {
+		return 0, fmt.Errorf("%w: introdu mai întâi producția obținută", ErrHarvestNotRecordable)
+	}
+	return target, nil
+}
+
+// RecordHarvest aduce stocul resursei de recoltă la producția obținută. La o nouă apelare, doar
+// diferența față de cantitatea deja înregistrată este mutată; la producția 0 iese toată (T132).
 func (service *CropService) RecordHarvest(fieldCropID int64, actorID *int64) (*HarvestResult, error) {
 	item, err := service.repo.GetFieldCropByID(fieldCropID)
 	if err != nil {
@@ -411,24 +460,9 @@ func (service *CropService) RecordHarvest(fieldCropID int64, actorID *int64) (*H
 	if item == nil {
 		return nil, ErrCropNotFound
 	}
-	if item.ProductionTotal == nil || *item.ProductionTotal <= 0 {
-		return nil, fmt.Errorf("%w: introdu mai întâi producția obținută", ErrHarvestNotRecordable)
-	}
-	crop, err := service.repo.GetCropByID(item.CropID)
+	crop, err := service.cropOf(item)
 	if err != nil {
 		return nil, err
-	}
-	if crop == nil {
-		return nil, ErrCropNotFound
-	}
-
-	recorded := 0.0
-	if item.HarvestRecordedQty != nil {
-		recorded = *item.HarvestRecordedQty
-	}
-	delta := *item.ProductionTotal - recorded
-	if delta == 0 {
-		return &HarvestResult{FieldCrop: item}, nil
 	}
 
 	tx, err := service.db.Begin()
@@ -437,29 +471,51 @@ func (service *CropService) RecordHarvest(fieldCropID int64, actorID *int64) (*H
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Producția și cantitatea înregistrată se recitesc sub blocare: cererile simultane pentru
+	// Producția și cantitatea înregistrată se citesc sub blocare: cererile simultane pentru
 	// aceeași cultură pe teren (ex. dublu-click) sunt serializate și nu mută recolta de două ori.
-	production, recorded, err := service.repo.LockFieldCropHarvest(tx, item.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrCropNotFound
+	harvest, err := service.repo.LockFieldCropHarvest(tx, item.ID)
+	if err != nil {
+		return nil, mapCropRepoError(err)
 	}
+	target, err := harvestToRecord(harvest.Production, harvest.Recorded)
 	if err != nil {
 		return nil, err
 	}
-	if production == nil || *production <= 0 {
-		return nil, fmt.Errorf("%w: introdu mai întâi producția obținută", ErrHarvestNotRecordable)
-	}
-	delta = *production - recorded
-	if delta == 0 {
-		// o cerere simultană a înregistrat deja aceeași producție
-		_ = tx.Rollback()
-		updated, err := service.repo.GetFieldCropByID(item.ID)
-		if err != nil {
+	var movement *domain.StockMovement
+	if target != harvest.Recorded {
+		if movement, err = service.moveHarvest(tx, item, crop, harvest, target, actorID); err != nil {
 			return nil, err
 		}
-		return &HarvestResult{FieldCrop: updated}, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 
+	updated, err := service.repo.GetFieldCropByID(item.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &HarvestResult{FieldCrop: updated, Movement: movement}, nil
+}
+
+func (service *CropService) cropOf(item *domain.FieldCrop) (*domain.Crop, error) {
+	crop, err := service.repo.GetCropByID(item.CropID)
+	if err != nil {
+		return nil, err
+	}
+	if crop == nil {
+		return nil, ErrCropNotFound
+	}
+	return crop, nil
+}
+
+// moveHarvest mută în stoc diferența dintre cantitatea înregistrată și cea cerută și o notează pe
+// cultură. Cultura pe teren trebuie să fie deja blocată în tranzacție.
+func (service *CropService) moveHarvest(tx *sql.Tx, item *domain.FieldCrop, crop *domain.Crop, harvest *repository.FieldCropHarvest, target float64, actorID *int64) (*domain.StockMovement, error) {
+	if harvest.CropID != crop.ID {
+		return nil, fmt.Errorf("%w: cultura de pe teren s-a schimbat între timp; reîncarcă pagina", ErrHarvestNotRecordable)
+	}
+	recorded := harvest.Recorded
 	resourceID, err := service.repo.EnsureHarvestResource(tx, crop)
 	if err != nil {
 		return nil, err
@@ -472,17 +528,16 @@ func (service *CropService) RecordHarvest(fieldCropID int64, actorID *int64) (*H
 		return nil, fmt.Errorf("%w: resursa de recoltă nu a fost găsită", ErrHarvestNotRecordable)
 	}
 
-	movementType := domain.StockMovementIn
-	quantity := delta
-	if delta < 0 {
-		movementType = domain.StockMovementOut
-		quantity = -delta
-	}
 	// O recoltă repetată (lucernă: mai multe coase) e tot „Recoltă”; „Corecție” doar când scade.
-	notes := fmt.Sprintf("Recoltă %s - %s (%s)", crop.Name, item.FieldName, item.SeasonName)
-	if delta < 0 {
-		notes = fmt.Sprintf("Corecție recoltă %s - %s (%s)", crop.Name, item.FieldName, item.SeasonName)
+	movementType, quantity, label := domain.StockMovementIn, target-recorded, "Recoltă"
+	if target < recorded {
+		movementType, quantity, label = domain.StockMovementOut, recorded-target, "Corecție recoltă"
+		if roundQuantity(lock.Quantity-quantity) < 0 {
+			return nil, fmt.Errorf("%w: trebuie scoase %s %s, dar în stoc au mai rămas %s, pentru că o parte a fost deja vândută sau consumată. Corectează întâi acele ieșiri",
+				ErrHarvestAlreadyUsed, formatQuantity(quantity), crop.YieldUnit, formatQuantity(lock.Quantity))
+		}
 	}
+	notes := fmt.Sprintf("%s %s - %s (%s)", label, crop.Name, item.FieldName, item.SeasonName)
 	// recolta intră (sau, la corecție, iese) la prețul mediu și nu îl schimbă
 	spec := systemMovement(domain.ReasonHarvest, movementType, quantity, nil, notes, actorID)
 	spec.FieldCropID = &item.ID
@@ -493,16 +548,8 @@ func (service *CropService) RecordHarvest(fieldCropID int64, actorID *int64) (*H
 	if err := service.movements.ApplyMovement(tx, movement); err != nil {
 		return nil, err
 	}
-	if err := service.repo.MarkHarvestRecorded(tx, item.ID, *production); err != nil {
+	if err := service.repo.MarkHarvestRecorded(tx, item.ID, target); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-
-	updated, err := service.repo.GetFieldCropByID(item.ID)
-	if err != nil {
-		return nil, err
-	}
-	return &HarvestResult{FieldCrop: updated, Movement: movement}, nil
+	return movement, nil
 }
