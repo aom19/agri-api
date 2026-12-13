@@ -132,7 +132,7 @@ func (h *RBACHandler) AssignRoleToUser(c *gin.Context) {
 		return
 	}
 	if err := h.service.AssignRoleToUser(userID, req.RoleID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(userErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "role assigned, user sessions revoked"})

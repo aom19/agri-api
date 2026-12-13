@@ -202,7 +202,14 @@ func (s *UserService) DeleteUser(id int64) error {
 	return nil
 }
 
-func (s *UserService) DisableUsers(id int64) error {
+// ErrDisableOwnAccount: nimeni nu-și poate dezactiva contul cu care lucrează (T131).
+var ErrDisableOwnAccount = errors.New("nu îți poți dezactiva propriul cont; cere altui administrator")
+
+// DisableUsers dezactivează contul; actorID e cel care cere, 0 dacă nu se știe.
+func (s *UserService) DisableUsers(id, actorID int64) error {
+	if id == actorID {
+		return ErrDisableOwnAccount
+	}
 	user, err := s.users.GetByID(id)
 	if err != nil {
 		return err
