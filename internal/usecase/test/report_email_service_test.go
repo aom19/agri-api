@@ -26,7 +26,7 @@ func TestReportEmailService_SendSummary(t *testing.T) {
 	var filters []domain.ReportFilter
 	repo := &reportRepoMock{getOperationsMetrics: func(f domain.ReportFilter) (*domain.ReportOperationsMetrics, error) {
 		filters = append(filters, f)
-		return &domain.ReportOperationsMetrics{OperationsTotal: 4, OperationsCompleted: 3}, nil
+		return &domain.ReportOperationsMetrics{OperationsTotal: 4, OperationsCompleted: 3, EstimatedCost: 1000, RealCost: 1160}, nil
 	}}
 	mailer := &mailerMock{}
 	svc := usecase.NewReportEmailService(usecase.NewReportService(repo), mailer, "http://front")
@@ -44,6 +44,7 @@ func TestReportEmailService_SendSummary(t *testing.T) {
 		"ana@x.ro|AgriERP · Raport 01.03.2026 – 14.03.2026|",
 		"Bună, Ana",
 		"4 (finalizate 3",
+		"Cost estimat resurse", "1000.00 lei", "Cost real complet (cu manoperă și utilaje)", "1160.00 lei",
 		"http://front/reports?from=2026-03-01&amp;to=2026-03-14",
 	} {
 		if !strings.Contains(msg, want) {
