@@ -136,10 +136,10 @@ func TestUserService_DeleteDisableEnable(t *testing.T) {
 	if err := svc.DeleteUser(1); err != nil {
 		t.Errorf("DeleteUser: %v", err)
 	}
-	if err := svc.DisableUsers(9); err == nil {
+	if err := svc.DisableUsers(9, 99); err == nil {
 		t.Error("dezactivarea unui utilizator inexistent trebuie să dea eroare")
 	}
-	if err := svc.DisableUsers(1); err != nil {
+	if err := svc.DisableUsers(1, 99); err != nil {
 		t.Errorf("DisableUsers: %v", err)
 	}
 	if err := svc.EnableUsers(1); err == nil {
@@ -161,7 +161,7 @@ func TestUserService_DeleteDisableEnable(t *testing.T) {
 	if err := svc.DeleteUser(1); !errors.Is(err, boom) {
 		t.Error("eroarea de citire trebuie propagată la ștergere")
 	}
-	if err := svc.DisableUsers(1); !errors.Is(err, boom) {
+	if err := svc.DisableUsers(1, 99); !errors.Is(err, boom) {
 		t.Error("eroarea de citire trebuie propagată la dezactivare")
 	}
 }

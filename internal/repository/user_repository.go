@@ -1,6 +1,13 @@
 package repository
 
-import "agri-api/internal/domain"
+import (
+	"errors"
+
+	"agri-api/internal/domain"
+)
+
+// ErrLastAdmin: modificarea ar lăsa aplicația fără niciun administrator care se poate conecta (T131).
+var ErrLastAdmin = errors.New("este ultimul administrator activ: dă întâi rolul de administrator altui cont activ, cu e-mail confirmat")
 
 type UserRepository interface {
 	GetAll() ([]domain.User, error)
@@ -16,6 +23,7 @@ type UserRepository interface {
 	GetDisabledByPhone(phone string) (*domain.User, error)
 	GetByID(id int64) (*domain.User, error)
 	Create(user *domain.User) error
+	// Update, Delete, Disable și UpdateRole întorc ErrLastAdmin dacă ar lua ultimul administrator.
 	Update(user *domain.User) error
 	Delete(id int64) error
 	Disable(id int64) error

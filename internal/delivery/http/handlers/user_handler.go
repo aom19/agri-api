@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"agri-api/internal/repository"
 	"agri-api/internal/usecase"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -136,7 +138,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(userErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -161,7 +163,7 @@ func (h *UserHandler) Delete(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(userErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -177,12 +179,13 @@ func (h *UserHandler) Disable(c *gin.Context) {
 	}
 
 	message := h.userNotificationMessage(id)
-	if err := h.service.DisableUsers(id); err != nil {
+	actorID, _ := currentUserID(c)
+	if err := h.service.DisableUsers(id, actorID); err != nil {
 		if err.Error() == "user not found" {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(userErrorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -209,4 +212,12 @@ func (h *UserHandler) Enable(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 	message := h.userNotificationMessage(id)
 	auditAndNotify(c, h.audit, h.notif, "user", auditID(id), "enable", "Utilizator activat", message, statusChange("inactive", "active"))
+}
+
+// userErrorStatus: 409 când modificarea ar lăsa aplicația fără administrator sau e pe contul propriu.
+func userErrorStatus(err error) int {
+	if errors.Is(err, repository.ErrLastAdmin) || errors.Is(err, usecase.ErrDisableOwnAccount) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
 }

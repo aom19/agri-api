@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"database/sql"
 )
 
@@ -129,8 +130,51 @@ func (r *UserRepo) SetMustChangePassword(id int64, value bool) error {
 	return err
 }
 
+// keepingAdmin rulează o modificare de cont și o anulează dacă nu mai rămâne niciun administrator
+// activ, cu e-mail confirmat (T131). Conturile de administrator se blochează întâi, în aceeași ordine:
+// doi administratori care se dezactivează reciproc în aceeași clipă trec pe rând.
+func (r *UserRepo) keepingAdmin(query string, args ...interface{}) error {
+	const admins = `
+		SELECT u.id FROM users u
+		WHERE u.role_id = (SELECT id FROM roles WHERE code = 'admin') AND u.deleted_at IS NULL AND u.email_confirmed
+		ORDER BY u.id`
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	count := func(query string) (int, error) {
+		rows, err := tx.Query(query)
+		if err != nil {
+			return 0, err
+		}
+		defer rows.Close()
+		total := 0
+		for rows.Next() {
+			total++
+		}
+		return total, rows.Err()
+	}
+	before, err := count(admins + ` FOR UPDATE`)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(query, args...); err != nil {
+		return err
+	}
+	after, err := count(admins)
+	if err != nil {
+		return err
+	}
+	if before > 0 && after == 0 {
+		return repository.ErrLastAdmin
+	}
+	return tx.Commit()
+}
+
 func (r *UserRepo) Update(user *domain.User) error {
-	_, err := r.db.Exec(
+	return r.keepingAdmin(
 		`UPDATE users
 		 SET email = $1, role_id = $2, email_confirmed = $3, updated_at = NOW()
 		 WHERE id = $4 AND deleted_at IS NULL`,
@@ -139,17 +183,14 @@ func (r *UserRepo) Update(user *domain.User) error {
 		user.EmailConfirmed,
 		user.ID,
 	)
-	return err
 }
 
 func (r *UserRepo) Delete(id int64) error {
-	_, err := r.db.Exec(`UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, id)
-	return err
+	return r.Disable(id)
 }
 
 func (r *UserRepo) Disable(id int64) error {
-	_, err := r.db.Exec(`UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, id)
-	return err
+	return r.keepingAdmin(`UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, id)
 }
 
 func (r *UserRepo) Enable(id int64) error {
@@ -168,8 +209,7 @@ func (r *UserRepo) UpdatePassword(id int64, passwordHash string) error {
 }
 
 func (r *UserRepo) UpdateRole(userID int64, roleID int64) error {
-	_, err := r.db.Exec(`UPDATE users SET role_id = $1, updated_at = NOW() WHERE id = $2`, roleID, userID)
-	return err
+	return r.keepingAdmin(`UPDATE users SET role_id = $1, updated_at = NOW() WHERE id = $2`, roleID, userID)
 }
 
 func (r *UserRepo) GetProfile(userID int64) (*domain.UserProfile, error) {

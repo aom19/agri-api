@@ -33,15 +33,19 @@ func TestUserService_DisableClosesSessions(t *testing.T) {
 	spy := &revokerSpy{}
 	svc := usecase.NewUserService(users, &roleRepoMock{}).WithSessionRevoker(spy)
 
-	if err := svc.DisableUsers(23); err != nil {
+	if err := svc.DisableUsers(23, 99); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.DeleteUser(24); err != nil {
 		t.Fatal(err)
 	}
 	failing = true
-	if err := svc.DisableUsers(25); err == nil {
+	if err := svc.DisableUsers(25, 99); err == nil {
 		t.Fatal("dezactivarea eșuată trebuie să întoarcă eroarea")
+	}
+	failing = false
+	if err := svc.DisableUsers(26, 26); !errors.Is(err, usecase.ErrDisableOwnAccount) {
+		t.Errorf("contul propriu nu se dezactivează (T131): %v", err)
 	}
 	if len(spy.closed) != 2 || spy.closed[0] != 23 || spy.closed[1] != 24 {
 		t.Errorf("sesiunile închise: %v (vreau 23 și 24)", spy.closed)
