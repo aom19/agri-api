@@ -15,6 +15,10 @@ var ErrCrewDuplicate = errors.New("același operator, utilaj sau echipament apar
 // sau ștearsă între timp), deci nu mai poate fi pornită sau finalizată (T96).
 var ErrFieldOperationNotActive = errors.New("lucrarea nu mai este planificată sau în lucru")
 
+// ErrFieldOperationStatusChanged: lucrarea are alt status decât cel văzut la deschiderea formularului
+// (a fost pornită, finalizată, anulată sau ștearsă între timp), deci editarea ei nu se salvează (T133).
+var ErrFieldOperationStatusChanged = errors.New("lucrarea și-a schimbat statusul între timp; reîncarcă pagina")
+
 // ErrFieldOperationNotDeletable: lucrarea a fost pornită sau finalizată ori are consum din stoc,
 // deci ștergerea ei ar lăsa stocul și rapoartele nepotrivite (T98).
 var ErrFieldOperationNotDeletable = errors.New("doar o lucrare planificată sau anulată, fără consum din stoc, se poate șterge")
@@ -96,7 +100,12 @@ type FieldOperationRepository interface {
 	Create(op *domain.FieldOperation) error
 	// CreateMany salvează lucrările într-o tranzacție; la eșec, eroarea e un *BatchItemError.
 	CreateMany(ops []*domain.FieldOperation) error
+	// Update salvează o lucrare planificată sau în lucru; cu ErrFieldOperationStatusChanged dacă
+	// între timp nu mai e în statusul din care se poate ajunge la op.Status.
 	Update(id int64, op *domain.FieldOperation) error
+	// UpdateNotes schimbă doar notele unei lucrări încheiate (și statusul din from în to, la
+	// reactivarea uneia anulate), ca să nu atingă nimic din ce e deja în stoc și rapoarte (T133).
+	UpdateNotes(id int64, from, to domain.FieldOperationStatus, notes string) error
 	UpdateStatus(id int64, status domain.FieldOperationStatus) error
 	// UpdateSchedule mută doar intervalul planificat al lucrării (calendarul, T78).
 	UpdateSchedule(id int64, start time.Time, end *time.Time) error

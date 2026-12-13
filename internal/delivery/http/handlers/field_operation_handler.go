@@ -322,7 +322,8 @@ func fieldOperationErrorStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, usecase.ErrFieldOperationNotMainCrew):
 		return http.StatusForbidden
-	case errors.Is(err, usecase.ErrFieldOperationNotPlanned):
+	case errors.Is(err, usecase.ErrFieldOperationNotPlanned), errors.Is(err, usecase.ErrFieldOperationClosed),
+		errors.Is(err, repository.ErrFieldOperationStatusChanged):
 		return http.StatusConflict
 	default:
 		return http.StatusBadRequest

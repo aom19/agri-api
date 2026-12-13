@@ -437,6 +437,7 @@ func (m *operationTemplateRepoMock) SetImplementTypes(id int64, t []string) erro
 // ─── Field operations ────────────────────────────────────────────────────────
 
 type fieldOperationRepoMock struct {
+	updateNotes            func(int64, domain.FieldOperationStatus, domain.FieldOperationStatus, string) error
 	countByStatus          func(repository.FieldOperationFilter) (map[string]int, error)
 	getAll                 func(repository.FieldOperationFilter) ([]dto.FieldOperationResponse, error)
 	getByID                func(int64) (*dto.FieldOperationResponse, error)
@@ -554,6 +555,12 @@ func (m *fieldOperationRepoMock) GetTemplateOperationType(templateID int64) (dom
 func (m *fieldOperationRepoMock) UpdateStatus(id int64, s domain.FieldOperationStatus) error {
 	if m.updateStatus != nil {
 		return m.updateStatus(id, s)
+	}
+	return nil
+}
+func (m *fieldOperationRepoMock) UpdateNotes(id int64, from, to domain.FieldOperationStatus, notes string) error {
+	if m.updateNotes != nil {
+		return m.updateNotes(id, from, to, notes)
 	}
 	return nil
 }
