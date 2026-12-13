@@ -5692,6 +5692,183 @@ const docTemplate = `{
                 }
             }
         },
+        "/roles": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Rol nou",
+                "parameters": [
+                    {
+                        "description": "Numele, ce date vede și permisiunile",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.roleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Role"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/roles/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Editare rol",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID rol",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Numele, ce date vede și permisiunile",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.roleRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/domain.Role"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "roles"
+                ],
+                "summary": "Ștergere rol",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "ID rol",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/sales/price-history": {
             "get": {
                 "security": [
@@ -7196,6 +7373,17 @@ const docTemplate = `{
                     "type": "integer"
                 }
             }
+        },
+        "domain.DataScope": {
+            "type": "string",
+            "enum": [
+                "own",
+                "all"
+            ],
+            "x-enum-varnames": [
+                "DataScopeOwn",
+                "DataScopeAll"
+            ]
         },
         "domain.EffectiveLocation": {
             "type": "object",
@@ -9552,6 +9740,40 @@ const docTemplate = `{
                 "ResourceCategoryOther"
             ]
         },
+        "domain.Role": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "data_scope": {
+                    "$ref": "#/definitions/domain.DataScope"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "locked": {
+                    "description": "Locked: rolul nu se modifică (adminul). System: rol de bază, nu se șterge.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "system": {
+                    "type": "boolean"
+                },
+                "user_count": {
+                    "description": "UserCount: conturile cu acest rol, inclusiv cele dezactivate.",
+                    "type": "integer"
+                }
+            }
+        },
         "domain.SalePriceHistory": {
             "type": "object",
             "properties": {
@@ -10060,6 +10282,14 @@ const docTemplate = `{
             "properties": {
                 "created_at": {
                     "type": "string"
+                },
+                "data_scope": {
+                    "description": "DataScope: ce date vede rolul (T148); interfața alege după el tabloul de bord și meniul.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/domain.DataScope"
+                        }
+                    ]
                 },
                 "date_of_birth": {
                     "type": "string"
@@ -11343,6 +11573,28 @@ const docTemplate = `{
                 },
                 "started_at": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.roleRequest": {
+            "type": "object",
+            "properties": {
+                "data_scope": {
+                    "description": "own = doar lucrările lui, all = toate datele",
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "permissions": {
+                    "description": "numele permisiunilor, de exemplu machines:read; cele de care depind se adaugă singure",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },

@@ -58,7 +58,7 @@ func (r rbacRepos) service(jwt *auth.JWTService, refresh *auth.Repo, blacklist *
 	return usecase.NewRBACService(r.roles, r.perms, r.users, jwt, refresh, blacklist)
 }
 
-// Rolurile sunt fixe (T18): serviciul le citește, dar nu le creează, editează sau șterge.
+// Citirea rolurilor; scrierea lor e în rbac_roles_test.go (T148).
 func TestRBACService_Roles(t *testing.T) {
 	repos := newRBACRepos()
 	svc := repos.service(nil, nil, nil)

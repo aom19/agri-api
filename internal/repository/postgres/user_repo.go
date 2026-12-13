@@ -216,7 +216,7 @@ func (r *UserRepo) UpdateRole(userID int64, roleID int64) error {
 
 func (r *UserRepo) GetProfile(userID int64) (*domain.UserProfile, error) {
 	query := `
-		SELECT u.id, u.email, u.role_id, COALESCE(ro.code, ''), COALESCE(ro.name, ''),
+		SELECT u.id, u.email, u.role_id, COALESCE(ro.code, ''), COALESCE(ro.name, ''), COALESCE(ro.data_scope, 'own'),
 		       COALESCE(p.first_name,''), COALESCE(p.last_name,''),
 		       p.date_of_birth, COALESCE(p.profile_photo,''),
 		       COALESCE(p.created_at, NOW()), COALESCE(p.updated_at, NOW())
@@ -226,7 +226,7 @@ func (r *UserRepo) GetProfile(userID int64) (*domain.UserProfile, error) {
 		WHERE u.id = $1 AND u.deleted_at IS NULL`
 	var p domain.UserProfile
 	err := r.db.QueryRow(query, userID).Scan(
-		&p.UserID, &p.Email, &p.RoleID, &p.RoleCode, &p.RoleName,
+		&p.UserID, &p.Email, &p.RoleID, &p.RoleCode, &p.RoleName, &p.DataScope,
 		&p.FirstName, &p.LastName,
 		&p.DateOfBirth, &p.ProfilePhoto,
 		&p.CreatedAt, &p.UpdatedAt,

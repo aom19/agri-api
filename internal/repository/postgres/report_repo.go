@@ -669,7 +669,7 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 			-- orele lucrate: din zilele de lucru ale lucrărilor lui, fără să le tasteze cineva (T61)
 			COALESCE(SUM(`+operationHoursExpr+`) FILTER (WHERE fo.id IS NOT NULL), 0)
 		FROM users ou
-		JOIN roles our ON our.id = ou.role_id AND our.code = 'operator'
+		JOIN roles our ON our.id = ou.role_id AND our.data_scope = 'own'
 		LEFT JOIN user_profiles oup ON oup.user_id = ou.id
 		-- lucrările operatorului, din oricare echipaj (un operator e cel mult o dată într-o lucrare)
 		LEFT JOIN (field_operation_crews oc JOIN field_operations fo ON fo.id = oc.field_operation_id AND %s)
@@ -1062,7 +1062,7 @@ func (repo *ReportRepo) GetCompareName(kind domain.ReportCompareKind, id int64) 
 	case domain.ReportCompareOperators:
 		query = `SELECT ` + operatorNameExpr + `
 			FROM users ou
-			JOIN roles r ON r.id = ou.role_id AND r.code = 'operator'
+			JOIN roles r ON r.id = ou.role_id AND r.data_scope = 'own'
 			LEFT JOIN user_profiles oup ON oup.user_id = ou.id
 			WHERE ou.id = $1`
 	case domain.ReportCompareMachines:

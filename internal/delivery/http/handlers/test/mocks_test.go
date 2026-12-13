@@ -217,7 +217,7 @@ func (m *notificationRepoMock) MarkAllAsRead(userID int64) error {
 	}
 	return nil
 }
-func (m *notificationRepoMock) GetManagerAndAdminUserIDs() ([]int64, error) { return []int64{1}, nil }
+func (m *notificationRepoMock) GetFarmAudienceUserIDs() ([]int64, error) { return []int64{1}, nil }
 func (m *notificationRepoMock) createdCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()

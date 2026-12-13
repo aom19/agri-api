@@ -54,7 +54,7 @@ func respondWorkSessionError(c *gin.Context, err error) {
 
 // assignedUser este operatorul care face cererea; nil pentru manager și admin.
 func assignedUser(c *gin.Context) (*int64, bool) {
-	if !isOperatorRequest(c) {
+	if !ownDataOnly(c) {
 		return nil, true
 	}
 	userID, ok := currentUserID(c)

@@ -99,12 +99,15 @@ func (r *NotificationRepo) MarkAllAsRead(userID int64) error {
 	return err
 }
 
-func (r *NotificationRepo) GetManagerAndAdminUserIDs() ([]int64, error) {
+// GetFarmAudienceUserIDs: conturile care planifică lucrările și văd toate datele (adminul, managerul și
+// rolurile asemănătoare).
+func (r *NotificationRepo) GetFarmAudienceUserIDs() ([]int64, error) {
 	rows, err := r.db.Query(`
 		SELECT u.id FROM users u
 		JOIN roles ro ON ro.id = u.role_id
-		WHERE ro.code IN ('admin', 'manager')
-		  AND u.deleted_at IS NULL`)
+		WHERE ro.data_scope = 'all' AND u.deleted_at IS NULL
+		  AND (SELECT COUNT(*) FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+		       WHERE rp.role_id = ro.id AND p.name IN ('field_operations:write', 'notifications:read')) = 2`)
 	if err != nil {
 		return nil, err
 	}

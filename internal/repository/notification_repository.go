@@ -9,5 +9,5 @@ type NotificationRepository interface {
 	CountUnread(userID int64) (int64, error)
 	MarkAsRead(id int64, userID int64) error
 	MarkAllAsRead(userID int64) error
-	GetManagerAndAdminUserIDs() ([]int64, error)
+	GetFarmAudienceUserIDs() ([]int64, error)
 }

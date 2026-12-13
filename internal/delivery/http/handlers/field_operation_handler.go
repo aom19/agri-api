@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"agri-api/internal/delivery/http/middleware"
 	"agri-api/internal/domain"
 	"agri-api/internal/dto"
 	"agri-api/internal/repository"
@@ -104,9 +105,11 @@ func toDomainFieldOperation(req createFieldOperationRequest) *domain.FieldOperat
 	}
 }
 
-func isOperatorRequest(c *gin.Context) bool {
-	roleCode, _ := c.Get("role_code")
-	return roleCode == "operator"
+// ownDataOnly: rolul contului vede și lucrează doar pe lucrările în care e în echipaj (T148). Fără
+// verificarea permisiunii în context, răspunsul e varianta restrânsă.
+func ownDataOnly(c *gin.Context) bool {
+	scope, _ := c.Get(middleware.DataScopeKey)
+	return scope != domain.DataScopeAll
 }
 
 func currentUserID(c *gin.Context) (int64, bool) {
@@ -213,7 +216,7 @@ func scopedFieldOperationFilter(c *gin.Context) (repository.FieldOperationFilter
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return filter, false
 	}
-	if isOperatorRequest(c) {
+	if ownDataOnly(c) {
 		userID, ok := currentUserID(c)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
@@ -426,7 +429,7 @@ func (h *FieldOperationHandler) GetByID(c *gin.Context) {
 		return
 	}
 	var item interface{}
-	if isOperatorRequest(c) {
+	if ownDataOnly(c) {
 		userID, ok := currentUserID(c)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
@@ -655,7 +658,7 @@ func (h *FieldOperationHandler) Start(c *gin.Context) {
 	}
 	oldItem, oldErr := h.service.GetByID(id)
 	var item *dto.FieldOperationResponse
-	if isOperatorRequest(c) {
+	if ownDataOnly(c) {
 		userID, ok := currentUserID(c)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
@@ -858,7 +861,7 @@ func (h *FieldOperationHandler) ConsumptionEstimate(c *gin.Context) {
 	}
 
 	var estimate *domain.ConsumptionEstimate
-	if isOperatorRequest(c) {
+	if ownDataOnly(c) {
 		userID, ok := currentUserID(c)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})
@@ -931,7 +934,7 @@ func (h *FieldOperationHandler) Complete(c *gin.Context) {
 	oldItem, oldErr := h.service.GetByID(id)
 	actorID := currentActorID(c)
 	var result *usecase.CompletionResult
-	if isOperatorRequest(c) {
+	if ownDataOnly(c) {
 		userID, ok := currentUserID(c)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing or invalid token"})

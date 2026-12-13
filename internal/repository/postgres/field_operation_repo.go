@@ -742,7 +742,7 @@ func (repo *FieldOperationRepo) ArchivedReferences(refs repository.FieldOperatio
 	return archived, rows.Err()
 }
 
-// NonOperators: în echipaje intră doar conturile cu rolul operator (T101).
+// NonOperators: în echipaje intră doar conturile care lucrează pe teren: rolul lor vede doar lucrările proprii (T101, T148).
 func (repo *FieldOperationRepo) NonOperators(ids []int64) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -753,7 +753,7 @@ func (repo *FieldOperationRepo) NonOperators(ids []int64) ([]string, error) {
 		LEFT JOIN users u ON u.id = x.id
 		LEFT JOIN roles r ON r.id = u.role_id
 		LEFT JOIN user_profiles up ON up.user_id = u.id
-		WHERE r.code IS DISTINCT FROM 'operator'
+		WHERE r.data_scope IS DISTINCT FROM 'own'
 		ORDER BY 1`, pq.Array(ids))
 	if err != nil {
 		return nil, err

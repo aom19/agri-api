@@ -289,7 +289,7 @@ Răspunsul include metrici utile pentru hartă și agricultură: temperatură, c
 |---|---|---|
 | GET | `/api/dashboard/cards` | Carduri KPI agregate din baza de date: total mașini, mașini active, total operatori și alocări active din operațiunile pe teren |
 
-Necesită permisiunea `dashboard:read`, pe care o au toate cele 4 roluri. Operatorul vede doar operațiunile pe teren asignate contului lui (filtrate în backend).
+Necesită permisiunea `dashboard:read`. Un rol care vede doar lucrările lui (`data_scope = own`, de exemplu operatorul) are alt tablou de bord, făcut din operațiunile pe teren asignate contului lui (filtrate în backend).
 
 Răspunsurile pentru `/api/field-operations` și `/api/field-operations/:id` includ `field_geometry` (GeoJSON Polygon), `machine_status` și `implement_status`, astfel încât operatorii pot vedea conturul terenului și disponibilitatea resurselor lucrării fără permisiuni separate pentru modulele de terenuri, mașini sau echipamente.
 
@@ -299,18 +299,30 @@ Regula de compatibilitate are un singur nivel: template-ul operațiunii poate li
 
 ### Roluri și permisiuni
 
-Rolurile sunt fixe și definite într-un singur loc, migrația `000054_fixed_roles_and_permissions`. Din aplicație nu se creează, nu se editează și nu se șterg; API-ul le expune doar la citire (`/api/roles`, `/api/roles/:id/permissions`, `/api/permissions`, cu `roles:read`). Rolul unui cont se schimbă din Utilizatori (`PATCH /api/users/:id/role`, cu `users:write`).
+Un rol are o listă de permisiuni și `data_scope`, care spune ce date vede în limita lor: `own` (doar lucrările în care contul e în echipaj) sau `all` (toată ferma). Codul se uită la permisiuni și la `data_scope`, nu la numele rolului; amândouă se citesc din baza de date la fiecare cerere, deci o schimbare se aplică imediat.
+
+Adminul creează, editează și șterge roluri (`POST`, `PUT`, `DELETE /api/roles`, cu `roles:write`). Regulile sunt în `internal/domain/rbac.go` și `RBACService`:
+
+- `admin` are toate permisiunile și nu se modifică; `users:write` și `roles:write` rămân doar la el, altfel cineva și-ar putea da singur orice drept.
+- Rolurile de bază nu se șterg: `viewer` e rolul conturilor noi, iar `operator` cel dat din pagina Operatori (și rămâne cu `own`). Un rol folosit de un cont, chiar dezactivat, nu se șterge (409).
+- Permisiunile de care depinde alta se adaugă singure: `modul:write` aduce `modul:read`, iar `field_operations:write` listele din formularul de planificare.
+- Un rol cu `own` primește doar lucrările, notificările și citirea listelor (terenuri, mașini, echipamente, template-uri). Conturile lui lucrează pe teren: apar la Operatori și pot fi puse în echipaje. Trecerea la `all` e refuzată cât au lucrări neterminate.
+- Notificările fermei ajung la rolurile cu `all`, `field_operations:write` și `notifications:read`.
+
+Rolul unui cont se schimbă din Utilizatori (`PATCH /api/users/:id/role`, cu `users:write`).
 
 Fiecare modul are `modul:read` și `modul:write`; `write` include crearea, editarea, ștergerea, dezactivarea și reactivarea. Singura excepție e `field_operations:execute` (pornire și finalizare), ca operatorul să-și execute lucrările fără să le poată planifica.
 
-| Rol | Permisiuni |
-|---|---|
-| `admin` | toate (24) |
-| `manager` | toate, mai puțin `users:*`, `roles:read` și `audit:read` |
-| `operator` | `dashboard:read`, `notifications:read`, `crops:read`, `field_operations:read`, `field_operations:execute` |
-| `viewer` | toate `:read`, mai puțin `users:read`, `roles:read` și `audit:read` |
+Rolurile de bază, după migrații:
 
-O permisiune nouă cere o migrație nouă, care o adaugă și o dă rolurilor. `TestRBAC_EveryPermissionIsCheckedByARoute` (`make test-db`) verifică după migrații că fiecare permisiune din baza de date e cerută de cel puțin o rută și invers.
+| Rol | Date | Permisiuni |
+|---|---|---|
+| `admin` | toate | toate (30) |
+| `manager` | toate | toate, mai puțin `users:*`, `roles:*`, `audit:read` și `ai_analysis:*` |
+| `operator` | ale lui | `notifications:read`, `field_operations:read`, `field_operations:execute` |
+| `viewer` | toate | citire pe datele fermei, fără hartă, utilizatori, roluri, audit și analize AI |
+
+O permisiune nouă cere o migrație nouă, care o adaugă și o dă rolurilor de bază (mereu și adminului). `TestRBAC_EveryPermissionIsCheckedByARoute` (`make test-db`) verifică după migrații că fiecare permisiune din baza de date e cerută de cel puțin o rută și invers.
 
 ### Ștergere
 
