@@ -36,8 +36,16 @@ const (
 				THEN FLOOR(EXTRACT(EPOCH FROM (fo.actual_end_at - fo.actual_start_at)) / 60)::bigint
 			ELSE NULL
 		END`
-	// Cost estimat = suprafață planificată × Σ(cantitate pe unitate × preț unitar) din șablonul operațiunii.
-	reportEstimatedCostExpr = `COALESCE(fo.area_planned_ha, 0) * COALESCE((
+	// Operațiune care contează la cifrele planificate: una anulată nu se mai face, deci nu se adună
+	// la suprafață, la costul estimat și la consumul estimat (T138). Numărul lor se arată separat.
+	reportNotCanceledExpr = "fo.status <> 'canceled'"
+	// Suprafața planificată, de adunat în rapoarte (fără lucrările anulate).
+	reportPlannedAreaExpr = "CASE WHEN " + reportNotCanceledExpr + " THEN COALESCE(fo.area_planned_ha, 0) ELSE 0 END"
+	// Costul estimat, de adunat în rapoarte (fără lucrările anulate).
+	reportEstimatedCostExpr = "CASE WHEN " + reportNotCanceledExpr + " THEN " + reportTemplateCostExpr + " ELSE 0 END"
+	// Costul estimat al unei operațiuni, oricare i-ar fi statusul = suprafață planificată ×
+	// Σ(cantitate pe unitate × preț unitar) din șablonul ei.
+	reportTemplateCostExpr = `COALESCE(fo.area_planned_ha, 0) * COALESCE((
 			SELECT SUM(tr.quantity_per_unit * r.price_per_unit)
 			FROM template_resources tr
 			JOIN resources r ON r.id = tr.resource_id
@@ -113,7 +121,7 @@ func (repo *ReportRepo) GetOperationsMetrics(filter domain.ReportFilter) (*domai
 			COUNT(*) FILTER (WHERE fo.status = 'canceled'),
 			COUNT(*) FILTER (WHERE %s),
 			COUNT(*) FILTER (WHERE %s),
-			COALESCE(SUM(fo.area_planned_ha), 0),
+			COALESCE(SUM(`+reportPlannedAreaExpr+`), 0),
 			COALESCE(SUM(fo.area_planned_ha) FILTER (WHERE fo.status = 'completed'), 0),
 			COALESCE(SUM(%s), 0),
 			COUNT(DISTINCT fo.field_id),
@@ -201,7 +209,7 @@ func (repo *ReportRepo) GetOperationsTimeline(filter domain.ReportFilter, granul
 			COUNT(*) FILTER (WHERE fo.status = 'in_progress'),
 			COUNT(*) FILTER (WHERE fo.status = 'completed'),
 			COUNT(*) FILTER (WHERE fo.status = 'canceled'),
-			COALESCE(SUM(fo.area_planned_ha), 0)
+			COALESCE(SUM(`+reportPlannedAreaExpr+`), 0)
 		FROM field_operations fo
 		WHERE %s
 		GROUP BY 1
@@ -232,7 +240,8 @@ func (repo *ReportRepo) GetOperationsByType(filter domain.ReportFilter) ([]domai
 			%s,
 			COUNT(*),
 			COUNT(*) FILTER (WHERE fo.status = 'completed'),
-			COALESCE(SUM(fo.area_planned_ha), 0),
+			COUNT(*) FILTER (WHERE fo.status = 'canceled'),
+			COALESCE(SUM(`+reportPlannedAreaExpr+`), 0),
 			COALESCE(SUM(%s), 0)
 		FROM field_operations fo
 		WHERE %s
@@ -248,7 +257,7 @@ func (repo *ReportRepo) GetOperationsByType(filter domain.ReportFilter) ([]domai
 	stats := []domain.ReportOperationTypeStat{}
 	for rows.Next() {
 		var stat domain.ReportOperationTypeStat
-		if err := rows.Scan(&stat.OperationType, &stat.OperationTypeName, &stat.Total, &stat.Completed, &stat.AreaHa, &stat.EstimatedCost); err != nil {
+		if err := rows.Scan(&stat.OperationType, &stat.OperationTypeName, &stat.Total, &stat.Completed, &stat.Canceled, &stat.AreaHa, &stat.EstimatedCost); err != nil {
 			return nil, err
 		}
 		stat.OperationGroup = stat.OperationType.Group()
@@ -318,7 +327,7 @@ func (repo *ReportRepo) GetOperationRows(filter domain.ReportFilter, limit int) 
 		`+operatorJoin+`
 		WHERE %s
 		ORDER BY %s DESC, fo.id DESC
-		LIMIT $%d`, reportDelayMinutesExpr, reportEstimatedCostExpr, reportDurationExpr, fuelUsedExpr, reportRealCostExpr, where, reportOperationDateExpr, len(args))
+		LIMIT $%d`, reportDelayMinutesExpr, reportTemplateCostExpr, reportDurationExpr, fuelUsedExpr, reportRealCostExpr, where, reportOperationDateExpr, len(args))
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -414,7 +423,7 @@ func (repo *ReportRepo) GetFieldRows(filter domain.ReportFilter) ([]domain.Repor
 			f.geometry,
 			COUNT(fo.id),
 			COUNT(fo.id) FILTER (WHERE fo.status = 'completed'),
-			COALESCE(SUM(fo.area_planned_ha), 0),
+			COALESCE(SUM(`+reportPlannedAreaExpr+`), 0),
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(%s), 0),
 			COALESCE(SUM(fo.area_completed_ha) FILTER (WHERE fo.status = 'completed'), 0),
@@ -528,7 +537,7 @@ func (repo *ReportRepo) GetMachineRows(filter domain.ReportFilter) ([]domain.Rep
 			-- lucrările, orele și combustibilul: în oricare echipaj; suprafața: doar ca utilaj principal
 			(SELECT COUNT(*) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
 				WHERE c.machine_id = m.id AND %[1]s),
-			(SELECT COALESCE(SUM(fo.area_planned_ha), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
+			(SELECT COALESCE(SUM(`+reportPlannedAreaExpr+`), 0) FROM field_operations fo JOIN field_operation_crews c ON c.field_operation_id = fo.id
 				WHERE c.machine_id = m.id AND c.role = 'main' AND %[1]s),
 			(SELECT COUNT(*) FROM field_operations fa JOIN field_operation_crews c ON c.field_operation_id = fa.id
 				WHERE c.machine_id = m.id AND %[3]s),
@@ -654,7 +663,7 @@ func (repo *ReportRepo) GetOperatorRows(filter domain.ReportFilter) ([]domain.Re
 			COUNT(fo.id) FILTER (WHERE %s),
 			COUNT(fo.id) FILTER (WHERE %s),
 			-- suprafața doar pentru lucrările în care e operatorul principal
-			COALESCE(SUM(fo.area_planned_ha) FILTER (WHERE oc.role = 'main'), 0),
+			COALESCE(SUM(`+reportPlannedAreaExpr+`) FILTER (WHERE oc.role = 'main'), 0),
 			(SELECT COUNT(*) FROM field_operations fa JOIN field_operation_crews c ON c.field_operation_id = fa.id
 				WHERE c.operator_id = ou.id AND %s),
 			-- orele lucrate: din zilele de lucru ale lucrărilor lui, fără să le tasteze cineva (T61)
@@ -739,7 +748,7 @@ func (repo *ReportRepo) GetEstimatedConsumption(filter domain.ReportFilter) ([]d
 		FROM field_operations fo
 		JOIN template_resources tr ON tr.template_id = fo.operation_template_id
 		JOIN resources r ON r.id = tr.resource_id
-		WHERE %s AND fo.status <> 'canceled'
+		WHERE %s AND `+reportNotCanceledExpr+`
 		GROUP BY r.id, r.name, r.category, r.unit
 		ORDER BY 6 DESC, r.name`, where)
 

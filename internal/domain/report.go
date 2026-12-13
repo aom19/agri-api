@@ -103,8 +103,10 @@ type ReportOperationTypeStat struct {
 	OperationTypeName  string         `json:"operation_type_name"`
 	Total              int            `json:"total"`
 	Completed          int            `json:"completed"`
-	AreaHa             float64        `json:"area_ha"`
-	EstimatedCost      float64        `json:"estimated_cost"`
+	Canceled           int            `json:"canceled"`
+	// AreaHa și EstimatedCost nu includ lucrările anulate (T138).
+	AreaHa        float64 `json:"area_ha"`
+	EstimatedCost float64 `json:"estimated_cost"`
 }
 
 type ReportOperationRow struct {
