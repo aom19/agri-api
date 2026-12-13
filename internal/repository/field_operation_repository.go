@@ -19,6 +19,18 @@ var ErrFieldOperationNotActive = errors.New("lucrarea nu mai este planificată s
 // (a fost pornită, finalizată, anulată sau ștearsă între timp), deci editarea ei nu se salvează (T133).
 var ErrFieldOperationStatusChanged = errors.New("lucrarea și-a schimbat statusul între timp; reîncarcă pagina")
 
+// ErrAssetsInactive: o mașină sau un echipament al lucrării nu e activ (ex. în service).
+var ErrAssetsInactive = errors.New("un utilaj sau un echipament al lucrării nu este activ")
+
+// ResourcesBusyError: o resursă a lucrării e pe altă lucrare la care se lucrează acum.
+type ResourcesBusyError struct {
+	Conflict dto.FieldOperationConflict
+}
+
+func (e *ResourcesBusyError) Error() string {
+	return "resursele lucrării sunt deja pe o lucrare în lucru"
+}
+
 // ErrFieldOperationNotDeletable: lucrarea a fost pornită sau finalizată ori are consum din stoc,
 // deci ștergerea ei ar lăsa stocul și rapoartele nepotrivite (T98).
 var ErrFieldOperationNotDeletable = errors.New("doar o lucrare planificată sau anulată, fără consum din stoc, se poate șterge")
@@ -101,7 +113,9 @@ type FieldOperationRepository interface {
 	// CreateMany salvează lucrările într-o tranzacție; la eșec, eroarea e un *BatchItemError.
 	CreateMany(ops []*domain.FieldOperation) error
 	// Update salvează o lucrare planificată sau în lucru; cu ErrFieldOperationStatusChanged dacă
-	// între timp nu mai e în statusul din care se poate ajunge la op.Status.
+	// între timp nu mai e în statusul din care se poate ajunge la op.Status. La una la care se
+	// lucrează acum, resursele adăugate trebuie să fie active și libere, ca la pornire (T134):
+	// ErrAssetsInactive sau *ResourcesBusyError.
 	Update(id int64, op *domain.FieldOperation) error
 	// UpdateNotes schimbă doar notele unei lucrări încheiate (și statusul din from în to, la
 	// reactivarea uneia anulate), ca să nu atingă nimic din ce e deja în stoc și rapoarte (T133).

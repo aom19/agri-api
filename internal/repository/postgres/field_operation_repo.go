@@ -441,8 +441,26 @@ func (repo *FieldOperationRepo) Update(id int64, op *domain.FieldOperation) erro
 	if err := requireSameStatus(res, err); err != nil {
 		return err
 	}
+	before, err := crewResourcesTx(tx, id)
+	if err != nil {
+		return err
+	}
 	if err := writeCrews(tx, id, op); err != nil {
 		return err
+	}
+	// o lucrare oprită pentru azi nu ține resursele ocupate; le verifică pornirea următoare
+	var working bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM field_operation_sessions WHERE field_operation_id = $1 AND ended_at IS NULL)`, id).Scan(&working); err != nil {
+		return err
+	}
+	if working {
+		after, err := crewResourcesTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := requireFreeResources(tx, addedResources(after, before)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

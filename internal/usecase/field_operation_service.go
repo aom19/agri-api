@@ -229,7 +229,7 @@ func (s *FieldOperationService) Update(id int64, input *domain.FieldOperation) (
 	input.Notes = strings.TrimSpace(input.Notes)
 
 	if err := s.repo.Update(id, input); err != nil {
-		return nil, err
+		return nil, resourceError(err)
 	}
 	return s.repo.GetByID(id)
 }
@@ -417,6 +417,19 @@ func (s *FieldOperationService) ensureResourcesFree(id int64, resources reposito
 		return nil
 	}
 	return &resourceBusyError{message: busyMessage(busy[0])}
+}
+
+// resourceError traduce refuzul din tranzacție în mesajele verificării de la pornire.
+func resourceError(err error) error {
+	var busy *repository.ResourcesBusyError
+	switch {
+	case errors.As(err, &busy):
+		return &resourceBusyError{message: busyMessage(busy.Conflict)}
+	case errors.Is(err, repository.ErrAssetsInactive):
+		return ErrFieldOperationResourcesUnavailable
+	default:
+		return err
+	}
 }
 
 // crewResources sunt resursele tuturor echipajelor lucrării din formular. Fără echipaje de sprijin
