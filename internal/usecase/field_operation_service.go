@@ -336,6 +336,7 @@ func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, acto
 	if err := validateStartReadiness(existing); err != nil {
 		return err
 	}
+	// refuz rapid; verificarea care contează e cea din tranzacția pornirii (T135)
 	if err := s.ensureResourcesFree(existing.ID, savedCrewResources(existing)); err != nil {
 		return err
 	}
@@ -344,7 +345,7 @@ func (s *FieldOperationService) start(existing *dto.FieldOperationResponse, acto
 			// a fost finalizată sau anulată între citire și pornire (T96)
 			return ErrFieldOperationCannotStart
 		}
-		return err
+		return resourceError(err)
 	}
 	return nil
 }

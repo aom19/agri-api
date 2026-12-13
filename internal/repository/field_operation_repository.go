@@ -124,7 +124,8 @@ type FieldOperationRepository interface {
 	// UpdateSchedule mută doar intervalul planificat al lucrării (calendarul, T78).
 	UpdateSchedule(id int64, start time.Time, end *time.Time) error
 	// MarkStarted trece operațiunea în lucru, reține momentul primei porniri și deschide ziua de
-	// lucru (T60), dacă nu e deja una deschisă.
+	// lucru (T60), dacă nu e deja una deschisă. În aceeași tranzacție verifică resursele tuturor
+	// echipajelor (T135): ErrAssetsInactive sau *ResourcesBusyError.
 	MarkStarted(id int64, at time.Time, by *int64) error
 	// Complete finalizează operațiunea cu datele reale, în tranzacția dată.
 	Complete(tx *sql.Tx, id int64, completion domain.FieldOperationCompletion, at time.Time) error

@@ -593,7 +593,8 @@ func (repo *FieldOperationRepo) MarkOverdueNotified(id int64, at time.Time) erro
 }
 
 // MarkStarted trece lucrarea în lucru, păstrează momentul primei porniri și deschide ziua de
-// lucru (T60); dacă una e deja deschisă, nu deschide alta.
+// lucru (T60); dacă una e deja deschisă, nu deschide alta. Resursele lucrării rămân blocate până la
+// final: din două porniri simultane cu aceeași mașină, a doua o vede pe prima și e refuzată (T135).
 func (repo *FieldOperationRepo) MarkStarted(id int64, at time.Time, by *int64) error {
 	tx, err := repo.db.Begin()
 	if err != nil {
@@ -609,6 +610,14 @@ func (repo *FieldOperationRepo) MarkStarted(id int64, at time.Time, by *int64) e
 		WHERE id = $3 AND deleted_at IS NULL AND status IN ($4, $1)
 	`, domain.FieldOperationStatusInProgress, at, id, domain.FieldOperationStatusPlanned)
 	if err := requireActiveRow(res, err); err != nil {
+		return err
+	}
+	// echipajele se citesc după blocarea lucrării: o editare simultană nu le mai poate schimba (T135)
+	resources, err := crewResourcesTx(tx, id)
+	if err != nil {
+		return err
+	}
+	if err := requireFreeResources(tx, resources); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`
