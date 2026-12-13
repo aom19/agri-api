@@ -794,17 +794,44 @@ func reportMovementPeriodArgs(filter domain.ReportFilter) []interface{} {
 
 // GetRealConsumption returnează consumul efectiv din interval, pe resursă: lucrările și alimentările,
 // minus retururile. Vânzările și corecțiile de inventar nu sunt consum.
-// Când există filtre de entitate, sunt luate în calcul doar ieșirile legate de operațiunile filtrate.
+//
+// Cu un filtru de entitate, materialele sunt ieșirile legate de lucrările filtrate, după data
+// consumului. Motorina nu e legată de o lucrare, ci de utilaj, așa că vine din împărțirea
+// alimentărilor pe lucrările filtrate din perioadă (T145): aceiași litri ca „Combustibil consumat”
+// din Sumar (fuelUsedExpr), dar pe resursă.
 func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain.ReportResourceConsumption, error) {
 	args := reportMovementPeriodArgs(filter)
-	entityClause := ""
+	consumed := `
+		SELECT sm.resource_id, -sm.quantity_delta AS quantity,
+		       CASE WHEN sm.movement_type = 'in' THEN -sm.total_cost ELSE sm.total_cost END AS cost
+		FROM stock_movements sm
+		JOIN resources r ON r.id = sm.resource_id
+		WHERE sm.reason IN ('consumption', 'refuel', 'return') AND ` + reportMovementPeriodExpr
 	if filter.FieldID != "" || filter.OperationType != "" || filter.OperationGroup != "" || filter.MachineID > 0 || filter.OperatorID > 0 {
-		// perioada se aplică pe data consumului, nu și pe cea planificată a lucrării
+		// perioada materialelor se aplică pe data consumului, nu și pe cea planificată a lucrării
 		entities := filter
 		entities.From, entities.To = time.Time{}, time.Time{}
-		where, whereArgs := operationsWhere(entities, 3)
-		args = append(args, whereArgs...)
-		entityClause = fmt.Sprintf(" AND sm.field_operation_id IN (SELECT fo.id FROM field_operations fo WHERE %s)", where)
+		materialsWhere, materialsArgs := operationsWhere(entities, len(args)+1)
+		args = append(args, materialsArgs...)
+		fuelWhere, fuelArgs := operationsWhere(filter, len(args)+1)
+		args = append(args, fuelArgs...)
+		consumed = fmt.Sprintf(`%s
+			AND r.category <> 'fuel'
+			AND sm.field_operation_id IN (SELECT fo.id FROM field_operations fo WHERE %s)
+		UNION ALL
+		(WITH ops AS (
+			SELECT fo.id, %s IS NOT NULL AS legacy FROM field_operations fo WHERE %s
+		)
+		SELECT sm.resource_id, -sm.quantity_delta, sm.total_cost
+		FROM ops
+		JOIN stock_movements sm ON sm.field_operation_id = ops.id AND sm.movement_type = 'out'
+		JOIN resources r ON r.id = sm.resource_id AND r.category = 'fuel'
+		WHERE ops.legacy
+		UNION ALL
+		SELECT share.resource_id, share.liters, share.cost
+		FROM ops
+		CROSS JOIN LATERAL operation_refuel_shares(ops.id) share
+		WHERE NOT ops.legacy)`, consumed, materialsWhere, legacyFuelExpr, fuelWhere)
 	}
 	query := fmt.Sprintf(`
 		SELECT
@@ -812,14 +839,13 @@ func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain
 			r.name,
 			r.category,
 			r.unit,
-			COALESCE(SUM(-sm.quantity_delta), 0),
-			COALESCE(SUM(CASE WHEN sm.movement_type = 'in' THEN -sm.total_cost ELSE sm.total_cost END), 0),
+			COALESCE(SUM(used.quantity), 0),
+			COALESCE(SUM(used.cost), 0),
 			r.quantity
-		FROM stock_movements sm
-		JOIN resources r ON r.id = sm.resource_id
-		WHERE sm.reason IN ('consumption', 'refuel', 'return') AND %s%s
+		FROM (%s) used
+		JOIN resources r ON r.id = used.resource_id
 		GROUP BY r.id, r.name, r.category, r.unit
-		ORDER BY 6 DESC, r.name`, reportMovementPeriodExpr, entityClause)
+		ORDER BY 6 DESC, r.name`, consumed)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
