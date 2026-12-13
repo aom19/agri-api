@@ -26,7 +26,7 @@ func NewNotificationService(repo repository.NotificationRepository) *Notificatio
 	}
 }
 
-// Emit creates a notification and delivers it (asynchronously) to all admin/manager users
+// Emit creates a notification and delivers it (asynchronously) to everyone who manages the farm's work
 func (s *NotificationService) Emit(notifType domain.NotificationType, title, message, entityType, entityID string) {
 	go func() {
 		_ = s.EmitToAudience(notifType, title, message, entityType, entityID)
@@ -34,11 +34,11 @@ func (s *NotificationService) Emit(notifType domain.NotificationType, title, mes
 }
 
 // EmitToAudience creates a single notification and delivers it synchronously to all
-// admin/manager users plus the given extra users (e.g. the assigned operator), without duplicates.
+// users who manage the farm's work plus the given extra users (e.g. the assigned operator), without duplicates.
 // It returns an error only if the notification itself could not be created or the audience
 // could not be resolved.
 func (s *NotificationService) EmitToAudience(notifType domain.NotificationType, title, message, entityType, entityID string, extraUserIDs ...int64) error {
-	userIDs, err := s.repo.GetManagerAndAdminUserIDs()
+	userIDs, err := s.repo.GetFarmAudienceUserIDs()
 	if err != nil {
 		return err
 	}

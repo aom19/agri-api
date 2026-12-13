@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agri-api/internal/delivery/http/handlers"
+	"agri-api/internal/delivery/http/middleware"
 	"agri-api/internal/domain"
 	"agri-api/internal/dto"
 	"agri-api/internal/repository"
@@ -140,7 +141,17 @@ func asUser(userID, role string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set("user_id", userID)
 		c.Set("role_code", role)
+		setScope(c, role)
 	}
+}
+
+// setScope pune în context ce date vede rolul, ca RequirePermission.
+func setScope(c *gin.Context, role string) {
+	scope := domain.DataScopeAll
+	if role == "operator" {
+		scope = domain.DataScopeOwn
+	}
+	c.Set(middleware.DataScopeKey, scope)
 }
 
 func fieldOpRouter(repo *fieldOpRepoFake, mw gin.HandlerFunc) (*gin.Engine, *notificationRepoMock) {
@@ -582,6 +593,7 @@ func TestFieldOperationHandler_CompletionAdjustmentsNeedRights(t *testing.T) {
 		r.Use(func(c *gin.Context) {
 			c.Set("user_id", "7")
 			c.Set("role_code", role)
+			setScope(c, role)
 			c.Set("role_id", roleID)
 		})
 		r.PATCH("/ops/:id/complete", h.Complete)

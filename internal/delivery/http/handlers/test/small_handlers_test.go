@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"agri-api/internal/delivery/http/handlers"
+	"agri-api/internal/delivery/http/middleware"
 	"agri-api/internal/domain"
 	"agri-api/internal/usecase"
 
@@ -41,8 +42,8 @@ func TestCurrentUserID(t *testing.T) {
 		t.Error("fără utilizator, actorul trebuie să fie nil")
 	}
 	ctx.Set("user_id", "9")
-	ctx.Set("role_code", "operator")
-	if actor := handlers.CurrentActorID(ctx); actor == nil || *actor != 9 || !handlers.IsOperatorRequest(ctx) {
+	ctx.Set(middleware.DataScopeKey, domain.DataScopeOwn)
+	if actor := handlers.CurrentActorID(ctx); actor == nil || *actor != 9 || !handlers.OwnDataOnly(ctx) {
 		t.Error("actorul și rolul de operator trebuie citite din context")
 	}
 	if handlers.AuditID(12) != "12" || handlers.StatusChange("a", "b")["old_status"] != "a" {

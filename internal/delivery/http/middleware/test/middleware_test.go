@@ -11,6 +11,7 @@ import (
 	"agri-api/internal/auth"
 	"agri-api/internal/delivery/http/middleware"
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -21,12 +22,35 @@ func init() { gin.SetMode(gin.TestMode) }
 
 type permissionRepo struct {
 	allowed bool
+	scope   domain.DataScope
 	err     error
 }
 
 func (p *permissionRepo) GetAllPermissions() ([]domain.Permission, error)     { return nil, nil }
 func (p *permissionRepo) GetPermissionByID(int64) (*domain.Permission, error) { return nil, nil }
 func (p *permissionRepo) HasPermission(int64, string) (bool, error)           { return p.allowed, p.err }
+func (p *permissionRepo) Access(int64, string) (repository.RoleAccess, error) {
+	return repository.RoleAccess{Allowed: p.allowed, DataScope: p.scope}, p.err
+}
+
+// T148: rutele cu activitatea întregii ferme refuză rolurile care văd doar lucrările lor.
+func TestRequireAllData(t *testing.T) {
+	repo := &permissionRepo{allowed: true}
+	router := gin.New()
+	router.GET("/x", func(c *gin.Context) { c.Set("role_id", float64(2)) },
+		middleware.RequirePermission(repo, "machines:read"), middleware.RequireAllData(),
+		func(c *gin.Context) { c.Status(http.StatusOK) })
+	for scope, want := range map[domain.DataScope]int{
+		domain.DataScopeAll: http.StatusOK, domain.DataScopeOwn: http.StatusForbidden, "": http.StatusForbidden,
+	} {
+		repo.scope = scope
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+		if rec.Code != want {
+			t.Errorf("data_scope %q: %d, așteptat %d", scope, rec.Code, want)
+		}
+	}
+}
 
 func TestAuthMiddleware(t *testing.T) {
 	jwtService := auth.NewJWTService("secret", 15*time.Minute, time.Hour)

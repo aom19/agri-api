@@ -37,6 +37,7 @@ type stockMovementRepoStub struct {
 func TestFieldOperationHandler_ConsumptionEstimate(t *testing.T) {
 	completion := usecase.NewFieldOperationCompletionService(nil, fieldOperationRepoStub{}, stockMovementRepoStub{})
 	r := gin.New()
+	r.Use(asUser("1", "manager"))
 	r.GET("/field-operations/:id/consumption-estimate", handlers.NewFieldOperationHandler(nil, handlers.WithFieldOpCompletion(completion)).ConsumptionEstimate)
 
 	rec := do(t, r, http.MethodGet, "/field-operations/1/consumption-estimate?area_ha=2,5", "")

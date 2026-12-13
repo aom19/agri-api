@@ -43,8 +43,8 @@ func userNameExpr(user, profile string) string {
 	return fmt.Sprintf(`COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', %[2]s.first_name, %[2]s.last_name)), ''), %[1]s.email)`, user, profile)
 }
 
-// operatorUsersFrom sunt conturile cu rolul operator (alias u).
-const operatorUsersFrom = `users u JOIN roles r ON r.id = u.role_id AND r.code = 'operator'`
+// operatorUsersFrom sunt conturile care lucrează pe teren: rolul lor vede doar lucrările proprii (T148).
+const operatorUsersFrom = `users u JOIN roles r ON r.id = u.role_id AND r.data_scope = 'own'`
 
 // unusablePasswordHash nu e un hash bcrypt valid, deci contul nu se poate autentifica până
 // când operatorul își setează parola (resetare prin e-mail).
@@ -65,7 +65,7 @@ const operatorSelect = `
 		up.phone_key IS NOT NULL,
 		u.must_change_password
 	FROM users u
-	JOIN roles r ON r.id = u.role_id AND r.code = 'operator'
+	JOIN roles r ON r.id = u.role_id AND r.data_scope = 'own'
 	LEFT JOIN user_profiles up ON up.user_id = u.id`
 
 func scanOperator(row interface{ Scan(...interface{}) error }) (*domain.Operator, error) {

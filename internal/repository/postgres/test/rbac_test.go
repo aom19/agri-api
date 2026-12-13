@@ -18,11 +18,11 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// T18: rolurile și permisiunile sunt fixe, definite doar în migrația 054.
+// T18: permisiunile și rolurile de bază sunt definite în migrația 054 și în cele de mai jos.
 const fixedRolesMigration = "000054_fixed_roles_and_permissions"
 
 // Migrațiile de după 054 care adaugă permisiuni; 054 reaplicată le șterge, deci se reaplică și ele.
-var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions", "000063_map_permission_manager", "000065_operator_own_data", "000070_settings_permission", "000072_refuels_permission"}
+var laterPermissionMigrations = []string{"000060_map_permission", "000062_ai_analysis_permissions", "000063_map_permission_manager", "000065_operator_own_data", "000070_settings_permission", "000072_refuels_permission", "000087_role_data_scope"}
 
 // requireRBAC întoarce permisiunile fiecărui rol de după migrații (vezi rbacAfterMigrations).
 func requireRBAC(t *testing.T) map[string][]string {
@@ -38,9 +38,9 @@ type permissionRecorder struct {
 	checked []string
 }
 
-func (r *permissionRecorder) HasPermission(_ int64, name string) (bool, error) {
+func (r *permissionRecorder) Access(_ int64, name string) (repository.RoleAccess, error) {
 	r.checked = append(r.checked, name)
-	return false, nil
+	return repository.RoleAccess{}, nil
 }
 
 // routePermissions întoarce, pentru fiecare rută din /api, permisiunea pe care o verifică
@@ -141,9 +141,9 @@ func TestRBAC_EveryPermissionIsCheckedByARoute(t *testing.T) {
 		}
 	}
 	// 24 din migrația 054 + map:read (060, și pentru manager din 063) + ai_analysis:read și :write (062, doar admin)
-	// + settings:write (070) și refuels:write (072), admin și manager
-	if len(inDB) != 29 {
-		t.Errorf("mă așteptam la 29 de permisiuni, am %d", len(inDB))
+	// + settings:write (070) și refuels:write (072), admin și manager + roles:write (087, doar admin)
+	if len(inDB) != 30 {
+		t.Errorf("mă așteptam la 30 de permisiuni, am %d", len(inDB))
 	}
 }
 
@@ -191,7 +191,7 @@ func rolePermissions(t *testing.T, db *sql.DB, code string) []string {
 	return rbac[code]
 }
 
-// Cele 4 roluri fixe și permisiunile lor: migrația 054, plus map:read pentru manager (063)
+// Cele 4 roluri de bază și permisiunile lor inițiale: migrația 054, plus map:read pentru manager (063)
 // settings:write (070) și refuels:write (072) pentru manager; operatorul rămâne doar cu lucrările lui și notificările (065, T70).
 func TestRBAC_FixedRoles(t *testing.T) {
 	rbac := requireRBAC(t)

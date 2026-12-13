@@ -41,6 +41,7 @@ const (
 	permResourcesRead          = "resources:read"
 	permResourcesWrite         = "resources:write"
 	permRolesRead              = "roles:read"
+	permRolesWrite             = "roles:write"
 	permRefuelsWrite           = "refuels:write"
 	permSettingsWrite          = "settings:write"
 	permUsersRead              = "users:read"
@@ -208,10 +209,10 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.DELETE("/machines/:id", perm(permMachinesWrite), machineHandler.Delete)
 
 	// ─── Resources ───────────────────────────────────────────────────────────
-	// T59: alimentările le vede cine vede utilajele; le înregistrează adminul și managerul.
+	// T59: alimentările le vede cine vede utilajele și datele întregii ferme (T148); le înregistrează adminul și managerul.
 	refuelHandler := handlers.NewRefuelHandler(deps.RefuelService, deps.AuditService, deps.NotificationService)
-	api.GET("/refuels", perm(permMachinesRead), refuelHandler.List)
-	api.GET("/refuels/:id", perm(permMachinesRead), refuelHandler.GetByID)
+	api.GET("/refuels", perm(permMachinesRead), middleware.RequireAllData(), refuelHandler.List)
+	api.GET("/refuels/:id", perm(permMachinesRead), middleware.RequireAllData(), refuelHandler.GetByID)
 	api.POST("/refuels", perm(permRefuelsWrite), refuelHandler.Create)
 	api.PATCH("/refuels/:id", perm(permRefuelsWrite), refuelHandler.Correct)
 	api.POST("/refuels/:id/cancel", perm(permRefuelsWrite), refuelHandler.Cancel)
@@ -284,11 +285,13 @@ func SetupRoutes(r *gin.Engine, deps AppDeps) {
 	api.DELETE("/fields/:id", perm(permFieldsWrite), fieldHandler.Delete)
 
 	// ─── RBAC — Roles & Permissions ──────────────────────────────────────────
-	// Rolurile și permisiunile sunt fixe (migrația 000054_fixed_roles_and_permissions), deci doar
-	// se citesc. Fiecare modul are `:read` și `:write`; write include ștergerea și dezactivarea.
-	rbacHandler := handlers.NewRBACHandler(deps.RBACService)
+	// Permisiunile vin din migrații; rolurile le face adminul din ele (T148). Fiecare modul are `:read` și `:write`; write include ștergerea și dezactivarea.
+	rbacHandler := handlers.NewRBACHandler(deps.RBACService, deps.AuditService)
 	api.GET("/roles", perm(permRolesRead), rbacHandler.GetAllRoles)
 	api.GET("/roles/:id", perm(permRolesRead), rbacHandler.GetRole)
+	api.POST("/roles", perm(permRolesWrite), rbacHandler.CreateRole)
+	api.PUT("/roles/:id", perm(permRolesWrite), rbacHandler.UpdateRole)
+	api.DELETE("/roles/:id", perm(permRolesWrite), rbacHandler.DeleteRole)
 	api.GET("/roles/:id/permissions", perm(permRolesRead), rbacHandler.GetRolePermissions)
 	api.GET("/permissions", perm(permRolesRead), rbacHandler.GetAllPermissions)
 	api.GET("/permissions/:id", perm(permRolesRead), rbacHandler.GetPermission)

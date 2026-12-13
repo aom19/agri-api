@@ -277,6 +277,14 @@ definitions:
       total_stocks:
         type: integer
     type: object
+  domain.DataScope:
+    enum:
+    - own
+    - all
+    type: string
+    x-enum-varnames:
+    - DataScopeOwn
+    - DataScopeAll
   domain.EffectiveLocation:
     properties:
       latitude:
@@ -1893,6 +1901,30 @@ definitions:
     - ResourceCategoryWater
     - ResourceCategoryHarvest
     - ResourceCategoryOther
+  domain.Role:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      data_scope:
+        $ref: '#/definitions/domain.DataScope'
+      description:
+        type: string
+      id:
+        type: integer
+      locked:
+        description: 'Locked: rolul nu se modifică (adminul). System: rol de bază,
+          nu se șterge.'
+        type: boolean
+      name:
+        type: string
+      system:
+        type: boolean
+      user_count:
+        description: 'UserCount: conturile cu acest rol, inclusiv cele dezactivate.'
+        type: integer
+    type: object
   domain.SalePriceHistory:
     properties:
       latest_rate:
@@ -2249,6 +2281,11 @@ definitions:
     properties:
       created_at:
         type: string
+      data_scope:
+        allOf:
+        - $ref: '#/definitions/domain.DataScope'
+        description: 'DataScope: ce date vede rolul (T148); interfața alege după el
+          tabloul de bord și meniul.'
       date_of_birth:
         type: string
       email:
@@ -3148,6 +3185,22 @@ definitions:
         type: string
       started_at:
         type: string
+    type: object
+  handlers.roleRequest:
+    properties:
+      data_scope:
+        description: own = doar lucrările lui, all = toate datele
+        type: string
+      description:
+        type: string
+      name:
+        type: string
+      permissions:
+        description: numele permisiunilor, de exemplu machines:read; cele de care
+          depind se adaugă singure
+        items:
+          type: string
+        type: array
     type: object
   handlers.seasonRequest:
     properties:
@@ -6772,6 +6825,116 @@ paths:
       summary: Rezumatul stocurilor
       tags:
       - resources
+  /roles:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Numele, ce date vede și permisiunile
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.roleRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/domain.Role'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Rol nou
+      tags:
+      - roles
+  /roles/{id}:
+    delete:
+      parameters:
+      - description: ID rol
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Ștergere rol
+      tags:
+      - roles
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID rol
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Numele, ce date vede și permisiunile
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.roleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/domain.Role'
+        "400":
+          description: Bad Request
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            properties:
+              error:
+                type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Editare rol
+      tags:
+      - roles
   /sales/price-history:
     get:
       description: 'Pentru recoltă și orice resursă vândută: stocul, costul mediu,

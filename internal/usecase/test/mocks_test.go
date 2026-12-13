@@ -749,7 +749,7 @@ func (m *notificationRepoMock) MarkAllAsRead(userID int64) error {
 	}
 	return nil
 }
-func (m *notificationRepoMock) GetManagerAndAdminUserIDs() ([]int64, error) {
+func (m *notificationRepoMock) GetFarmAudienceUserIDs() ([]int64, error) {
 	return m.adminIDs, m.adminErr
 }
 func (m *notificationRepoMock) deliveries(userID int64) int {
@@ -900,7 +900,27 @@ type roleRepoMock struct {
 	getByID        func(int64) (*domain.Role, error)
 	getByCode      func(string) (*domain.Role, error)
 	getPermissions func(int64) ([]domain.Permission, error)
+	saved          *domain.Role
+	savedPerms     []string
+	writeErr       error
 }
+
+func (m *roleRepoMock) Create(role *domain.Role, permissions []string) error {
+	if m.writeErr != nil {
+		return m.writeErr
+	}
+	role.ID = 50
+	m.saved, m.savedPerms = role, permissions
+	return nil
+}
+func (m *roleRepoMock) Update(role *domain.Role, permissions []string) error {
+	if m.writeErr != nil {
+		return m.writeErr
+	}
+	m.saved, m.savedPerms = role, permissions
+	return nil
+}
+func (m *roleRepoMock) Delete(int64) error { return m.writeErr }
 
 func (m *roleRepoMock) GetAll() ([]domain.Role, error) {
 	if m.getAll != nil {
@@ -945,6 +965,11 @@ func (m *permissionRepoMock) GetPermissionByID(id int64) (*domain.Permission, er
 	}
 	return nil, nil
 }
+func (m *permissionRepoMock) Access(roleID int64, name string) (repository.RoleAccess, error) {
+	allowed, err := m.HasPermission(roleID, name)
+	return repository.RoleAccess{Allowed: allowed, DataScope: domain.DataScopeAll}, err
+}
+
 func (m *permissionRepoMock) HasPermission(roleID int64, name string) (bool, error) {
 	if m.hasPermission != nil {
 		return m.hasPermission(roleID, name)

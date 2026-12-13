@@ -6,7 +6,7 @@ package handlers
 var (
 	AuditID           = auditID
 	StatusChange      = statusChange
-	IsOperatorRequest = isOperatorRequest
+	OwnDataOnly = ownDataOnly
 	CurrentUserID     = currentUserID
 	CurrentActorID    = currentActorID
 	ValidationErrors  = validationErrors
