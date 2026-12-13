@@ -9,6 +9,8 @@ import (
 	"agri-api/internal/domain"
 	"agri-api/internal/repository/postgres"
 	"agri-api/internal/usecase"
+
+	"github.com/lib/pq"
 )
 
 // T134: o lucrare la care se lucrează nu primește prin editare o mașină, un echipament sau un
@@ -74,5 +76,68 @@ func TestUpdate_WorkingOperationCannotTakeBusyResources(t *testing.T) {
 	}
 	if _, err := svc.Start(op, nil); !errors.Is(err, usecase.ErrFieldOperationResourceBusy) {
 		t.Errorf("a doua zi, pornirea verifică mașina: %v", err)
+	}
+}
+
+// T135: două porniri trimise în aceeași clipă cu aceeași mașină, același echipament sau același
+// operator (chiar pe roluri diferite) lasă mereu o singură lucrare pornită; cealaltă primește
+// mesajul obișnuit că resursa e ocupată.
+func TestStart_SimultaneousStartsLeaveOneWorking(t *testing.T) {
+	db := requireDB(t)
+	svc := usecase.NewFieldOperationService(postgres.NewFieldOperationRepo(db))
+	field := insertField(t, db, "Tarla Mare")
+	shared, sharedTrailer := insertMachine(t, db, "JD 6R", "TR-01"), insertMachine(t, db, "MTZ", "TR-02")
+	implement := insertID(t, db, `INSERT INTO implements (name, code, type, status) VALUES ('Plug', 'PL-01', 'plow', 'active') RETURNING id`)
+	operator := insertOperator(t, db, "Ion")
+
+	crews := map[string][2]domain.FieldOperation{
+		"mașina":       {{MachineID: &shared}, {MachineID: &shared}},
+		"echipamentul": {{ImplementID: &implement}, {ImplementID: &implement}},
+		"operatorul":   {{OperatorID: &operator}, {OperatorID: &operator}},
+		// resurse comune în ordine inversă: verificările nu se blochează reciproc
+		"principal și sprijin": {
+			{MachineID: &shared, SupportCrews: &[]domain.FieldOperationCrew{{Role: domain.CrewRoleTransport, MachineID: &sharedTrailer}}},
+			{MachineID: &sharedTrailer, SupportCrews: &[]domain.FieldOperationCrew{{Role: domain.CrewRoleTransport, MachineID: &shared}}},
+		},
+	}
+	for name, pair := range crews {
+		for round := 0; round < 10; round++ {
+			var ids [2]int64
+			for i, crew := range pair {
+				crew.FieldID, crew.OperationType = field, domain.OperationTypePlowing
+				created, err := svc.Create(&crew)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids[i] = created.ID
+			}
+			start, errs := make(chan struct{}), make(chan error, 2)
+			for _, id := range ids {
+				go func() {
+					<-start
+					_, err := svc.Start(id, nil)
+					errs <- err
+				}()
+			}
+			close(start)
+			started := 0
+			for range ids {
+				if err := <-errs; err == nil {
+					started++
+				} else if !errors.Is(err, usecase.ErrFieldOperationResourceBusy) || !strings.Contains(err.Error(), "aflată în lucru") {
+					t.Errorf("%s: cealaltă pornire primește mesajul obișnuit: %v", name, err)
+				}
+			}
+			var working int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM field_operations WHERE status = 'in_progress' AND id = ANY($1)`, pq.Array(ids[:])).Scan(&working); err != nil {
+				t.Fatal(err)
+			}
+			if started != 1 || working != 1 {
+				t.Fatalf("%s, runda %d: %d porniri acceptate, %d lucrări în lucru", name, round, started, working)
+			}
+			if _, err := db.Exec(`UPDATE field_operation_sessions SET ended_at = NOW() WHERE ended_at IS NULL`); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
