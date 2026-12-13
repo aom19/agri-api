@@ -13,6 +13,17 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// recordingRevoker închide sesiunile ca AuthService și reține access token-urile găsite.
+type recordingRevoker struct {
+	repo *auth.Repo
+	jtis []string
+}
+
+func (r *recordingRevoker) RevokeAllSessions(userID int64) {
+	jtis, _ := r.repo.RevokeAllUserSessions(userID)
+	r.jtis = append(r.jtis, jtis...)
+}
+
 // T68: operatorul fără e-mail, creat de manager doar cu nume, telefon și parolă provizorie, intră cu
 // telefonul scris oricum și e obligat să-și schimbe parola; numărul aparține unui singur cont.
 func TestPhoneLogin_OperatorWithOnlyNameAndPhone(t *testing.T) {
@@ -58,8 +69,13 @@ func TestPhoneLogin_OperatorWithOnlyNameAndPhone(t *testing.T) {
 	}
 
 	// o parolă provizorie nouă închide sesiunea deschisă
-	if _, err := operators.SetTemporaryPassword(gheorghe.ID, "Provizoriu2"); err != nil {
+	revoker := &recordingRevoker{repo: refreshTokens}
+	if _, err := operators.WithSessionRevoker(revoker).SetTemporaryPassword(gheorghe.ID, "Provizoriu2"); err != nil {
 		t.Fatal(err)
+	}
+	// access token-ul deschis trebuie găsit, altfel nu poate fi blocat și mai merge 15 minute (T130)
+	if jti, _ := jwt.ExtractJTI(session.AccessToken); len(revoker.jtis) != 1 || revoker.jtis[0] != jti {
+		t.Errorf("access token-urile de blocat: %v, vreau [%s]", revoker.jtis, jti)
 	}
 	if _, _, err := refreshTokens.ConsumeRefreshToken(session.RefreshToken); err == nil {
 		t.Error("sesiunea veche trebuie închisă")

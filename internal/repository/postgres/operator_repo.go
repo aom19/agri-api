@@ -190,21 +190,11 @@ func (operatorRepo *OperatorRepo) SetActive(id int64, active bool) error {
 }
 
 func (operatorRepo *OperatorRepo) SetTemporaryPassword(id int64, passwordHash string) error {
-	tx, err := operatorRepo.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	// Contul pus în funcțiune de manager e considerat confirmat: operatorul fără e-mail n-are ce confirma.
-	if _, err := tx.Exec(`
+	_, err := operatorRepo.db.Exec(`
 		UPDATE users SET password_hash = $2, must_change_password = TRUE, email_confirmed = TRUE, updated_at = NOW()
-		WHERE id = $1`, id, passwordHash); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE refresh_tokens SET revoked = TRUE WHERE user_id = $1 AND NOT revoked`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+		WHERE id = $1`, id, passwordHash)
+	return err
 }
 
 func upsertOperatorProfile(tx *sql.Tx, userID int64, operator *domain.Operator) error {

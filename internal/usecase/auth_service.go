@@ -303,6 +303,8 @@ func (service *AuthService) ResetPassword(token, newPassword string) error {
 	if err := service.users.UpdatePassword(userID, hash); err != nil {
 		return err
 	}
+	// parola se resetează și când contul a ajuns pe mâna altcuiva: sesiunile vechi se închid (T130)
+	service.revokeAllSessions(userID)
 
 	// Link-ul de resetare ajunge doar pe e-mailul contului, deci folosirea lui confirmă adresa: altfel
 	// un cont neconfirmat (ex. operatorii din seed, activați prin resetarea parolei) nu s-ar putea loga.
