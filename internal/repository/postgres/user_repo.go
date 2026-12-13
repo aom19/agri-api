@@ -44,9 +44,9 @@ func (r *UserRepo) GetByEmail(email string) (*domain.User, error) {
 		SELECT u.id, u.email, u.password_hash, u.email_confirmed, u.must_change_password, u.role_id, COALESCE(ro.code, ''), COALESCE(ro.name, '')
 		FROM users u
 		LEFT JOIN roles ro ON ro.id = u.role_id
-		WHERE u.email = $1 AND u.deleted_at IS NULL`
+		WHERE LOWER(u.email) = $1 AND u.deleted_at IS NULL`
 	var u domain.User
-	err := r.db.QueryRow(query, email).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.EmailConfirmed, &u.MustChangePassword, &u.RoleID, &u.RoleCode, &u.RoleName)
+	err := r.db.QueryRow(query, domain.NormalizeEmail(email)).Scan(&u.ID, &u.Email, &u.PasswordHash, &u.EmailConfirmed, &u.MustChangePassword, &u.RoleID, &u.RoleCode, &u.RoleName)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -70,7 +70,7 @@ func (r *UserRepo) GetByPhone(phone string) (*domain.User, error) {
 
 // GetDisabledByEmail caută printre conturile dezactivate (T112).
 func (r *UserRepo) GetDisabledByEmail(email string) (*domain.User, error) {
-	return r.findDisabled(`u.email = $1`, email)
+	return r.findDisabled(`LOWER(u.email) = $1`, domain.NormalizeEmail(email))
 }
 
 // GetDisabledByPhone caută printre conturile dezactivate (T112).
@@ -108,6 +108,7 @@ func (r *UserRepo) GetByID(id int64) (*domain.User, error) {
 }
 
 func (r *UserRepo) Create(user *domain.User) error {
+	user.Email = domain.NormalizeEmail(user.Email)
 	query := `
 		INSERT INTO users (email, password_hash, role_id, email_confirmed, must_change_password)
 		VALUES ($1, $2, $3, $4, $5)
@@ -174,6 +175,7 @@ func (r *UserRepo) keepingAdmin(query string, args ...interface{}) error {
 }
 
 func (r *UserRepo) Update(user *domain.User) error {
+	user.Email = domain.NormalizeEmail(user.Email)
 	return r.keepingAdmin(
 		`UPDATE users
 		 SET email = $1, role_id = $2, email_confirmed = $3, updated_at = NOW()

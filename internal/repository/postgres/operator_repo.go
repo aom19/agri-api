@@ -129,7 +129,7 @@ func (operatorRepo *OperatorRepo) Create(operator *domain.Operator) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	email := strings.TrimSpace(operator.Email)
+	email := domain.NormalizeEmail(operator.Email)
 	if email == "" {
 		if email, err = placeholderEmail(); err != nil {
 			return err
@@ -157,7 +157,7 @@ func (operatorRepo *OperatorRepo) Update(id int64, operator *domain.Operator) er
 	defer func() { _ = tx.Rollback() }()
 
 	// Fără e-mail, contul își păstrează adresa tehnică sau primește una nouă.
-	email := strings.TrimSpace(operator.Email)
+	email := domain.NormalizeEmail(operator.Email)
 	if email == "" {
 		var current string
 		if err := tx.QueryRow(`SELECT email FROM users WHERE id = $1`, id).Scan(&current); err != nil {
