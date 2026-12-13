@@ -2,9 +2,20 @@ package repository
 
 import (
 	"database/sql"
+	"errors"
 
 	"agri-api/internal/domain"
 )
+
+// ErrHarvestInStock: cultura de pe teren nu se schimbă cât timp recolta ei e înregistrată în stoc (T132).
+var ErrHarvestInStock = errors.New("recolta culturii e înregistrată în stoc")
+
+// FieldCropHarvest e starea recoltei unei culturi pe teren, citită sub blocare.
+type FieldCropHarvest struct {
+	CropID     int64
+	Production *float64
+	Recorded   float64
+}
 
 type CropRepository interface {
 	GetSeasons() ([]domain.Season, error)
@@ -31,11 +42,11 @@ type CropRepository interface {
 
 	// Cultura deschisă pe teren: cel mult una; lucrările noi merg implicit la ea.
 	GetOpenFieldCrop(fieldID string) (*domain.FieldCrop, error)
-	CloseFieldCrop(id int64, input domain.FieldCropClose) error
+	CloseFieldCrop(tx *sql.Tx, id int64, input domain.FieldCropClose) error
 	ReopenFieldCrop(id int64) error
 
 	// Recolta.
-	LockFieldCropHarvest(tx *sql.Tx, fieldCropID int64) (production *float64, recorded float64, err error)
+	LockFieldCropHarvest(tx *sql.Tx, fieldCropID int64) (*FieldCropHarvest, error)
 	EnsureHarvestResource(tx *sql.Tx, crop *domain.Crop) (int64, error)
 	MarkHarvestRecorded(tx *sql.Tx, fieldCropID int64, quantity float64) error
 }

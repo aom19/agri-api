@@ -138,6 +138,122 @@ func TestRecordHarvest_SameCropOnTwoFieldsSharesTheStock(t *testing.T) {
 	assertMovementsExplainStocks(t, db)
 }
 
+// T132: producția corectată la 0 (sau ștearsă) scoate din stoc tot ce s-a înregistrat.
+func TestRecordHarvest_CorrectionToZeroEmptiesTheStock(t *testing.T) {
+	db := requireDB(t)
+	svc := newCropService(db)
+	for name, correction := range map[string]string{"Floarea-soarelui": "0", "Rapiță": "NULL"} {
+		fieldCropID, cropID := insertFieldCrop(t, db, name, "Lot "+name, 20)
+		if _, err := svc.RecordHarvest(fieldCropID, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE field_crops SET production_total = `+correction+` WHERE id = $1`, fieldCropID); err != nil {
+			t.Fatal(err)
+		}
+		result, err := svc.RecordHarvest(fieldCropID, nil)
+		if err != nil || result.Movement == nil || result.Movement.QuantityDelta != -20 {
+			t.Fatalf("%s, producție %s: %v, %+v", name, correction, err, result)
+		}
+		if quantity, _ := harvestState(t, db, cropID); quantity != 0 || recordedQuantity(t, db, fieldCropID) != 0 {
+			t.Errorf("%s: stoc %.3f, înregistrat %.3f", name, quantity, recordedQuantity(t, db, fieldCropID))
+		}
+		// nu mai e nimic de scos
+		if _, err := svc.RecordHarvest(fieldCropID, nil); !errors.Is(err, usecase.ErrHarvestNotRecordable) {
+			t.Errorf("%s: a doua corecție la 0: %v", name, err)
+		}
+	}
+	assertMovementsExplainStocks(t, db)
+}
+
+// T132: cultura compromisă nu are producție, deci recolta ei iese din stoc la închidere. Dacă o
+// parte s-a vândut, închiderea e refuzată cu totul și cultura rămâne deschisă.
+func TestCloseFieldCrop_CompromisedTakesTheHarvestOut(t *testing.T) {
+	db := requireDB(t)
+	svc := newCropService(db)
+	compromised := domain.FieldCropClose{Status: domain.FieldCropStatusCompromised, ClosedAt: "2026-07-10", Notes: ptr("grindină")}
+
+	fieldCropID, cropID := insertFieldCrop(t, db, "Grâu test", "Lot 1", 20)
+	other, _ := insertFieldCrop(t, db, "Grâu test", "Lot 2", 7)
+	for _, id := range []int64{fieldCropID, other} {
+		if _, err := svc.RecordHarvest(id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed, err := svc.CloseFieldCrop(fieldCropID, compromised, nil)
+	if err != nil || closed.Status != domain.FieldCropStatusCompromised {
+		t.Fatalf("închidere: %v, %+v", err, closed)
+	}
+	if quantity, _ := harvestState(t, db, cropID); quantity != 7 || recordedQuantity(t, db, fieldCropID) != 0 {
+		t.Errorf("trebuie să rămână doar recolta celuilalt lot: stoc %.3f, înregistrat %.3f", quantity, recordedQuantity(t, db, fieldCropID))
+	}
+
+	soldCrop, soldCropID := insertFieldCrop(t, db, "Orz test", "Lot 3", 20)
+	if _, err := svc.RecordHarvest(soldCrop, nil); err != nil {
+		t.Fatal(err)
+	}
+	var resourceID int64
+	if err := db.QueryRow(`SELECT harvest_resource_id FROM crops WHERE id = $1`, soldCropID).Scan(&resourceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: resourceID, Reason: domain.ReasonConsumption, Quantity: 15}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CloseFieldCrop(soldCrop, compromised, nil); !errors.Is(err, usecase.ErrHarvestAlreadyUsed) {
+		t.Fatalf("recolta vândută nu mai poate ieși din stoc: %v", err)
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM field_crops WHERE id = $1`, soldCrop).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if quantity, _ := harvestState(t, db, soldCropID); quantity != 5 || status != domain.FieldCropStatusOpen || recordedQuantity(t, db, soldCrop) != 20 {
+		t.Errorf("închiderea refuzată a lăsat urme: stoc %.3f, stare %s", quantity, status)
+	}
+	assertMovementsExplainStocks(t, db)
+}
+
+// T132: cât timp recolta e în stoc, cultura de pe teren nu se schimbă; după corecția la 0 se poate.
+func TestUpdateFieldCrop_CropIsLockedWhileHarvestIsInStock(t *testing.T) {
+	db := requireDB(t)
+	svc := newCropService(db)
+	fieldCropID, sunflower := insertFieldCrop(t, db, "Floarea-soarelui", "Lot 1", 20)
+	wheat := insertCrop(t, db, "Grâu")
+	if _, err := svc.RecordHarvest(fieldCropID, nil); err != nil {
+		t.Fatal(err)
+	}
+	edit := func(cropID int64, production float64) error {
+		item, err := svc.ListFieldCrops(domain.FieldCropFilter{})
+		if err != nil || len(item) != 1 {
+			t.Fatalf("cultura pe teren: %v, %d", err, len(item))
+		}
+		item[0].CropID, item[0].ProductionTotal = cropID, &production
+		_, err = svc.UpdateFieldCrop(fieldCropID, &item[0])
+		return err
+	}
+
+	err := edit(wheat, 25)
+	if !errors.Is(err, usecase.ErrCropHarvestInStock) || !strings.Contains(err.Error(), "Floarea-soarelui") {
+		t.Fatalf("cultura schimbată peste recolta din stoc: %v", err)
+	}
+	if err := edit(sunflower, 0); err != nil {
+		t.Fatalf("producția se corectează în continuare: %v", err)
+	}
+	if _, err := svc.RecordHarvest(fieldCropID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := edit(wheat, 25); err != nil {
+		t.Fatalf("după corecția la 0 cultura se poate schimba: %v", err)
+	}
+	if _, err := svc.RecordHarvest(fieldCropID, nil); err != nil {
+		t.Fatal(err)
+	}
+	sunflowerQty, _ := harvestState(t, db, sunflower)
+	wheatQty, _ := harvestState(t, db, wheat)
+	if sunflowerQty != 0 || wheatQty != 25 {
+		t.Errorf("floarea-soarelui %.3f (trebuie 0), grâu %.3f (trebuie 25)", sunflowerQty, wheatQty)
+	}
+	assertMovementsExplainStocks(t, db)
+}
+
 func TestRecordHarvest_FailedCorrectionChangesNothing(t *testing.T) {
 	db := requireDB(t)
 	svc := newCropService(db)
@@ -156,7 +272,7 @@ func TestRecordHarvest_FailedCorrectionChangesNothing(t *testing.T) {
 	}
 	setProduction(t, db, fieldCropID, 20)
 
-	if _, err := svc.RecordHarvest(fieldCropID, nil); !errors.Is(err, usecase.ErrHarvestNotRecordable) {
+	if _, err := svc.RecordHarvest(fieldCropID, nil); !errors.Is(err, usecase.ErrHarvestAlreadyUsed) {
 		t.Fatalf("corecția peste stocul disponibil trebuie refuzată, am %v", err)
 	}
 	quantity, movements := harvestState(t, db, cropID)

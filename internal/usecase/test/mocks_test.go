@@ -1014,7 +1014,7 @@ type cropRepoMock struct {
 	getOpenFieldCrop        func(string) (*domain.FieldCrop, error)
 	closeFieldCrop          func(int64, domain.FieldCropClose) error
 	reopenFieldCrop         func(int64) error
-	lockFieldCropHarvest    func(*sql.Tx, int64) (*float64, float64, error)
+	lockFieldCropHarvest    func(*sql.Tx, int64) (*repository.FieldCropHarvest, error)
 	ensureHarvestResource   func(*sql.Tx, *domain.Crop) (int64, error)
 	markHarvestRecorded     func(*sql.Tx, int64, float64) error
 }
@@ -1133,7 +1133,7 @@ func (m *cropRepoMock) GetOpenFieldCrop(fieldID string) (*domain.FieldCrop, erro
 	}
 	return nil, nil
 }
-func (m *cropRepoMock) CloseFieldCrop(id int64, input domain.FieldCropClose) error {
+func (m *cropRepoMock) CloseFieldCrop(_ *sql.Tx, id int64, input domain.FieldCropClose) error {
 	if m.closeFieldCrop != nil {
 		return m.closeFieldCrop(id, input)
 	}
@@ -1145,11 +1145,11 @@ func (m *cropRepoMock) ReopenFieldCrop(id int64) error {
 	}
 	return nil
 }
-func (m *cropRepoMock) LockFieldCropHarvest(tx *sql.Tx, id int64) (*float64, float64, error) {
+func (m *cropRepoMock) LockFieldCropHarvest(tx *sql.Tx, id int64) (*repository.FieldCropHarvest, error) {
 	if m.lockFieldCropHarvest != nil {
 		return m.lockFieldCropHarvest(tx, id)
 	}
-	return nil, 0, nil
+	return &repository.FieldCropHarvest{}, nil
 }
 func (m *cropRepoMock) EnsureHarvestResource(tx *sql.Tx, c *domain.Crop) (int64, error) {
 	if m.ensureHarvestResource != nil {
