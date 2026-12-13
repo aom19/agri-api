@@ -71,7 +71,9 @@ func (service *ReportEmailService) SendSummary(query ReportQuery, to, firstName 
 		{"Operațiuni în perioadă", fmt.Sprintf("%d (finalizate %d, în lucru %d, planificate %d)", current.OperationsTotal, current.OperationsCompleted, current.OperationsInProgress, current.OperationsPlanned)},
 		{"Lucrări întârziate", fmt.Sprintf("%d", current.OverdueOperations)},
 		{"Hectare planificate / realizate", fmt.Sprintf("%.1f ha / %.1f ha", current.PlannedAreaHa, current.RealizedAreaHa)},
-		{"Cost estimat / real", fmt.Sprintf("%.2f / %.2f", current.EstimatedCost, current.RealCost)},
+		// nu se compară între ele: estimatul are doar resursele din șabloane (T146)
+		{"Cost estimat resurse", fmt.Sprintf("%.2f lei", current.EstimatedCost)},
+		{"Cost real complet (cu manoperă și utilaje)", fmt.Sprintf("%.2f lei", current.RealCost)},
 		{"Combustibil consumat", fmt.Sprintf("%.1f l", current.FuelUsedL)},
 		{"Ore de mașină", fmt.Sprintf("%.1f h", current.MachineHours)},
 		{"Stocuri sub prag minim", fmt.Sprintf("%d din %d", inventory.LowStocks, inventory.TotalStocks)},
