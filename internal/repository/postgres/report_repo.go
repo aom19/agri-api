@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"agri-api/internal/domain"
 )
@@ -771,13 +772,28 @@ func nullStringPtr(value sql.NullString) *string {
 	return &result
 }
 
-// GetRealConsumption returnează ieșirile efective din stoc din interval, pe resursă.
+// reportMovementPeriodExpr: mișcările (alias sm) din perioadă, după data operațiunii. O mișcare anulată
+// lipsește cu totul, împreună cu anularea ei: altfel, o alimentare din noiembrie anulată în decembrie
+// ar rămâne în noiembrie și ar scădea din decembrie (T129).
+const reportMovementPeriodExpr = `sm.operation_date >= $1::date AND sm.operation_date < $2::date
+		  AND sm.reversal_of_id IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM stock_movements rev WHERE rev.reversal_of_id = sm.id)`
+
+func reportMovementPeriodArgs(filter domain.ReportFilter) []interface{} {
+	return []interface{}{filter.From.Format("2006-01-02"), filter.To.Format("2006-01-02")}
+}
+
+// GetRealConsumption returnează consumul efectiv din interval, pe resursă: lucrările și alimentările,
+// minus retururile. Vânzările și corecțiile de inventar nu sunt consum.
 // Când există filtre de entitate, sunt luate în calcul doar ieșirile legate de operațiunile filtrate.
 func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain.ReportResourceConsumption, error) {
-	args := []interface{}{filter.From, filter.To}
+	args := reportMovementPeriodArgs(filter)
 	entityClause := ""
 	if filter.FieldID != "" || filter.OperationType != "" || filter.OperationGroup != "" || filter.MachineID > 0 || filter.OperatorID > 0 {
-		where, whereArgs := operationsWhere(filter, 3)
+		// perioada se aplică pe data consumului, nu și pe cea planificată a lucrării
+		entities := filter
+		entities.From, entities.To = time.Time{}, time.Time{}
+		where, whereArgs := operationsWhere(entities, 3)
 		args = append(args, whereArgs...)
 		entityClause = fmt.Sprintf(" AND sm.field_operation_id IN (SELECT fo.id FROM field_operations fo WHERE %s)", where)
 	}
@@ -788,13 +804,13 @@ func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain
 			r.category,
 			r.unit,
 			COALESCE(SUM(-sm.quantity_delta), 0),
-			COALESCE(SUM(sm.total_cost), 0),
+			COALESCE(SUM(CASE WHEN sm.movement_type = 'in' THEN -sm.total_cost ELSE sm.total_cost END), 0),
 			r.quantity
 		FROM stock_movements sm
 		JOIN resources r ON r.id = sm.resource_id
-		WHERE sm.movement_type = 'out' AND sm.created_at >= $1 AND sm.created_at < $2%s
+		WHERE sm.reason IN ('consumption', 'refuel', 'return') AND %s%s
 		GROUP BY r.id, r.name, r.category, r.unit
-		ORDER BY 6 DESC, r.name`, entityClause)
+		ORDER BY 6 DESC, r.name`, reportMovementPeriodExpr, entityClause)
 
 	rows, err := repo.db.Query(query, args...)
 	if err != nil {
@@ -817,16 +833,17 @@ func (repo *ReportRepo) GetRealConsumption(filter domain.ReportFilter) ([]domain
 	return items, rows.Err()
 }
 
+// GetMovementTotals numără toate intrările și ieșirile din stoc din interval, inclusiv vânzările.
 func (repo *ReportRepo) GetMovementTotals(filter domain.ReportFilter) (*domain.ReportMovementTotals, error) {
 	totals := &domain.ReportMovementTotals{}
 	err := repo.db.QueryRow(`
 		SELECT
-			COUNT(*) FILTER (WHERE movement_type = 'in'),
-			COALESCE(SUM(total_cost) FILTER (WHERE movement_type = 'in'), 0),
-			COUNT(*) FILTER (WHERE movement_type = 'out'),
-			COALESCE(SUM(total_cost) FILTER (WHERE movement_type = 'out'), 0)
-		FROM stock_movements
-		WHERE created_at >= $1 AND created_at < $2`, filter.From, filter.To,
+			COUNT(*) FILTER (WHERE sm.movement_type = 'in'),
+			COALESCE(SUM(sm.total_cost) FILTER (WHERE sm.movement_type = 'in'), 0),
+			COUNT(*) FILTER (WHERE sm.movement_type = 'out'),
+			COALESCE(SUM(sm.total_cost) FILTER (WHERE sm.movement_type = 'out'), 0)
+		FROM stock_movements sm
+		WHERE `+reportMovementPeriodExpr, reportMovementPeriodArgs(filter)...,
 	).Scan(&totals.InCount, &totals.InValue, &totals.OutCount, &totals.OutValue)
 	if err != nil {
 		return nil, err
