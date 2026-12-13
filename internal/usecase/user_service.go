@@ -14,14 +14,14 @@ type UserService struct {
 	sessions SessionRevoker
 }
 
-// WithSessionRevoker închide sesiunile contului la dezactivare (T100); fără el, contul dezactivat
-// mai lucrează până îi expiră access token-ul.
+// WithSessionRevoker închide sesiunile contului la dezactivare (T100) și la schimbarea parolei sau a
+// rolului (T130); fără el, sesiunile vechi lucrează mai departe.
 func (s *UserService) WithSessionRevoker(sessions SessionRevoker) *UserService {
 	s.sessions = sessions
 	return s
 }
 
-// closeSessions deconectează imediat contul dezactivat sau arhivat.
+// closeSessions deconectează imediat contul, de pe toate dispozitivele.
 func (s *UserService) closeSessions(id int64) {
 	if s.sessions != nil {
 		s.sessions.RevokeAllSessions(id)
@@ -132,6 +132,8 @@ func (s *UserService) CreateUser(email, password string, roleID int64, emailConf
 	return s.GetUserByID(user.ID)
 }
 
+// UpdateUser modifică datele contului. Un rol nou sau o parolă nouă îi închide sesiunile (T130); o
+// editare care nu le schimbă nu deconectează pe nimeni.
 func (s *UserService) UpdateUser(id int64, email string, roleID int64, emailConfirmed bool, password string) (*domain.User, error) {
 	current, err := s.users.GetByID(id)
 	if err != nil {
@@ -157,6 +159,7 @@ func (s *UserService) UpdateUser(id int64, email string, roleID int64, emailConf
 		return nil, errors.New("role not found")
 	}
 
+	roleChanged := current.RoleID != roleID
 	current.Email = email
 	current.RoleID = roleID
 	current.RoleCode = role.Code
@@ -164,6 +167,10 @@ func (s *UserService) UpdateUser(id int64, email string, roleID int64, emailConf
 	current.EmailConfirmed = emailConfirmed
 	if err := s.users.Update(current); err != nil {
 		return nil, err
+	}
+	// chiar dacă parola de mai jos nu se salvează, rolul vechi nu mai are voie să lucreze
+	if roleChanged {
+		s.closeSessions(id)
 	}
 
 	if password != "" {
@@ -174,6 +181,7 @@ func (s *UserService) UpdateUser(id int64, email string, roleID int64, emailConf
 		if err := s.users.UpdatePassword(id, hash); err != nil {
 			return nil, err
 		}
+		s.closeSessions(id)
 	}
 
 	return s.GetUserByID(id)

@@ -270,9 +270,23 @@ func TestAuthService_PasswordReset(t *testing.T) {
 	users.markEmailConfirmed = func(id int64) error { confirmedID = id; return nil }
 	mock.ExpectQuery("SELECT user_id, expires_at, used FROM password_reset_tokens").
 		WillReturnRows(sqlmock.NewRows(resetColumns).AddRow(int64(1), time.Now().Add(time.Hour), false))
+	// sesiunile vechi se închid, cu tot cu conexiunile live (T130)
+	live := usecase.NewNotificationService(&notificationRepoMock{})
+	svc.WithLiveConnections(live)
+	connection := live.Subscribe(1)
+	revoked := func() {
+		mock.ExpectQuery("UPDATE refresh_tokens SET revoked = TRUE").WithArgs(int64(1)).
+			WillReturnRows(sqlmock.NewRows([]string{"access_jti"}).AddRow("jti-vechi"))
+	}
+	revoked()
 	mock.ExpectExec("UPDATE password_reset_tokens SET used = TRUE WHERE token").WillReturnResult(sqlmock.NewResult(0, 1))
 	if err := svc.ResetPassword("token", "Parola2!"); err != nil {
 		t.Fatalf("ResetPassword: %v", err)
+	}
+	select {
+	case <-connection.Ch:
+	default:
+		t.Error("resetarea parolei trebuie să închidă conexiunea live")
 	}
 	if !auth.CheckPasswordHash("Parola2!", newHash) {
 		t.Error("parola nouă trebuie salvată ca hash")
@@ -284,6 +298,7 @@ func TestAuthService_PasswordReset(t *testing.T) {
 	users.markEmailConfirmed = func(int64) error { return errors.New("db down") }
 	mock.ExpectQuery("SELECT user_id, expires_at, used FROM password_reset_tokens").
 		WillReturnRows(sqlmock.NewRows(resetColumns).AddRow(int64(1), time.Now().Add(time.Hour), false))
+	revoked()
 	if err := svc.ResetPassword("token", "Parola2!"); err == nil {
 		t.Error("eroarea la confirmarea contului trebuie propagată")
 	}

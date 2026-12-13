@@ -23,7 +23,8 @@ type OperatorRepository interface {
 	Update(id int64, operator *domain.Operator) error
 	// SetActive activează sau dezactivează contul.
 	SetActive(id int64, active bool) error
-	// SetTemporaryPassword pune parola provizorie (hash), cerută schimbată la prima intrare, și
-	// închide sesiunile deschise ale contului (T68).
+	// SetTemporaryPassword pune parola provizorie (hash), cerută schimbată la prima intrare (T68).
+	// Sesiunile le închide serviciul: revocate aici, access token-urile lor n-ar mai fi găsite și
+	// blocate (T130).
 	SetTemporaryPassword(id int64, passwordHash string) error
 }

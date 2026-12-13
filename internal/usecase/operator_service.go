@@ -22,7 +22,8 @@ type OperatorService struct {
 	sessions     SessionRevoker
 }
 
-// WithSessionRevoker închide sesiunile operatorului la dezactivare (T100).
+// WithSessionRevoker închide sesiunile operatorului la dezactivare (T100) și la primirea unei
+// parole provizorii (T130).
 func (operatorService *OperatorService) WithSessionRevoker(sessions SessionRevoker) *OperatorService {
 	operatorService.sessions = sessions
 	return operatorService
@@ -86,6 +87,7 @@ func (operatorService *OperatorService) SetTemporaryPassword(id int64, password 
 	if err := operatorService.storeTemporaryPassword(id, password); err != nil {
 		return nil, err
 	}
+	operatorService.closeSessions(id)
 	return operatorService.operatorRepo.GetByID(id)
 }
 
@@ -145,10 +147,17 @@ func (operatorService *OperatorService) setActive(id int64, active bool) (*domai
 		return nil, err
 	}
 	// contul dezactivat iese imediat din aplicație, de pe toate dispozitivele (T100)
-	if !active && operatorService.sessions != nil {
-		operatorService.sessions.RevokeAllSessions(id)
+	if !active {
+		operatorService.closeSessions(id)
 	}
 	return operatorService.operatorRepo.GetByID(id)
+}
+
+// closeSessions deconectează imediat operatorul, de pe toate dispozitivele.
+func (operatorService *OperatorService) closeSessions(id int64) {
+	if operatorService.sessions != nil {
+		operatorService.sessions.RevokeAllSessions(id)
+	}
 }
 
 func (operatorService *OperatorService) ensureExists(id int64) error {
