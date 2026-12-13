@@ -10,6 +10,7 @@ import (
 	"agri-api/internal/config"
 	"agri-api/internal/db"
 	httpdelivery "agri-api/internal/delivery/http"
+	"agri-api/internal/delivery/http/middleware"
 	"agri-api/internal/email"
 	"agri-api/internal/logger"
 	"agri-api/internal/market"
@@ -225,7 +226,7 @@ func main() {
 	// Configurează serverul HTTP Gin fără middleware implicit
 	server := gin.New()
 	// Adaugă middleware pentru logarea request-urilor și recuperare din panic
-	server.Use(gin.Logger(), gin.Recovery())
+	server.Use(middleware.RequestLog(gin.DefaultWriter), gin.Recovery())
 
 	// CORS middleware — TREBUIE să fie înainte de rute
 	server.Use(func(c *gin.Context) {
