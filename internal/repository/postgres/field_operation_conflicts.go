@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -143,14 +144,19 @@ func decodeConflicts(raw []byte) ([]dto.FieldOperationConflict, error) {
 	return conflicts, nil
 }
 
-func (repo *FieldOperationRepo) queryConflicts(onlyInProgress bool, q repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
+// rowQuerier: baza sau o tranzacție.
+type rowQuerier interface {
+	QueryRow(query string, args ...interface{}) *sql.Row
+}
+
+func queryConflicts(db rowQuerier, onlyInProgress bool, q repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
 	args := []interface{}{q.ExcludeID, pq.Array(nonNil(q.OperatorIDs)), pq.Array(nonNil(q.MachineIDs)), pq.Array(nonNil(q.ImplementIDs))}
 	if !onlyInProgress {
 		// intervalul ($5, $6) contează doar pentru suprapunere; la pornire nu apare în interogare
 		args = append(args, q.StartAt, q.EndAt)
 	}
 	var raw []byte
-	err := repo.db.QueryRow("SELECT "+conflictsJSONExpr(queryConflictTarget, onlyInProgress), args...).Scan(&raw)
+	err := db.QueryRow("SELECT "+conflictsJSONExpr(queryConflictTarget, onlyInProgress), args...).Scan(&raw)
 	if err != nil {
 		return nil, err
 	}
@@ -158,9 +164,9 @@ func (repo *FieldOperationRepo) queryConflicts(onlyInProgress bool, q repository
 }
 
 func (repo *FieldOperationRepo) FindConflicts(q repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
-	return repo.queryConflicts(false, q)
+	return queryConflicts(repo.db, false, q)
 }
 
 func (repo *FieldOperationRepo) InProgressConflicts(q repository.FieldOperationConflictQuery) ([]dto.FieldOperationConflict, error) {
-	return repo.queryConflicts(true, q)
+	return queryConflicts(repo.db, true, q)
 }
