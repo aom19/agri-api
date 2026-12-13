@@ -30,6 +30,7 @@ var uniqueMessages = map[string]string{
 	"implements_code_unique_idx":              "Există deja un echipament agricol cu acest cod.",
 	"user_profiles_phone_key_unique":          "Telefonul este deja folosit de alt cont.",
 	"users_email_key":                         "Există deja un cont cu această adresă de e-mail.",
+	"idx_resources_name_unique":               "Există deja o resursă cu acest nume.",
 	"users_email_lower_unique":                "Există deja un cont cu această adresă de e-mail.",
 	"idx_roles_code_unique":                   "Există deja un rol cu acest cod.",
 	"operation_packages_name_unique":          "Există deja un pachet de lucrări cu acest nume.",

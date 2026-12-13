@@ -185,12 +185,23 @@ func (r *ResourceRepo) GetByID(id int64) (*domain.Resource, error) {
 
 // Create inserează resursa fără stoc și fără preț: stocul și prețul mediu vin din achiziții.
 func (r *ResourceRepo) Create(res *domain.Resource) error {
-	return r.db.QueryRow(
+	return wrapResourceName(r.db.QueryRow(
 		`INSERT INTO resources (name, category, unit, minimum_quantity, notes)
 		 VALUES ($1, $2, $3, $4, $5)
 		 RETURNING id, created_at, updated_at`,
 		res.Name, res.Category, res.Unit, res.MinimumQuantity, res.Notes,
-	).Scan(&res.ID, &res.CreatedAt, &res.UpdatedAt)
+	).Scan(&res.ID, &res.CreatedAt, &res.UpdatedAt))
+}
+
+// resourceNameIndex e indexul unic pe numele resurselor (migrația 000085, T143).
+const resourceNameIndex = "idx_resources_name_unique"
+
+func wrapResourceName(err error) error {
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23505" && pqErr.Constraint == resourceNameIndex {
+		return repository.ErrResourceNameTaken
+	}
+	return err
 }
 
 func (r *ResourceRepo) Update(id int64, res *domain.Resource) error {
@@ -220,7 +231,7 @@ func (r *ResourceRepo) Update(id int64, res *domain.Resource) error {
 		 WHERE id=$6`,
 		res.Name, res.Category, res.Unit, res.MinimumQuantity, res.Notes, id,
 	); err != nil {
-		return err
+		return wrapResourceName(err)
 	}
 	return tx.Commit()
 }

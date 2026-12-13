@@ -495,19 +495,42 @@ func (repo *CropRepo) EnsureHarvestResource(tx *sql.Tx, crop *domain.Crop) (int6
 	if unit == "" {
 		unit = "t"
 	}
-	var resourceID int64
-	if err := tx.QueryRow(`
-		INSERT INTO resources (name, category, unit, price_per_unit, notes)
-		VALUES ($1, 'harvest', $2, 0, $3)
-		RETURNING id`,
-		"Recoltă "+crop.Name, unit, "Creată automat la înregistrarea recoltei. Setează prețul unitar pentru valoarea stocului.",
-	).Scan(&resourceID); err != nil {
+	resourceID, err := harvestResourceNamed(tx, "Recoltă "+strings.TrimSpace(crop.Name), unit)
+	if err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec(`UPDATE crops SET harvest_resource_id = $1, updated_at = NOW() WHERE id = $2`, resourceID, crop.ID); err != nil {
 		return 0, err
 	}
 	return resourceID, nil
+}
+
+// harvestResourceNamed întoarce resursa de recoltă cu numele dat. Numele resurselor e unic (T143):
+// o resursă de recoltă cu același nume și aceeași unitate, pe care n-o folosește altă cultură, se
+// preia; dacă numele e ocupat altfel, resursa nouă primește un număr („Recoltă Grâu 2”).
+func harvestResourceNamed(tx *sql.Tx, name, unit string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(`
+		SELECT r.id FROM resources r
+		WHERE LOWER(BTRIM(r.name)) = LOWER($1) AND r.category = 'harvest' AND r.unit = $2
+		  AND NOT EXISTS (SELECT 1 FROM crops c WHERE c.harvest_resource_id = r.id)`, name, unit).Scan(&id)
+	if err != sql.ErrNoRows {
+		return id, err
+	}
+	err = tx.QueryRow(`
+		INSERT INTO resources (name, category, unit, price_per_unit, notes)
+		SELECT free.name, 'harvest', $2, 0, $3
+		FROM (
+			SELECT n, CASE WHEN n = 1 THEN $1 ELSE $1 || ' ' || n END AS name
+			FROM generate_series(1, (SELECT COUNT(*) + 1 FROM resources)) AS n
+		) free
+		WHERE NOT EXISTS (SELECT 1 FROM resources r WHERE LOWER(BTRIM(r.name)) = LOWER(free.name))
+		ORDER BY free.n
+		LIMIT 1
+		RETURNING id`,
+		name, unit, "Creată automat la înregistrarea recoltei. Setează prețul unitar pentru valoarea stocului.",
+	).Scan(&id)
+	return id, err
 }
 
 func (repo *CropRepo) MarkHarvestRecorded(tx *sql.Tx, fieldCropID int64, quantity float64) error {

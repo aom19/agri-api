@@ -182,7 +182,7 @@ func (h *ResourceHandler) CreateResource(c *gin.Context) {
 		Notes:           req.Notes,
 	})
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeResourceError(c, err)
 		return
 	}
 
@@ -193,6 +193,22 @@ func (h *ResourceHandler) CreateResource(c *gin.Context) {
 		"unit":             created.Unit,
 		"minimum_quantity": created.MinimumQuantity,
 	})
+}
+
+// writeResourceError răspunde la o resursă nesalvată; la un nume ocupat spune și câmpul, ca
+// formularul să arate mesajul lângă el (T143).
+func writeResourceError(c *gin.Context, err error) {
+	var nameTaken *usecase.ResourceNameTakenError
+	switch {
+	case errors.As(err, &nameTaken):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "field": "name"})
+	case errors.Is(err, usecase.ErrResourceNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, usecase.ErrResourceLocked):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	}
 }
 
 func (h *ResourceHandler) UpdateResource(c *gin.Context) {
@@ -220,15 +236,7 @@ func (h *ResourceHandler) UpdateResource(c *gin.Context) {
 		Notes:           req.Notes,
 	})
 	if err != nil {
-		if errors.Is(err, usecase.ErrResourceNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-			return
-		}
-		if errors.Is(err, usecase.ErrResourceLocked) {
-			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeResourceError(c, err)
 		return
 	}
 
