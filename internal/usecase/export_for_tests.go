@@ -76,3 +76,5 @@ func (service *WeatherService) ResetCache() { service.cache = map[string]weather
 func (m *FieldOperationOverdueMonitor) Interval() time.Duration { return m.interval }
 
 func (m *WeatherSnapshotMonitor) Interval() time.Duration { return m.interval }
+
+func PreviousFilter(filter domain.ReportFilter) domain.ReportFilter { return previousFilter(filter) }

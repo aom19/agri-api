@@ -31,9 +31,29 @@ func TestReportService_ResolvePeriod(t *testing.T) {
 	}
 
 	_, period, err = svc.ResolvePeriod(usecase.ReportQuery{})
-	today := time.Now().UTC().Format(usecase.ReportDateLayout)
+	today := time.Now().In(domain.FarmLocation()).Format(usecase.ReportDateLayout)
 	if err != nil || period.To != today {
 		t.Errorf("perioada implicită se termină azi: %v, %+v", err, period)
+	}
+
+	// zilele sunt ale fermei, iarna (UTC+2) și vara (UTC+3), și peste schimbarea orei (T142)
+	for _, c := range []struct{ from, to, start, end, previousFrom, previousStart string }{
+		{"2026-01-10", "2026-01-10", "2026-01-09T22:00:00Z", "2026-01-10T22:00:00Z", "2026-01-09", "2026-01-08T22:00:00Z"},
+		{"2026-07-10", "2026-07-10", "2026-07-09T21:00:00Z", "2026-07-10T21:00:00Z", "2026-07-09", "2026-07-08T21:00:00Z"},
+		{"2026-03-29", "2026-03-29", "2026-03-28T22:00:00Z", "2026-03-29T21:00:00Z", "2026-03-28", "2026-03-27T22:00:00Z"},
+		{"2026-03-01", "2026-03-31", "2026-02-28T22:00:00Z", "2026-03-31T21:00:00Z", "2026-01-29", "2026-01-28T22:00:00Z"},
+	} {
+		filter, period, err := svc.ResolvePeriod(usecase.ReportQuery{From: c.from, To: c.to})
+		if err != nil {
+			t.Fatal(err)
+		}
+		utc := func(v time.Time) string { return v.UTC().Format(time.RFC3339) }
+		if utc(filter.From) != c.start || utc(filter.To) != c.end || period.PreviousFrom != c.previousFrom || period.Granularity != "day" {
+			t.Errorf("%s – %s: %s – %s, %+v", c.from, c.to, utc(filter.From), utc(filter.To), period)
+		}
+		if previous := usecase.PreviousFilter(filter); utc(previous.From) != c.previousStart || !previous.To.Equal(filter.From) {
+			t.Errorf("%s – %s, perioada anterioară: %s – %s", c.from, c.to, utc(previous.From), utc(previous.To))
+		}
 	}
 
 	invalid := []usecase.ReportQuery{

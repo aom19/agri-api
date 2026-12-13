@@ -37,6 +37,9 @@ func (repo *WeatherSnapshotRepo) Insert(snapshot *domain.WeatherSnapshot) (bool,
 	return true, nil
 }
 
+// weatherDayExpr: ziua observației, după ora fermei (T142).
+const weatherDayExpr = `to_char(ws.observed_at AT TIME ZONE '` + domain.FarmTimeZone + `', 'YYYY-MM-DD')`
+
 func weatherWhere(filter domain.ReportFilter) (string, []interface{}) {
 	where := "ws.observed_at >= $1 AND ws.observed_at < $2"
 	args := []interface{}{filter.From, filter.To}
@@ -55,7 +58,7 @@ func (repo *WeatherSnapshotRepo) GetDailyAggregates(filter domain.ReportFilter) 
 		WITH per_field AS (
 			SELECT
 				ws.field_id,
-				to_char(ws.observed_at, 'YYYY-MM-DD') AS day,
+				`+weatherDayExpr+` AS day,
 				AVG(ws.temperature_c) AS avg_t,
 				MIN(ws.temperature_c) AS min_t,
 				MAX(ws.temperature_c) AS max_t,
@@ -65,7 +68,7 @@ func (repo *WeatherSnapshotRepo) GetDailyAggregates(filter domain.ReportFilter) 
 				COUNT(*) AS samples
 			FROM weather_snapshots ws
 			WHERE %s
-			GROUP BY ws.field_id, to_char(ws.observed_at, 'YYYY-MM-DD')
+			GROUP BY ws.field_id, `+weatherDayExpr+`
 		)
 		SELECT day, AVG(avg_t), MIN(min_t), MAX(max_t), AVG(precip), AVG(humidity), AVG(wind), SUM(samples)
 		FROM per_field

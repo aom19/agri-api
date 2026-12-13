@@ -42,13 +42,15 @@ func NewReportService(repo repository.ReportRepository) *ReportService {
 }
 
 // resolvePeriod transformă query-ul în filtrul efectiv (interval semi-deschis) și în
-// descrierea perioadei, inclusiv perioada anterioară de aceeași lungime.
+// descrierea perioadei, inclusiv perioada anterioară de aceeași lungime. Zilele sunt ale fermei: o
+// lucrare de la 00:30 ține de ziua ei, nu de cea dinainte, cum ar fi după ora UTC (T142).
 func (service *ReportService) resolvePeriod(query ReportQuery) (domain.ReportFilter, domain.ReportPeriod, error) {
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	location := domain.FarmLocation()
+	now := time.Now().In(location)
 
-	toDate := today
+	toDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, location)
 	if query.To != "" {
-		parsed, err := time.ParseInLocation(reportDateLayout, query.To, time.UTC)
+		parsed, err := time.ParseInLocation(reportDateLayout, query.To, location)
 		if err != nil {
 			return domain.ReportFilter{}, domain.ReportPeriod{}, ErrInvalidReportPeriod
 		}
@@ -57,7 +59,7 @@ func (service *ReportService) resolvePeriod(query ReportQuery) (domain.ReportFil
 
 	fromDate := toDate.AddDate(0, 0, -(reportDefaultSpanDays - 1))
 	if query.From != "" {
-		parsed, err := time.ParseInLocation(reportDateLayout, query.From, time.UTC)
+		parsed, err := time.ParseInLocation(reportDateLayout, query.From, location)
 		if err != nil {
 			return domain.ReportFilter{}, domain.ReportPeriod{}, ErrInvalidReportPeriod
 		}
@@ -67,7 +69,7 @@ func (service *ReportService) resolvePeriod(query ReportQuery) (domain.ReportFil
 	if fromDate.After(toDate) {
 		return domain.ReportFilter{}, domain.ReportPeriod{}, ErrInvalidReportPeriod
 	}
-	spanDays := int(toDate.Sub(fromDate).Hours()/24) + 1
+	spanDays := daysBetween(fromDate, toDate) + 1
 	if spanDays > reportMaxSpanDays {
 		return domain.ReportFilter{}, domain.ReportPeriod{}, ErrInvalidReportPeriod
 	}
@@ -104,10 +106,9 @@ func granularityFor(spanDays int) string {
 }
 
 func previousFilter(filter domain.ReportFilter) domain.ReportFilter {
-	span := filter.To.Sub(filter.From)
 	previous := filter
 	previous.To = filter.From
-	previous.From = filter.From.Add(-span)
+	previous.From = filter.From.AddDate(0, 0, -daysBetween(filter.From, filter.To))
 	return previous
 }
 
@@ -206,7 +207,8 @@ func fillTimeline(buckets []domain.ReportTimeBucket, from, to time.Time, granula
 	}
 
 	result := make([]domain.ReportTimeBucket, 0, len(buckets))
-	for cursor := truncateTo(from, granularity); cursor.Before(to); cursor = advance(cursor, granularity) {
+	end := truncateTo(to, "day")
+	for cursor := truncateTo(from, granularity); cursor.Before(end); cursor = advance(cursor, granularity) {
 		key := cursor.Format(reportDateLayout)
 		if bucket, ok := byKey[key]; ok {
 			result = append(result, bucket)
@@ -217,6 +219,7 @@ func fillTimeline(buckets []domain.ReportTimeBucket, from, to time.Time, granula
 	return result
 }
 
+// truncateTo întoarce începutul zilei, săptămânii sau lunii calendaristice a valorii, ca dată (UTC).
 func truncateTo(value time.Time, granularity string) time.Time {
 	day := time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, time.UTC)
 	switch granularity {
