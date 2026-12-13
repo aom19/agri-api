@@ -88,9 +88,16 @@ func (service *FieldOperationCompletionService) complete(
 		return nil, err
 	}
 
-	endAt := time.Now()
+	now := time.Now()
+	endAt := now
 	if completion.ActualEndAt != nil {
-		endAt = *completion.ActualEndAt
+		// aceeași toleranță de ceas ca la zilele de lucru (T143); data ajunge și pe mișcarea de stoc
+		if completion.ActualEndAt.After(now.Add(pressClockSkew)) {
+			return nil, fmt.Errorf("%w: sfârșitul real este în viitor; verifică data și ceasul", ErrFieldOperationNotCompletable)
+		}
+		if completion.ActualEndAt.Before(now) {
+			endAt = *completion.ActualEndAt
+		}
 	} else {
 		// fără zi deschisă, lucrarea s-a terminat la sfârșitul ultimei zile de lucru (T72):
 		// „Am terminat” apăsat a doua zi sau zile introduse în urmă

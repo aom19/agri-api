@@ -9,6 +9,9 @@ import (
 // ErrResourceHasMovements: resursa are mișcări de stoc, deci unitatea și categoria rămân (T137).
 var ErrResourceHasMovements = errors.New("resursa are mișcări de stoc")
 
+// ErrResourceNameTaken: altă resursă are deja numele (indexul unic, T143).
+var ErrResourceNameTaken = errors.New("numele resursei e deja folosit")
+
 type ResourceRepository interface {
 	GetAll() ([]domain.Resource, error)
 	// List aplică filtrul în SQL; CountByCategory numără toate resursele pe categorie.

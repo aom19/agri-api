@@ -265,7 +265,25 @@ func (service *CropService) validateFieldCrop(item, existing *domain.FieldCrop) 
 			return fmt.Errorf("%w: datele trebuie să fie YYYY-MM-DD", ErrCropInvalid)
 		}
 	}
-	return nil
+	if err := checkNotBeforePlanting("recoltării", item.PlantedAt, item.HarvestedAt); err != nil {
+		return err
+	}
+	return checkNotBeforePlanting("închiderii", item.PlantedAt, item.ClosedAt)
+}
+
+// checkNotBeforePlanting: recoltarea și închiderea nu pot fi înaintea semănatului (T143). Datele
+// lipsă nu se compară.
+func checkNotBeforePlanting(what string, plantedAt, value *string) error {
+	if plantedAt == nil || value == nil {
+		return nil
+	}
+	planted, plantedErr := parseISODate(*plantedAt)
+	date, dateErr := parseISODate(*value)
+	if plantedErr != nil || dateErr != nil || !date.Before(planted) {
+		return nil
+	}
+	return fmt.Errorf("%w: data %s (%s) este înaintea semănatului (%s)",
+		ErrCropInvalid, what, date.Format("02.01.2006"), planted.Format("02.01.2006"))
 }
 
 func isValidFieldCropStatus(status string) bool {
@@ -352,6 +370,9 @@ func (service *CropService) CloseFieldCrop(id int64, input domain.FieldCropClose
 		return nil, fmt.Errorf("%w: data închiderii trebuie să fie YYYY-MM-DD", ErrCropInvalid)
 	}
 	input.ClosedAt = closedAt.Format("2006-01-02")
+	if err := checkNotBeforePlanting("închiderii", existing.PlantedAt, &input.ClosedAt); err != nil {
+		return nil, err
+	}
 	if input.ProductionTotal != nil && *input.ProductionTotal < 0 {
 		return nil, fmt.Errorf("%w: producția nu poate fi negativă", ErrCropInvalid)
 	}

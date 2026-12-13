@@ -14,6 +14,24 @@ var (
 	ErrResourceLocked = errors.New("unitatea și categoria nu se mai pot schimba, pentru că resursa are mișcări de stoc; creează o resursă nouă")
 )
 
+// ResourceNameTakenError: altă resursă are deja numele, fără diferențe de majuscule sau spații (T143).
+type ResourceNameTakenError struct{ Name string }
+
+func (e *ResourceNameTakenError) Error() string {
+	return fmt.Sprintf("Există deja o resursă cu numele „%s”.", e.Name)
+}
+
+// resourceSaveError traduce refuzurile bazei de date la salvare în erori clare.
+func resourceSaveError(err error, name string) error {
+	switch {
+	case errors.Is(err, repository.ErrResourceHasMovements):
+		return ErrResourceLocked
+	case errors.Is(err, repository.ErrResourceNameTaken):
+		return &ResourceNameTakenError{Name: name}
+	}
+	return err
+}
+
 // ResourceService gestionează resursele. Cantitatea și prețul mediu nu se editează aici: se
 // modifică doar prin mișcări de stoc (achiziții, consumuri, inventar), astfel încât suma
 // mișcărilor unei resurse să fie egală cu stocul ei curent.
@@ -69,7 +87,7 @@ func (s *ResourceService) CreateResource(input *domain.Resource) (*domain.Resour
 		Notes:           input.Notes,
 	}
 	if err := s.resourceRepo.Create(res); err != nil {
-		return nil, err
+		return nil, resourceSaveError(err, res.Name)
 	}
 	return s.resourceRepo.GetByID(res.ID)
 }
@@ -102,10 +120,7 @@ func (s *ResourceService) UpdateResource(id int64, input *domain.Resource) (*dom
 	existing.Notes = input.Notes
 
 	if err := s.resourceRepo.Update(id, existing); err != nil {
-		if errors.Is(err, repository.ErrResourceHasMovements) {
-			return nil, ErrResourceLocked
-		}
-		return nil, err
+		return nil, resourceSaveError(err, existing.Name)
 	}
 
 	return s.resourceRepo.GetByID(id)
