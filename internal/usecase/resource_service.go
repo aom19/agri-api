@@ -10,6 +10,8 @@ import (
 
 var (
 	ErrResourceNotFound = errors.New("resource not found")
+	// ErrResourceLocked: unitatea și categoria se fixează la prima mișcare de stoc (T137).
+	ErrResourceLocked = errors.New("unitatea și categoria nu se mai pot schimba, pentru că resursa are mișcări de stoc; creează o resursă nouă")
 )
 
 // ResourceService gestionează resursele. Cantitatea și prețul mediu nu se editează aici: se
@@ -56,7 +58,7 @@ func (s *ResourceService) GetResourceByID(id int64) (*domain.Resource, error) {
 // CreateResource creează resursa fără stoc: cantitatea și prețul mediu vin din prima achiziție
 // (sau dintr-un inventar).
 func (s *ResourceService) CreateResource(input *domain.Resource) (*domain.Resource, error) {
-	if err := s.validateResourceInput(input); err != nil {
+	if err := s.validateResourceInput(input, ""); err != nil {
 		return nil, err
 	}
 	res := &domain.Resource{
@@ -78,8 +80,8 @@ func (s *ResourceService) UpdateResource(id int64, input *domain.Resource) (*dom
 	if id <= 0 {
 		return nil, errors.New("invalid resource id")
 	}
-	if err := s.validateResourceInput(input); err != nil {
-		return nil, err
+	if input == nil {
+		return nil, errors.New("resource payload is required")
 	}
 
 	existing, err := s.resourceRepo.GetByID(id)
@@ -89,6 +91,9 @@ func (s *ResourceService) UpdateResource(id int64, input *domain.Resource) (*dom
 	if existing == nil {
 		return nil, ErrResourceNotFound
 	}
+	if err := s.validateResourceInput(input, existing.Unit); err != nil {
+		return nil, err
+	}
 
 	existing.Name = input.Name
 	existing.Category = input.Category
@@ -97,6 +102,9 @@ func (s *ResourceService) UpdateResource(id int64, input *domain.Resource) (*dom
 	existing.Notes = input.Notes
 
 	if err := s.resourceRepo.Update(id, existing); err != nil {
+		if errors.Is(err, repository.ErrResourceHasMovements) {
+			return nil, ErrResourceLocked
+		}
 		return nil, err
 	}
 
@@ -119,7 +127,9 @@ func (s *ResourceService) DeleteResource(id int64) error {
 	return s.resourceRepo.Delete(id)
 }
 
-func (s *ResourceService) validateResourceInput(input *domain.Resource) error {
+// validateResourceInput cere o unitate din listă; o resursă mai veche își poate păstra unitatea ei
+// (currentUnit, de exemplu „sac”), chiar dacă nu e în listă.
+func (s *ResourceService) validateResourceInput(input *domain.Resource, currentUnit string) error {
 	if input == nil {
 		return errors.New("resource payload is required")
 	}
@@ -130,7 +140,7 @@ func (s *ResourceService) validateResourceInput(input *domain.Resource) error {
 	if !input.Category.IsValid() {
 		return errors.New("category is invalid")
 	}
-	if !domain.IsValidResourceUnit(input.Unit) {
+	if !domain.IsValidResourceUnit(input.Unit) && (currentUnit == "" || input.Unit != currentUnit) {
 		return fmt.Errorf("unit must be one of %s", strings.Join(domain.ResourceUnits, ", "))
 	}
 	if input.MinimumQuantity < 0 {

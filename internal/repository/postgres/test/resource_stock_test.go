@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -55,6 +56,48 @@ func TestStocks_QuantityChangesOnlyThroughMovements(t *testing.T) {
 		t.Errorf("resursa fără stoc nu are mișcări: %d, %v", movements, err)
 	}
 	assertMovementsExplainStocks(t, db)
+}
+
+// T137: după prima mișcare de stoc, unitatea și categoria nu se mai schimbă, pentru că stocul,
+// prețul mediu și normele ar rămâne aceleași cifre cu alt sens. Restul datelor se editează.
+func TestResources_UnitAndCategoryFixedAfterFirstMovement(t *testing.T) {
+	db := requireDB(t)
+	svc := newResourceService(db)
+	diesel, err := svc.CreateResource(&domain.Resource{Name: "Motorină T137", Category: domain.ResourceCategoryFertilizer, Unit: "kg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diesel.HasMovements {
+		t.Error("resursa nouă nu are mișcări")
+	}
+	// fără mișcări, totul se poate corecta
+	if updated, err := svc.UpdateResource(diesel.ID, &domain.Resource{Name: "Motorină T137", Category: domain.ResourceCategoryFuel, Unit: "L"}); err != nil || updated.Unit != "L" || updated.Category != domain.ResourceCategoryFuel {
+		t.Fatalf("fără mișcări, unitatea și categoria se schimbă: %v, %+v", err, updated)
+	}
+	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: diesel.ID, Reason: domain.ReasonPurchase, Quantity: 100, UnitPrice: ptr(20.0)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, input := range map[string]domain.Resource{
+		"unitatea":  {Name: "x", Category: domain.ResourceCategoryFuel, Unit: "kg"},
+		"categoria": {Name: "x", Category: domain.ResourceCategorySeed, Unit: "L"},
+	} {
+		if _, err := svc.UpdateResource(diesel.ID, &input); !errors.Is(err, usecase.ErrResourceLocked) {
+			t.Errorf("%s nu se schimbă după prima mișcare: %v", name, err)
+		}
+	}
+	updated, err := svc.UpdateResource(diesel.ID, &domain.Resource{Name: "Motorină Euro 5", Category: domain.ResourceCategoryFuel, Unit: "L", MinimumQuantity: 50})
+	if err != nil || updated.Name != "Motorină Euro 5" || updated.MinimumQuantity != 50 || !updated.HasMovements {
+		t.Errorf("numele și minimul se editează: %v, %+v", err, updated)
+	}
+
+	// o resursă mai veche, cu unitate din afara listei, se editează păstrând unitatea
+	sacks := insertID(t, db, `INSERT INTO resources (name, category, unit, price_per_unit) VALUES ('Semințe la sac', 'seed', 'sac', 0) RETURNING id`)
+	if _, err := newStockMovementService(db).Create(domain.StockMovementInput{ResourceID: sacks, Reason: domain.ReasonPurchase, Quantity: 10, UnitPrice: ptr(500.0)}); err != nil {
+		t.Fatal(err)
+	}
+	if updated, err := svc.UpdateResource(sacks, &domain.Resource{Name: "Semințe porumb", Category: domain.ResourceCategorySeed, Unit: "sac"}); err != nil || updated.Unit != "sac" {
+		t.Errorf("unitatea veche se păstrează: %v, %+v", err, updated)
+	}
 }
 
 // O resursă cu istoric de stoc nu poate fi ștearsă: ștergerea ar lăsa mișcările fără resursă.

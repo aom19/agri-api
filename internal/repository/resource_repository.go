@@ -1,8 +1,13 @@
 package repository
 
 import (
+	"errors"
+
 	"agri-api/internal/domain"
 )
+
+// ErrResourceHasMovements: resursa are mișcări de stoc, deci unitatea și categoria rămân (T137).
+var ErrResourceHasMovements = errors.New("resursa are mișcări de stoc")
 
 type ResourceRepository interface {
 	GetAll() ([]domain.Resource, error)
@@ -15,7 +20,8 @@ type ResourceRepository interface {
 	GetByID(id int64) (*domain.Resource, error)
 	// Create inserează resursa cu stocul 0 și prețul mediu 0; ambele vin din mișcări (achiziții).
 	Create(r *domain.Resource) error
-	// Update nu schimbă cantitatea și prețul mediu: ele se modifică doar prin mișcări.
+	// Update nu schimbă cantitatea și prețul mediu: ele se modifică doar prin mișcări. Altă
+	// unitate sau categorie e refuzată cu ErrResourceHasMovements după prima mișcare (T137).
 	Update(id int64, r *domain.Resource) error
 	Delete(id int64) error
 }

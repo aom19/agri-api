@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"agri-api/internal/domain"
+	"agri-api/internal/repository"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -38,7 +39,8 @@ const resourceSelect = `
 	        WHERE lp.resource_id = r.id AND lp.reason = 'purchase' AND lp.movement_type = 'in' AND lp.reversal_of_id IS NULL
 	          AND NOT EXISTS (SELECT 1 FROM stock_movements rv WHERE rv.reversal_of_id = lp.id)
 	        ORDER BY lp.operation_date DESC, lp.created_at DESC, lp.id DESC LIMIT 1),
-	       ` + resourceInProgressExpr + `
+	       ` + resourceInProgressExpr + `,
+	       EXISTS (SELECT 1 FROM stock_movements hm WHERE hm.resource_id = r.id)
 	FROM resources r`
 
 func scanResource(scanner interface {
@@ -51,7 +53,7 @@ func scanResource(scanner interface {
 	err := scanner.Scan(
 		&res.ID, &res.Name, &res.Category, &res.Unit, &res.PricePerUnit, &res.Quantity, &res.MinimumQuantity,
 		&res.Notes, &res.CreatedAt, &res.UpdatedAt,
-		&res.StockValue, &lastPrice, &res.InProgressQuantity,
+		&res.StockValue, &lastPrice, &res.InProgressQuantity, &res.HasMovements,
 	)
 	if err != nil {
 		return domain.Resource{}, err
@@ -192,13 +194,35 @@ func (r *ResourceRepo) Create(res *domain.Resource) error {
 }
 
 func (r *ResourceRepo) Update(id int64, res *domain.Resource) error {
-	_, err := r.db.Exec(
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// rândul blocat oprește o mișcare simultană: prima mișcare fixează unitatea și categoria (T137)
+	var category, unit string
+	err = tx.QueryRow(`SELECT category, unit FROM resources WHERE id = $1 FOR UPDATE`, id).Scan(&category, &unit)
+	if err != nil {
+		return err
+	}
+	if category != string(res.Category) || unit != res.Unit {
+		var used bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM stock_movements WHERE resource_id = $1)`, id).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return repository.ErrResourceHasMovements
+		}
+	}
+	if _, err := tx.Exec(
 		`UPDATE resources
 		 SET name=$1, category=$2, unit=$3, minimum_quantity=$4, notes=$5, updated_at=NOW()
 		 WHERE id=$6`,
 		res.Name, res.Category, res.Unit, res.MinimumQuantity, res.Notes, id,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *ResourceRepo) Delete(id int64) error {

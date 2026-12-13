@@ -119,9 +119,11 @@ type Resource struct {
 	Notes           string  `json:"notes,omitempty"`
 	// Calculate din mișcări: valoarea stocului la prețul mediu, ultimul preț de achiziție și
 	// cantitatea dată la lucrări aflate în curs (consumată minus returnată).
-	StockValue         float64   `json:"stock_value"`
-	LastPurchasePrice  *float64  `json:"last_purchase_price,omitempty"`
-	InProgressQuantity float64   `json:"in_progress_quantity"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	StockValue         float64  `json:"stock_value"`
+	LastPurchasePrice  *float64 `json:"last_purchase_price,omitempty"`
+	InProgressQuantity float64  `json:"in_progress_quantity"`
+	// HasMovements: după prima mișcare de stoc, unitatea și categoria nu se mai schimbă (T137).
+	HasMovements bool      `json:"has_movements"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
