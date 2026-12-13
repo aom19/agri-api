@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -70,10 +71,13 @@ func TestReportStocks_RealConsumption(t *testing.T) {
 	check("alimentarea anulată dispare", november, 140, 2800)
 	check("anularea nu dă consum negativ", december, 0, 0)
 
-	// filtrul pe teren: lucrarea contează după data consumului, nu după cea planificată
+	// cu un filtru, motorina scăzută la finalizare ține de luna lucrării, ca în Sumar (T145)
 	byField := november
 	byField.FieldID = field
-	check("filtru pe teren", byField, 100, 2000)
+	check("filtru pe teren, luna consumului", byField, 0, 0)
+	byField = month(time.October)
+	byField.FieldID = field
+	check("filtru pe teren, luna lucrării", byField, 100, 2000)
 	byField.FieldID = otherField
 	check("alt teren", byField, 0, 0)
 
@@ -135,5 +139,98 @@ func TestReportStocks_CancelledRefuelRestoresConsumption(t *testing.T) {
 	}
 	if got := consumed(); got != 30 {
 		t.Errorf("după anulare: aștept 30 L, am %v", got)
+	}
+}
+
+// T145: cu un filtru, motorina din Stocuri vine din împărțirea alimentărilor pe lucrări, pe fiecare
+// combustibil, și e aceeași cu „Combustibil consumat” din Sumar. Materialele rămân după data consumului.
+func TestReportStocks_FilteredConsumptionHasRefuels(t *testing.T) {
+	db := requireDB(t)
+	repo := postgres.NewReportRepo(db)
+	at := func(day, hour int) time.Time { return time.Date(2026, 5, day, hour, 0, 0, 0, time.UTC) }
+	diesel := insertStock(t, db, "Motorină T145", 1000, 0, 20)
+	bio := insertStock(t, db, "Biodiesel T145", 1000, 0, 25)
+	urea := insertID(t, db, `INSERT INTO resources (name, category, unit, quantity) VALUES ('Uree T145', 'fertilizer', 'kg', 500) RETURNING id`)
+	fieldA, fieldB := insertField(t, db, "Lot A T145"), insertField(t, db, "Lot B T145")
+	tractor, idle := insertMachine(t, db, "Tractor T145", "T145-1"), insertMachine(t, db, "Tractor oprit T145", "T145-2")
+	ion := insertOperator(t, db, "Ion145")
+
+	refuel := func(machine, resource int64, when time.Time, liters, cost float64) {
+		movement := insertID(t, db, `INSERT INTO stock_movements (resource_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity, total_cost)
+			VALUES ($1, 'out', 'refuel', $2::timestamptz::date, -$3::numeric, 0, $4) RETURNING id`, resource, when, liters, cost)
+		insertID(t, db, `INSERT INTO machine_refuels (machine_id, resource_id, liters, refueled_at, stock_movement_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			machine, resource, liters, when, movement)
+	}
+	work := func(field, kind string, from time.Time, hours int) int64 {
+		end := from.Add(time.Duration(hours) * time.Hour)
+		op := insertFieldOperation(t, db, fieldOperation{FieldID: field, OperationType: kind, MachineID: &tractor, OperatorID: &ion,
+			Status: "completed", PlannedStart: from, PlannedEnd: &end, ActualEnd: &end, AreaPlannedHa: 5})
+		if _, err := db.Exec(`INSERT INTO field_operation_sessions (field_operation_id, started_at, ended_at) VALUES ($1, $2, $3)`, op, from, end); err != nil {
+			t.Fatal(err)
+		}
+		return op
+	}
+
+	// 100 L de motorină pe 3 h la A și 1 h la B; apoi 60 L de biodiesel doar la A
+	refuel(tractor, diesel, at(1, 6), 100, 2000)
+	opA := work(fieldA, "plowing", at(1, 8), 3)
+	work(fieldB, "disking", at(1, 14), 1)
+	refuel(tractor, bio, at(2, 6), 60, 1500)
+	work(fieldA, "disking", at(2, 8), 2)
+	refuel(idle, diesel, at(3, 6), 500, 10000) // fără lucrare: doar în totalul fără filtru
+	if _, err := db.Exec(`INSERT INTO stock_movements (resource_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity, total_cost, field_operation_id)
+		VALUES ($1, 'out', 'consumption', '2026-05-01', -40, 0, 80, $2)`, urea, opA); err != nil {
+		t.Fatal(err)
+	}
+	// lucrare veche, cu motorina scăzută la finalizare: se numără o singură dată
+	old := insertFieldOperation(t, db, fieldOperation{FieldID: fieldB, OperationType: "harvesting", Status: "completed", PlannedStart: at(10, 8), AreaPlannedHa: 5})
+	if _, err := db.Exec(`INSERT INTO stock_movements (resource_id, movement_type, reason, operation_date, quantity_delta, resulting_quantity, total_cost, field_operation_id)
+		VALUES ($1, 'out', 'consumption', '2026-05-10', -30, 0, 600, $2)`, diesel, old); err != nil {
+		t.Fatal(err)
+	}
+
+	type want map[int64][2]float64 // litri (kg) și lei
+	may := domain.ReportFilter{From: at(1, 0), To: at(31, 0)}
+	with := func(change func(*domain.ReportFilter)) domain.ReportFilter { f := may; change(&f); return f }
+	near := func(a, b float64) bool { return math.Abs(a-b) < 0.001 }
+	for name, c := range map[string]struct {
+		filter domain.ReportFilter
+		want   want
+	}{
+		"fără filtru": {may, want{diesel: {630, 12600}, bio: {60, 1500}, urea: {40, 80}}},
+		"teren A":     {with(func(f *domain.ReportFilter) { f.FieldID = fieldA }), want{diesel: {75, 1500}, bio: {60, 1500}, urea: {40, 80}}},
+		"teren B":     {with(func(f *domain.ReportFilter) { f.FieldID = fieldB }), want{diesel: {55, 1100}}},
+		"tractor":     {with(func(f *domain.ReportFilter) { f.MachineID = tractor }), want{diesel: {100, 2000}, bio: {60, 1500}, urea: {40, 80}}},
+		"fără lucru":  {with(func(f *domain.ReportFilter) { f.MachineID = idle }), want{}},
+		"operator":    {with(func(f *domain.ReportFilter) { f.OperatorID = ion }), want{diesel: {100, 2000}, bio: {60, 1500}, urea: {40, 80}}},
+		"tip":         {with(func(f *domain.ReportFilter) { f.OperationType = "disking" }), want{diesel: {25, 500}, bio: {60, 1500}}},
+		"altă lună":   {domain.ReportFilter{From: at(31, 0), To: at(31, 0).AddDate(0, 1, 0), FieldID: fieldA}, want{}},
+	} {
+		rows, err := repo.GetRealConsumption(c.filter)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(rows) != len(c.want) {
+			t.Errorf("%s: %d resurse, trebuia %d: %+v", name, len(rows), len(c.want), rows)
+		}
+		liters := 0.0
+		for _, row := range rows {
+			if expected := c.want[row.ResourceID]; !near(row.Quantity, expected[0]) || !near(row.Cost, expected[1]) {
+				t.Errorf("%s, %s: %v la %v lei, trebuia %v", name, row.ResourceName, row.Quantity, row.Cost, expected)
+			}
+			if row.Category == "fuel" {
+				liters += row.Quantity
+			}
+		}
+		if c.filter == may {
+			continue // fără filtru intră și alimentările fără lucrare
+		}
+		metrics, err := repo.GetOperationsMetrics(c.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !near(liters, metrics.FuelUsedL) {
+			t.Errorf("%s: %v L în Stocuri, %v L în Sumar", name, liters, metrics.FuelUsedL)
+		}
 	}
 }
