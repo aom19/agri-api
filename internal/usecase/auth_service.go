@@ -32,6 +32,7 @@ type AuthService struct {
 	emailService *email.EmailService
 	clientOrigin string
 	live         LiveConnections
+	attempts     LoginAttempts
 }
 
 // LiveConnections închide conexiunile de notificări live ale unui cont. Tokenul lor se verifică
@@ -131,10 +132,13 @@ func (service *AuthService) LoginWithResult(email, password string) (*LoginResul
 	if err != nil {
 		return nil, err
 	}
-	if user == nil {
-		return nil, loginRefused(password, func() (*domain.User, error) { return service.users.GetDisabledByEmail(email) })
+	disabled := user == nil
+	if disabled {
+		if user, err = service.users.GetDisabledByEmail(email); err != nil {
+			return nil, err
+		}
 	}
-	return service.login(user, password)
+	return service.login(user, disabled, email, password)
 }
 
 // LoginByPhone autentifică după numărul de telefon din profil (T68): operatorii fără e-mail
@@ -144,28 +148,28 @@ func (service *AuthService) LoginByPhone(phone, password string) (*LoginResult, 
 	if err != nil {
 		return nil, err
 	}
-	if user == nil {
-		return nil, loginRefused(password, func() (*domain.User, error) { return service.users.GetDisabledByPhone(phone) })
+	disabled := user == nil
+	if disabled {
+		if user, err = service.users.GetDisabledByPhone(phone); err != nil {
+			return nil, err
+		}
 	}
-	return service.login(user, password)
+	return service.login(user, disabled, phone, password)
 }
 
-// loginRefused alege eroarea când nu există un cont activ: cont dezactivat, dacă parola e a lui
-// (T112), altfel date greșite.
-func loginRefused(password string, findDisabled func() (*domain.User, error)) error {
-	user, err := findDisabled()
-	if err != nil {
-		return err
+// login verifică parola contului găsit (nil = niciunul) după ce s-a scris identifier. Contul
+// dezactivat își află starea doar cu parola corectă (T112), altfel datele sunt pur și simplu greșite.
+func (service *AuthService) login(user *domain.User, disabled bool, identifier, password string) (*LoginResult, error) {
+	key := loginKey(user, identifier)
+	if err := service.countLoginAttempt(key); err != nil {
+		return nil, err
 	}
-	if user != nil && auth.CheckPasswordHash(password, user.PasswordHash) {
-		return ErrAccountDisabled
-	}
-	return errors.New("invalid credentials")
-}
-
-func (service *AuthService) login(user *domain.User, password string) (*LoginResult, error) {
-	if !auth.CheckPasswordHash(password, user.PasswordHash) {
+	if user == nil || !auth.CheckPasswordHash(password, user.PasswordHash) {
 		return nil, errors.New("invalid credentials")
+	}
+	service.resetLoginAttempts(key)
+	if disabled {
+		return nil, ErrAccountDisabled
 	}
 	if !user.EmailConfirmed {
 		return nil, ErrEmailNotConfirmed
@@ -305,6 +309,8 @@ func (service *AuthService) ResetPassword(token, newPassword string) error {
 	}
 	// parola se resetează și când contul a ajuns pe mâna altcuiva: sesiunile vechi se închid (T130)
 	service.revokeAllSessions(userID)
+	// proprietarul a dovedit că e el: nu mai așteaptă pauza după parolele greșite (T139)
+	service.resetLoginAttempts(loginKey(&domain.User{ID: userID}, ""))
 
 	// Link-ul de resetare ajunge doar pe e-mailul contului, deci folosirea lui confirmă adresa: altfel
 	// un cont neconfirmat (ex. operatorii din seed, activați prin resetarea parolei) nu s-ar putea loga.

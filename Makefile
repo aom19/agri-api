@@ -124,9 +124,11 @@ test:
 	go test $(TEST_PKGS)
 
 ## Rulează testele de integrare pe Postgres real (cere `make docker-infra`). Baza $(DB_NAME)_test
-## e ștearsă și recreată din migrații la fiecare rulare; baza de dezvoltare nu e atinsă.
+## e ștearsă și recreată din migrații la fiecare rulare; baza de dezvoltare nu e atinsă. Limita de
+## autentificări se verifică pe Redis, în baza 15, cu chei proprii.
 test-db:
 	TEST_DATABASE_URL="$(TEST_DB_URL)" go test -count=1 ./internal/repository/postgres/test/
+	TEST_REDIS_ADDR="$(REDIS_ADDR)" go test -count=1 ./internal/auth/test/
 
 ## Rulează testele și generează coverage.out + test-report.json (citite de SonarQube)
 test-cover:

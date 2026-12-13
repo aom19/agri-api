@@ -1,9 +1,11 @@
 package handlers_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"agri-api/internal/auth"
 	"agri-api/internal/delivery/http/handlers"
@@ -109,5 +111,27 @@ func TestAuthHandler_Login_DisabledAccount(t *testing.T) {
 	rec = do(t, r, http.MethodPost, "/login", `{"email":"plecat@x.ro","password":"gresit"}`)
 	if rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "dezactivat") {
 		t.Errorf("parolă greșită: %d %s", rec.Code, rec.Body)
+	}
+}
+
+type blockedAttempts struct{}
+
+func (blockedAttempts) Attempt(context.Context, string) (time.Duration, error) {
+	return 90*time.Second + 400*time.Millisecond, nil
+}
+func (blockedAttempts) Reset(context.Context, string) error { return nil }
+
+// T139: peste limita de parole greșite, răspunsul e 429 și spune cât mai e de așteptat.
+func TestAuthHandler_Login_TooManyAttempts(t *testing.T) {
+	svc := usecase.NewAuthService(&userRepoStub{}, &roleRepoStub{}, nil, nil, nil, nil, "").WithLoginAttempts(blockedAttempts{})
+	r := gin.New()
+	r.POST("/login", handlers.NewAuthHandler(svc).Login)
+
+	for _, body := range []string{`{"email":"ana@x.ro","password":"Parola1!"}`, `{"phone":"0744 555 666","password":"Parola1!"}`} {
+		rec := do(t, r, http.MethodPost, "/login", body)
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "91" ||
+			!strings.Contains(rec.Body.String(), "Încearcă din nou peste 2 minute") || !strings.Contains(rec.Body.String(), `"retry_after":91`) {
+			t.Errorf("peste limită: %d %v %s", rec.Code, rec.Header(), rec.Body)
+		}
 	}
 }

@@ -563,6 +563,20 @@ const docTemplate = `{
                                 }
                             }
                         }
+                    },
+                    "429": {
+                        "description": "Prea multe parole greșite; retry_after e în secunde (T139)",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "error": {
+                                    "type": "string"
+                                },
+                                "retry_after": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -9030,7 +9044,11 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "area_ha": {
+                    "description": "AreaHa și EstimatedCost nu includ lucrările anulate (T138).",
                     "type": "number"
+                },
+                "canceled": {
+                    "type": "integer"
                 },
                 "completed": {
                     "type": "integer"
@@ -9460,6 +9478,10 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "has_movements": {
+                    "description": "HasMovements: după prima mișcare de stoc, unitatea și categoria nu se mai schimbă (T137).",
+                    "type": "boolean"
                 },
                 "id": {
                     "type": "integer"
